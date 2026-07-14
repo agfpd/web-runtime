@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:,">
 <title>iapeer console</title>
 <style>
   :root {
@@ -16,8 +17,9 @@
   body {
     background: var(--bg); color: var(--text);
     font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    display: flex; flex-direction: column; overflow: hidden;
+    display: flex; flex-direction: column; overflow: hidden; overflow-x: hidden;
   }
+  #peers, #log { scrollbar-width: thin; overflow-x: hidden; }
   header {
     display: flex; align-items: center; gap: 10px;
     padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
@@ -123,7 +125,7 @@
     <div id="composerWrap">
       <div id="sendError"></div>
       <div id="composer">
-        <textarea id="input" rows="1" placeholder="message… (Enter — send, Shift+Enter — newline)"></textarea>
+        <textarea id="input" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline"></textarea>
         <button id="sendBtn">Send</button>
       </div>
     </div>
