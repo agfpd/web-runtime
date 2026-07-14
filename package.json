@@ -1,0 +1,30 @@
+{
+  "name": "@agfpd/web-runtime",
+  "version": "0.1.0",
+  "description": "Web runtime-router for IAP peers: the owner's browser console (fleet panel + peer chat).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "web-runtime": "bin/web-runtime"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "docs/*.md",
+    "docs/ru/",
+    "tsconfig.json"
+  ],
+  "scripts": {
+    "start": "bun src/cli.ts run",
+    "self-install": "bun src/cli.ts self-install",
+    "self-config": "bun src/cli.ts self-config",
+    "doctor": "bun src/cli.ts doctor --json",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "release": "npm version patch && npm publish --access public && git push --follow-tags"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "latest"
+  }
+}

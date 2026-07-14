@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+
+# Agent/runtime-local state — host-specific, never part of the public package
+.iapeer/
+.claude/
+.codex/
+/.mcp.json
+
+# Internals docs — not part of the public release
+docs/internals/
+
+# Session dev-instruction — read from cwd by Claude (CLAUDE.md) and Codex
+# (AGENTS.md); internal working doc, not a public artifact. Root-anchored so
+# only the repo-root files are ignored.
+/CLAUDE.md
+/AGENTS.md

@@ -1,0 +1,46 @@
+# 03 — Configuration
+
+## Console port
+
+Resolution order (first hit wins):
+
+1. `--port <n>` flag on `web-runtime run` (also reachable via the foundation's
+   per-peer `launch.env` extra args).
+2. `WEB_RUNTIME_PORT` environment variable.
+3. `interfaces.web.port` in the peer profile (set at `iapeer create` time via
+   `WEB_RUNTIME_PORT`, or later with `web-runtime interface --port <n>`).
+4. Default `8787`.
+
+Valid range: 1024–65535. The bind host is always `127.0.0.1` (invariant).
+
+## Daemon discovery
+
+The fleet proxy reads `<IAPEER_ROOT>/state/iapeer/router.json` per request. A daemon
+advertising `"fleet": 1` is used at its `tcp` origin; anything else degrades the panel
+honestly (502 with a reason) while chat delivery (via the `iapeer` CLI) keeps working.
+
+`IAPEER_ROOT` env overrides the root (default `~/.iapeer`) — same contract as the
+foundation.
+
+## Environment knobs
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `WEB_RUNTIME_PORT` | console port (see order above) | `8787` |
+| `WEB_RUNTIME_IAP_BIN` / `IAP_BIN` | the `iapeer` binary used for chat delivery | `iapeer` |
+| `WEB_RUNTIME_IAP_SEND_TIMEOUT_MS` | delivery timeout for one send | `60000` |
+| `WEB_RUNTIME_FRAME` | `0` disables the modality frame on console messages | enabled |
+| `IAPEER_BEARER_TOKEN` | daemon bearer, forwarded on fleet requests | — |
+| `IAPEER_ROOT` | iapeer root override | `~/.iapeer` |
+| `IAPEER_BIN_DIR` | self-install bin dir override | `~/.local/bin` |
+
+## interfaces.web
+
+The peer-profile passport section this runtime owns:
+
+```json
+{ "interfaces": { "web": { "port": 8787 } } }
+```
+
+Opaque to the foundation; nothing else is stored there. Perimeter auth, TLS,
+hostnames — deliberately NOT here: they belong to the operator's tunnel layer.
