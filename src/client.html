@@ -168,13 +168,16 @@
   .chip .cname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip button { background: none; border: none; color: var(--secondary-label); cursor: pointer; font-size: 14px; padding: 0 2px; }
   #composer { display: flex; gap: 8px; align-items: flex-end; }
-  #attachBtn, #micBtn, #cmdBtn {
-    flex: none; background: none; border: none; color: var(--accent); font-size: 22px;
-    cursor: pointer; min-width: 40px; min-height: 40px; border-radius: 10px;
+  /* Композер в духе ChatGPT-эталона: тонкие монохромные иконки в спокойном тоне,
+     акцент — только на круглой кнопке-стрелке отправки, когда есть что слать. */
+  .iconbtn {
+    flex: none; background: none; border: none; color: var(--secondary-label);
+    cursor: pointer; min-width: 38px; min-height: 38px; border-radius: 10px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
   }
-  #micBtn { font-size: 18px; }
-  #cmdBtn { font-size: 17px; font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-  #attachBtn:hover, #micBtn:hover, #cmdBtn:hover { background: var(--chip-bg); }
+  .iconbtn svg { width: 21px; height: 21px; display: block; }
+  .iconbtn:hover { background: var(--chip-bg); color: var(--label); }
+  #cmdBtn { font: 600 17px/1 ui-monospace, "SF Mono", Menlo, monospace; }
   body.novoice #micBtn, body.novoice .spk { display: none; }
   #recBar {
     display: none; align-items: center; gap: 10px; padding: 6px 8px 10px;
@@ -202,12 +205,17 @@
     border: 1px solid var(--separator); background: var(--bg); color: var(--label);
     outline: none; font: inherit;
   }
-  #input:focus { border-color: var(--accent); }
-  #sendBtn {
-    flex: none; background: var(--accent); border: none; color: #fff; font-weight: 600;
-    padding: 9px 16px; border-radius: 18px; cursor: pointer; font-size: 14px; min-height: 40px;
+  #input:focus { border-color: var(--secondary-label); }
+  .sendbtn {
+    flex: none; width: 34px; height: 34px; border-radius: 50%; border: none; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    background: var(--chip-bg); color: var(--secondary-label);
+    transition: background .15s ease-out, color .15s ease-out;
   }
-  #sendBtn:disabled { opacity: .5; cursor: default; }
+  .sendbtn svg { width: 20px; height: 20px; display: block; }
+  .sendbtn.ready { background: var(--accent); color: #fff; }
+  .sendbtn:disabled { opacity: .5; cursor: default; }
+  @media (prefers-reduced-motion: reduce) { .sendbtn { transition: none; } }
   /* slash menu */
   #slashMenu {
     position: absolute; bottom: 100%; left: 12px; right: 12px; margin-bottom: 6px;
@@ -278,7 +286,8 @@
     body:not(.chatting) #chat { display: none; }
     #back { display: inline; }
     .msg { max-width: 88%; }
-    #attachBtn, #sendBtn { min-height: 44px; }
+    .iconbtn { min-width: 44px; min-height: 44px; }
+    .sendbtn { width: 40px; height: 40px; }
   }
 </style>
 </head>
@@ -313,11 +322,11 @@
       <div id="chips"></div>
       <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>
       <div id="composer">
-        <button id="attachBtn" title="attach files">＋</button>
-        <button id="cmdBtn" title="peer commands">/</button>
+        <button id="attachBtn" class="iconbtn" title="attach files" aria-label="attach files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.5" x2="12" y2="18.5"/><line x1="5.5" y1="12" x2="18.5" y2="12"/></svg></button>
+        <button id="cmdBtn" class="iconbtn" title="peer commands" aria-label="commands">/</button>
         <textarea id="input" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
-        <button id="micBtn" title="voice message">🎙</button>
-        <button id="sendBtn">Send</button>
+        <button id="micBtn" class="iconbtn" title="voice message" aria-label="voice message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg></button>
+        <button id="sendBtn" class="sendbtn" title="send" aria-label="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5.5"/><polyline points="6.5 11 12 5.5 17.5 11"/></svg></button>
       </div>
       <input id="fileInput" type="file" multiple hidden>
     </div>
@@ -593,6 +602,7 @@ function selectPeer(name) {
   loadPeerCommands(name);
   connectActivity(name);
   hideSlashMenu();
+  updateSendState();
   $('input').focus();
 }
 
@@ -821,6 +831,7 @@ function addFiles(fileList) {
     state.pendingFiles.push(f);
   }
   renderChips();
+  updateSendState();
 }
 
 // ── composer: slash menu ─────────────────────────────────────────────────────
@@ -921,6 +932,13 @@ function autosize() {
   const input = $('input');
   input.style.height = 'auto';
   input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+}
+
+// Круглая кнопка-стрелка «наливается» акцентом, только когда есть что отправить
+// (непустой текст или прикреплённые файлы) — как в ChatGPT-эталоне.
+function updateSendState() {
+  const ready = !!state.selected && (!!$('input').value.trim() || state.pendingFiles.length > 0);
+  $('sendBtn').classList.toggle('ready', ready);
 }
 
 // ── voice (веха 3) ───────────────────────────────────────────────────────────
@@ -1113,7 +1131,7 @@ $('log').addEventListener('scroll', () => {
     loadOlder().finally(() => { state.loadingOlder = false; });
   }
 });
-$('input').addEventListener('input', () => { autosize(); renderSlashMenu(); });
+$('input').addEventListener('input', () => { autosize(); renderSlashMenu(); updateSendState(); });
 $('input').addEventListener('keydown', e => {
   if (slashMenuOpen()) {
     const items = [...$('slashMenu').querySelectorAll('.slash-item')];
