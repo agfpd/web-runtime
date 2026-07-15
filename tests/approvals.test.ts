@@ -119,3 +119,50 @@ describe('approvals — решение', () => {
     expect((await fetch(`${base}/api/approvals/${'x'.repeat(200)}`)).status).toBe(404)
   })
 })
+
+// PWA: установка консоли как приложения. Проверяем свою половину — то, что
+// отдаёт сервер и что стоит в head; iOS-половина (реальная установка, standalone,
+// цикл Access-логина в контейнере) проверяется только на телефоне владельца.
+describe('PWA — установочная поверхность', () => {
+  test('манифест валиден и standalone, иконки перечислены (в т.ч. maskable)', async () => {
+    const res = await fetch(`${base}/manifest.webmanifest`)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('application/manifest+json')
+    const m = (await res.json()) as Record<string, any>
+    expect(m.display).toBe('standalone')
+    expect(m.start_url).toBe('/')
+    expect(m.scope).toBe('/')
+    expect(m.short_name).toBe('iapeer')
+    expect(m.name).toContain('arthur') // имя владельца в имени приложения
+    const purposes = m.icons.map((i: any) => i.purpose)
+    expect(purposes).toContain('maskable') // Android режет по своей маске
+    expect(m.icons.some((i: any) => i.sizes === '512x512')).toBe(true)
+    expect(m.icons.some((i: any) => i.sizes === '192x192')).toBe(true)
+  })
+
+  test('иконки отдаются настоящими PNG (не заглушки)', async () => {
+    for (const name of ['apple-touch-icon', 'icon-192', 'icon-512', 'icon-maskable-512']) {
+      const res = await fetch(`${base}/icons/${name}.png`)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('image/png')
+      const buf = new Uint8Array(await res.arrayBuffer())
+      expect(buf.length).toBeGreaterThan(1000)
+      // сигнатура PNG — файл настоящий, а не пустышка/текст
+      expect([...buf.slice(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47])
+    }
+    expect((await fetch(`${base}/icons/чужая.png`)).status).toBe(404)
+  })
+
+  test('в head есть всё, что нужно iOS для «На экран Домой»', async () => {
+    const html = await (await fetch(`${base}/`)).text()
+    // Ключевое для гейта: манифест за Access тянется только с cookie
+    expect(html).toContain('rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"')
+    expect(html).toContain('rel="apple-touch-icon" href="/icons/apple-touch-icon.png"')
+    expect(html).toContain('name="apple-mobile-web-app-capable" content="yes"')
+    expect(html).toContain('name="apple-mobile-web-app-title" content="iapeer"')
+    expect(html).toContain('viewport-fit=cover') // safe-area в standalone
+    expect(html).toContain('theme-color')
+    // Service worker намеренно не ставим — он бы дрался с SSE и свежестью SPA
+    expect(html).not.toContain('serviceWorker')
+  })
+})

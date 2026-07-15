@@ -47,6 +47,7 @@ import {
 import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
 import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voice.ts'
 import { recentSessionStarts } from './activity.ts'
+import { ICON_APPLE180, ICON_I192, ICON_I512, ICON_MASKABLE512, iconBytes } from './icons.ts'
 import type { ActivityEngine } from './activity.ts'
 import type { HistoryStore, TurnStore } from './history.ts'
 import type { IapEnvelope } from './envelope.ts'
@@ -356,6 +357,54 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       if (path === '/' || path === '/index.html') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
         return new Response(clientHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+      }
+
+      // ── PWA: установка консоли как приложения («На экран Домой» на iOS) ─────
+      //
+      // ВАЖНО про гейт: манифест по умолчанию тянется БЕЗ cookie (anonymous CORS),
+      // а консоль живёт за Cloudflare Access — анонимный запрос улетел бы на
+      // страницу логина, и установка подхватила бы дефолты вместо имени/иконок.
+      // Поэтому в клиенте у <link rel="manifest"> стоит crossorigin="use-credentials".
+      if (path === '/manifest.webmanifest') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        return new Response(
+          JSON.stringify({
+            name: `iapeer console — ${opts.owner}`,
+            short_name: 'iapeer',
+            description: "The owner's browser console for the iapeer fleet",
+            start_url: '/',
+            scope: '/',
+            display: 'standalone',
+            orientation: 'any',
+            // Фон сплэша тёмный: у консоли обе темы, но тёмный старт не слепит
+            // ночью и совпадает с самым частым сценарием владельца.
+            background_color: '#000000',
+            theme_color: '#0088ff',
+            icons: [
+              { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+              { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+              { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+            ],
+          }),
+          { headers: { 'content-type': 'application/manifest+json; charset=utf-8', 'cache-control': 'no-cache' } },
+        )
+      }
+
+      const iconMatch = path.match(/^\/icons\/(apple-touch-icon|icon-192|icon-512|icon-maskable-512)\.png$/)
+      if (iconMatch) {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const b64 =
+          iconMatch[1] === 'apple-touch-icon' ? ICON_APPLE180
+          : iconMatch[1] === 'icon-192' ? ICON_I192
+          : iconMatch[1] === 'icon-512' ? ICON_I512
+          : ICON_MASKABLE512
+        return new Response(iconBytes(b64) as unknown as BodyInit, {
+          headers: {
+            'content-type': 'image/png',
+            'cache-control': 'public, max-age=86400',
+            'x-content-type-options': 'nosniff',
+          },
+        })
       }
 
       // ── meta ───────────────────────────────────────────────────────────────

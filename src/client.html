@@ -3,7 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="icon" href="data:,">
+<link rel="icon" href="/icons/icon-192.png">
+<!-- PWA: установка на домашний экран. crossorigin="use-credentials" — НЕ украшение:
+     манифест по умолчанию тянется без cookie, а консоль за Cloudflare Access, и
+     анонимный запрос ушёл бы на страницу логина (иконка/имя подхватились бы
+     дефолтные). Service worker намеренно НЕ ставим: для установки он не нужен, а
+     офлайн-кэш дрался бы с живыми SSE и свежестью SPA. -->
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="iapeer">
+<!-- default, а не black-translucent: у консоли ДВЕ темы, translucent-статусбар
+     белым текстом читался бы только на тёмной. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
 <title>iapeer console</title>
 <script>/* apply saved theme before first paint (no flash) */try{var _t=localStorage.getItem('console-theme');if(_t==='light'||_t==='dark')document.documentElement.setAttribute('data-theme',_t);}catch(e){}</script>
 <style>
