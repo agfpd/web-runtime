@@ -121,7 +121,6 @@
     width: 300px; flex: none; background: var(--bg2);
     border-right: 1px solid var(--separator); display: flex; flex-direction: column; min-height: 0;
   }
-  #sysPeers { flex: none; max-height: 30vh; overflow-y: auto; }
   #filterWrap { padding: 8px; }
   #filter {
     width: 100%; padding: 8px 12px; border-radius: 10px; border: none;
@@ -145,10 +144,16 @@
   }
   #legend .lrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   #legend .rdot { width: 8px; height: 8px; }
-  #sysHead {
-    padding: 6px 12px 3px; color: var(--tertiary-label); font-size: 10.5px;
-    text-transform: uppercase; letter-spacing: .5px; border-top: 1px solid var(--separator);
+  .rdot.mono { --rt: var(--secondary-label); }
+  /* Системные пиры — индикаторами в шапке, рядом с chat/fleet (правка владельца) */
+  #sysInd { display: inline-flex; gap: 2px; align-items: center; }
+  .sysind {
+    background: none; border: none; cursor: pointer; color: var(--secondary-label);
+    font-size: inherit; padding: 2px 5px; border-radius: 6px;
+    display: inline-flex; align-items: center;
   }
+  .sysind:hover { background: var(--chip-bg); color: var(--label); }
+  .dot.idle { background: var(--asleep); opacity: .5; }
   .peer .name { font-weight: 590; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .peer .desc { color: var(--secondary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .peer .last { color: var(--tertiary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
@@ -261,10 +266,19 @@
     max-width: 76ch; margin: 0 auto; box-shadow: 0 2px 10px rgba(0,0,0,.05);
   }
   #sendError { color: var(--stopped); font-size: 12px; padding: 0 4px 6px; display: none; white-space: pre-wrap; }
-  #chips { display: none; flex-wrap: wrap; gap: 6px; padding: 0 2px 8px; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--chip-bg); border-radius: 12px; padding: 4px 10px; font-size: 12px; max-width: 260px; }
-  .chip .cname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .chip button { background: none; border: none; color: var(--secondary-label); cursor: pointer; font-size: 14px; padding: 0 2px; }
+  /* Чип вложения (правка владельца: «торчит над полем, наезжает на колонку
+     иконок»): выровнен по колонке ВВОДА — начинается там же, где текст, а не над
+     иконками; в одну строку, без переносов, чтобы не пухнуть. Отступ = ширина
+     колонки иконок композера: 2 кнопки (34) + 2 зазора (4) = 76px. */
+  #chips { display: none; flex-wrap: wrap; gap: 6px; padding: 6px 6px 2px 76px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; background: var(--chip-bg);
+    border-radius: 12px; padding: 3px 4px 3px 10px; font-size: 12px; max-width: 260px;
+    white-space: nowrap;
+  }
+  .chip .cname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .chip .csize { color: var(--secondary-label); flex: none; }
+  .chip button { background: none; border: none; color: var(--secondary-label); cursor: pointer; font-size: 13px; padding: 0 4px; line-height: 1; }
   /* align-items: center — стрелка и иконки ровно по оси поля (правка владельца). */
   #composer { display: flex; gap: 4px; align-items: center; }
   /* Композер в духе ChatGPT-эталона: тонкие монохромные иконки в спокойном тоне,
@@ -391,7 +405,11 @@
     #back { display: inline; }
     .msg { max-width: 88%; }
     .iconbtn { min-width: 44px; min-height: 44px; }
+    #composer .iconbtn { width: 44px; height: 44px; }
     .sendbtn { width: 40px; height: 40px; }
+    /* колонка иконок на мобильном шире: 2×44 + 2×4 */
+    #chips { padding-left: 96px; }
+    .sysind { padding: 2px 3px; }
   }
 </style>
 </head>
@@ -403,6 +421,7 @@
     <span id="ownerLabel"></span>
     <span title="chat stream"><span class="dot" id="dotStream"></span>chat</span>
     <span title="fleet events"><span class="dot" id="dotFleet"></span>fleet</span>
+    <span id="sysInd"></span>
     <span id="daemonLabel"></span>
   </span>
 </header>
@@ -410,8 +429,6 @@
   <div id="sidebar">
     <div id="filterWrap"><input id="filter" type="search" placeholder="filter peers…" autocomplete="off"></div>
     <div id="peers"></div>
-    <div id="sysHead" hidden>система</div>
-    <div id="sysPeers"></div>
     <div id="legend"></div>
   </div>
   <div id="chat">
@@ -465,6 +482,7 @@ const state = {
   sessionStarts: Object.create(null),     // peer -> [начала сессий, новейшая первой]
   cutoff: Object.create(null),            // peer -> граница сессионного вида (ms) | null
   showAll: Object.create(null),           // peer -> владелец раскрыл раннее
+  turns: Object.create(null),             // peer -> [ходы работы; часть ленты, не DOM]
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -616,14 +634,41 @@ function fmtAgo(epochMs) {
 // отправители без модели), они уходят в отдельную секцию.
 function isSystemPeer(p) { return p.intelligence === 'absent'; }
 
+// Легенда (правка владельца): вместо словесных расшифровок — монохромные ОБРАЗЦЫ
+// точек в каждом состоянии; смысл несёт подсказка на каждом образце.
 function renderLegend() {
   const seen = new Set();
-  for (const p of state.peers) for (const r of (p.runtimes || [])) seen.add(r.runtime);
+  for (const p of state.peers) if (!isSystemPeer(p)) for (const r of (p.runtimes || [])) seen.add(r.runtime);
   const dots = [...seen].sort().map(rt =>
     '<span class="lrow" style="gap:4px"><span class="rdot r-live" style="--rt:' + runtimeColor(rt) + '"></span>' + esc(rt) + '</span>'
   ).join('');
+  const samples = ['r-live:работает', 'r-asleep:спит', 'r-stopped:остановлен'].map(x => {
+    const [cls, title] = x.split(':');
+    return '<span class="rdot mono ' + cls + '" title="' + title + '"></span>';
+  }).join('');
   $('legend').innerHTML = '<div class="lrow">' + dots + '</div>' +
-    '<div>заполнен — работает · контур — спит · тусклый — остановлен</div>';
+    '<div class="lrow" style="gap:9px;margin-top:5px">' + samples + '</div>';
+}
+
+// Системные пиры (правка владельца): из боковой панели убраны совсем — живут
+// индикаторами в верхней панели рядом с chat/fleet. Доступ к их чату сохранён:
+// индикатор кликабелен (мой выбор — убрать из панели, но не отрезать канал).
+function renderSysInd() {
+  const sys = state.peers.filter(isSystemPeer);
+  $('sysInd').innerHTML = sys.map(p => {
+    const rts = p.runtimes || [];
+    const live = rts.some(r => r.status === 'live');
+    const stopped = rts.length > 0 && rts.every(r => r.status === 'stopped');
+    // Зелёный = работает. Иначе приглушённый — но НЕ красный: пир вроде
+    // voice-notifier остановлен по замыслу, тревожить этим владельца незачем;
+    // точную причину несёт подсказка.
+    const title = p.personality + ' — ' + (live ? 'работает' : stopped ? 'остановлен' : 'спит');
+    return '<button class="sysind" data-peer="' + esc(p.personality) + '" title="' + esc(title) + '">' +
+      '<span class="dot' + (live ? ' on' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
+  }).join('');
+  for (const b of $('sysInd').querySelectorAll('.sysind')) {
+    b.addEventListener('click', () => selectPeer(b.dataset.peer));
+  }
 }
 
 function peerRowHtml(p) {
@@ -653,14 +698,12 @@ function renderPeers() {
   const all = state.peers
     .filter(p => !q || p.personality.includes(q) || (p.description || '').toLowerCase().includes(q))
     .sort((a, b) => peerSortKey(a) < peerSortKey(b) ? -1 : 1);
-  const main = all.filter(p => !isSystemPeer(p));
-  const sys = all.filter(isSystemPeer);
-  $('peers').innerHTML = main.map(peerRowHtml).join('');
-  $('sysPeers').innerHTML = sys.map(peerRowHtml).join('');
-  $('sysHead').hidden = sys.length === 0;
-  for (const el of document.querySelectorAll('#peers .peer, #sysPeers .peer')) {
+  // Системных в боковой панели нет вовсе — они в шапке (renderSysInd).
+  $('peers').innerHTML = all.filter(p => !isSystemPeer(p)).map(peerRowHtml).join('');
+  for (const el of document.querySelectorAll('#peers .peer')) {
     el.addEventListener('click', () => selectPeer(el.dataset.peer));
   }
+  renderSysInd();
   renderLegend();
 }
 
@@ -821,24 +864,32 @@ function renderLog(keepScroll) {
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
   const older = !state.showAll[sel] && (hiddenByCutoff > 0 || !state.noOlder[sel])
     ? '<button id="older">показать более раннее</button>' : '';
-  // Разделитель начала сессии — чтобы обрез не выглядел рваным: видно, что чат
-  // начинается с границы сессии пира, а не просто обрублен.
-  const starts = (state.sessionStarts[state.selected] || []).slice().sort((a, b) => a - b);
+  // Лента = сообщения И блоки ходов в одной хронологии (правка владельца п.4):
+  // ход стоит на СВОЁМ месте — сразу за сообщением, на которое отвечает (afterId),
+  // и остаётся там навсегда; завершённые ходы не исчезают и не срываются вниз.
+  const starts = (state.sessionStarts[sel] || []).slice().sort((a, b) => a - b);
   const marked = new Set();
-  const body = rows.map(m => {
-    const at = Date.parse(m.ts);
+  const items = [];
+  for (const m of rows) {
     let divider = '';
-    for (const s of starts) {
-      if (!marked.has(s) && at >= s) {
-        marked.add(s);
-        divider = '<div class="sdiv"><span>сессия · ' + fmtTs(new Date(s).toISOString()) + '</span></div>';
+    const at = Date.parse(m.ts);
+    for (const st of starts) {
+      if (!marked.has(st) && at >= st) {
+        marked.add(st);
+        divider = '<div class="sdiv"><span>сессия · ' + fmtTs(new Date(st).toISOString()) + '</span></div>';
       }
     }
-    return divider + renderMessage(m, false);
-  }).join('');
-  log.innerHTML = older + (rows.length
+    items.push({ a: m.id, b: 0, s: 0, html: divider + renderMessage(m, false) });
+  }
+  for (const t of (state.turns[sel] || [])) {
+    if (typeof cutoff === 'number' && t.startedAt < cutoff) continue; // сессионный вид
+    items.push({ a: t.afterId, b: 1, s: t.seq, html: renderTurnHtml(t) });
+  }
+  items.sort((x, y) => x.a - y.a || x.b - y.b || x.s - y.s);
+  const body = items.map(i => i.html).join('');
+  log.innerHTML = older + (items.length
     ? body
-    : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(state.selected) + ' yet</div>'))
+    : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>'))
     + pend.map(renderPending).join('');
   const olderBtn = document.getElementById('older');
   if (olderBtn) {
@@ -852,8 +903,9 @@ function renderLog(keepScroll) {
     });
   }
   if (!keepScroll) log.scrollTop = log.scrollHeight;
-  // A full re-render detaches any live turn block; the replay ring restores it.
-  if (act.esPeer && act.esPeer === state.selected && act.block) connectActivity(act.esPeer);
+  // Пересборки живого блока через SSE-replay здесь БОЛЬШЕ НЕТ: ходы лежат в
+  // состоянии и отрисовываются вместе с сообщениями — блок не срывается вниз и
+  // не мигает при каждой перерисовке (корень п.4/п.5 круга №4).
 }
 
 function renderChatHeader() {
@@ -907,54 +959,68 @@ function appendLive(m) {
   state.msgIds.add(m.id);
   state.messages.push(m);
   if (m.id > state.lastMsgId) state.lastMsgId = m.id; // якорь SSE-replay не отстаёт
+  // Ход, стартовавший до записи нашего сообщения (гонка verdict/turn-start),
+  // привязывается к нему: он на него и отвечает — тогда порядок «сообщение →
+  // работа → ответ» держится независимо от того, что успело раньше.
+  if (m.dir === 'out') {
+    for (const t of (state.turns[m.peer] || [])) {
+      if (t.awaitingOwnMsg) { t.afterId = m.id; t.awaitingOwnMsg = false; }
+    }
+  }
   const reconciled = reconcilePending(m);
-  if (reconciled && m.peer === state.selected) { renderLog(); return; }
   if (m.dir === 'in' && m.kind !== 'system' && m.peer !== state.selected) {
     state.unread[m.peer] = (state.unread[m.peer] || 0) + 1;
     renderPeers();
   }
-  if (m.peer === state.selected) {
-    const log = $('log');
-    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
-    if (state.messages.filter(x => x.peer === state.selected).length === 1) renderLog();
-    else {
-      // Инвариант порядка (правка владельца): живой блок хода — всегда ПОСЛЕДНИЙ.
-      // Сообщения ВЛАДЕЛЬЦА встают ПЕРЕД живым блоком (гонка «turn-start раньше
-      // verdict-записи» становится безразличной); ответ пира — после блока.
-      const liveBlock = act.block && act.block.isConnected ? act.block : null;
-      if (m.dir === 'out' && liveBlock) {
-        liveBlock.insertAdjacentHTML('beforebegin', renderMessage(m, true));
-      } else {
-        log.insertAdjacentHTML('beforeend', renderMessage(m, true));
-        // Typewriter — честный рендер-эффект: блок уже материализовался целиком,
-        // печатаем только СВЕЖЕ-прибывший входящий текст (история — мгновенно).
-        // Typewriter — только для простого текста: rich-разметку печатать посимвольно
-      // нельзя (это HTML), она показывается сразу. Честно и без имитации.
-      if (m.dir === 'in' && m.kind !== 'system' && m.text && !/[`*_~#\[\n>]/.test(m.text)) {
-          const span = log.querySelector('.msg:last-of-type .mtext');
-          if (span) typewrite(span, m.text);
-        }
-      }
-      if (nearBottom) log.scrollTop = log.scrollHeight;
-    }
+  if (m.peer !== state.selected) return;
+  const log = $('log');
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+  // Полная перерисовка нужна, только когда меняется СТРУКТУРА ленты (сообщение
+  // встаёт между ходами / снялся pending). Иначе — дешёвая дозапись в конец.
+  const liveT = liveTurn(state.selected);
+  const structural = reconciled || liveT !== null || state.messages.filter(x => x.peer === state.selected).length === 1;
+  if (structural) {
+    renderLog(!nearBottom);
+    return;
   }
+  log.insertAdjacentHTML('beforeend', renderMessage(m, true));
+  // Typewriter — только для простого текста: rich-разметку печатать посимвольно
+  // нельзя (это HTML), она показывается сразу. Честно и без имитации.
+  if (m.dir === 'in' && m.kind !== 'system' && m.text && !/[`*_~#\[\n>]/.test(m.text)) {
+    const span = log.querySelector('.msg:last-of-type .mtext');
+    if (span) typewrite(span, m.text);
+  }
+  if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
-// ── activity stream (веха 2: детальный «ход в процессе») ───────────────────────
-const act = { es: null, esPeer: null, block: null, cards: new Map(), think: null, startAt: 0, ticker: null, tokens: null, steps: 0, lastEventAt: 0 };
+// ── activity: ходы работы в ЛЕНТЕ (правки владельца п.4/п.5) ───────────────────
+// Корень прежних «дёрганий» и потери истории: блоки ходов жили ТОЛЬКО в DOM, а
+// renderLog перерисовывает #log из state.messages — каждая перерисовка стирала их,
+// и живой блок пересобирался повторным SSE-replay (мигание). Теперь ход — часть
+// СОСТОЯНИЯ: завершённые остаются в ленте на своих местах, живой патчится точечно.
+const act = { es: null, esPeer: null, ticker: null, lastEventAt: 0 };
+let turnSeq = 0;
 
-function actReset() {
-  if (act.ticker) { clearInterval(act.ticker); act.ticker = null; }
-  act.block = null; act.cards = new Map(); act.think = null; act.tokens = null; act.steps = 0;
+function turnsFor(peer) { return state.turns[peer] || (state.turns[peer] = []); }
+function liveTurn(peer) {
+  const a = state.turns[peer];
+  return a && a.length && a[a.length - 1].live ? a[a.length - 1] : null;
+}
+function maxMsgIdFor(peer) {
+  let max = 0;
+  for (const m of state.messages) if (m.peer === peer && m.id > max) max = m.id;
+  return max;
 }
 
 function disconnectActivity() {
   if (act.es) { act.es.close(); act.es = null; act.esPeer = null; }
-  actReset();
 }
 
 function connectActivity(peer) {
   disconnectActivity();
+  // Живой ход будет пересобран replay-кольцом движка — чтобы не задвоился.
+  const arr = state.turns[peer];
+  if (arr && arr.length && arr[arr.length - 1].live) arr.pop();
   act.es = new EventSource('/api/activity?peer=' + encodeURIComponent(peer));
   act.esPeer = peer;
   act.lastEventAt = Date.now();
@@ -962,16 +1028,8 @@ function connectActivity(peer) {
   act.es.addEventListener('activity', ev => {
     act.lastEventAt = Date.now();
     let e; try { e = JSON.parse(ev.data); } catch { return; }
-    if (e.peer === state.selected) handleActivity(e);
+    handleActivity(e);
   });
-}
-
-function actAppend(el) {
-  const log = $('log');
-  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
-  const list = act.block && act.block.querySelector('.tlist');
-  (list || log).appendChild(el);
-  if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
 function fmtDur(ms) {
@@ -982,105 +1040,120 @@ function fmtDur(ms) {
 }
 function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + 'k' : String(n); }
 
-function actHeader() {
-  if (!act.block) return;
-  const head = act.block.querySelector('.thead .tinfo');
-  if (!head) return;
-  const bits = [fmtDur(Date.now() - act.startAt)];
-  if (act.tokens) bits.push(fmtTokens(act.tokens) + ' tokens');
-  head.textContent = ' · ' + bits.join(' · ');
+function turnInfo(t) {
+  const bits = [];
+  if (t.live) bits.push(fmtDur(Date.now() - t.startedAt));
+  const steps = t.steps.length;
+  if (!t.live && steps) bits.push(steps + (steps === 1 ? ' step' : ' steps'));
+  if (t.tokens) bits.push(fmtTokens(t.tokens) + ' tokens');
+  return bits.length ? ' · ' + bits.join(' · ') : '';
 }
 
-// GPT-эталон владельца: «сообщение → работа (свёрнуто) → ответ». Живой блок —
-// тонкая строка «Working · Ns · tokens» с раскрытым списком компактных шагов;
-// на turn-end список АВТО-СВОРАЧИВАЕТСЯ в «Worked Ns · M steps ⌄» (клик
-// разворачивает; детали шага — по клику на строку, полные input/result целы).
+function renderStepHtml(s, i, tkey) {
+  const done = s.output !== undefined;
+  const glyph = s.isError ? '✗' : done ? '✓' : '▸';
+  const cls = 'tcard' + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
+  let body = '';
+  if (s.input) {
+    body += '<pre class="io"><span class="iolabel">input' + (s.inputTruncated ? ' (truncated)' : '') +
+      '</span>' + esc(s.input) + '</pre>';
+  }
+  if (done && s.output) {
+    body += '<pre class="io"><span class="iolabel">result' + (s.outputTruncated ? ' (truncated)' : '') +
+      '</span>' + esc(s.output) + '</pre>';
+  }
+  return '<div class="' + cls + '" data-turn="' + tkey + '" data-step="' + i + '">' +
+    '<div class="thdr"><span class="tglyph">' + glyph + '</span><span class="tname">' + esc(s.tool) + '</span>' +
+    (s.label ? '<span class="tlabel">' + esc(s.label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
+    '<div class="tbody">' + body + '</div></div>';
+}
+
+function renderTurnHtml(t) {
+  const state_ = t.live ? '<span class="pulse"></span><span class="tstate">Working</span>'
+                        : '<span class="tstate">Worked ' + fmtDur(t.durationMs || 0) + '</span>';
+  return '<div class="turn' + (t.live ? ' live' : '') + (t.collapsed ? ' collapsed' : '') +
+    '" data-turn="' + t.key + '">' +
+    '<div class="thead" title="' + esc(t.runtime || '') + '">' + state_ +
+    '<span class="tinfo">' + turnInfo(t) + '</span><span class="chev">⌄</span></div>' +
+    '<div class="tlist">' + t.steps.map((s, i) => renderStepHtml(s, i, t.key)).join('') +
+    (t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '') + '</div></div>';
+}
+
+// Точечный патч одного блока — лента вокруг не трогается (никаких дёрганий).
+function patchTurn(t) {
+  if (t.peer !== state.selected) return;
+  const log = $('log');
+  const node = log.querySelector('.turn[data-turn="' + t.key + '"]');
+  if (!node) { renderLog(true); return; }
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+  node.outerHTML = renderTurnHtml(t);
+  if (nearBottom) log.scrollTop = log.scrollHeight;
+}
+
 function handleActivity(e) {
   if (e.kind === 'text') return; // только тулы (правка владельца)
+  const peer = e.peer;
+  const arr = turnsFor(peer);
   if (e.kind === 'turn-start') {
-    actReset();
-    const block = document.createElement('div');
-    block.className = 'turn live';
-    block.innerHTML =
-      '<div class="thead" title="' + esc(e.runtime || '') + '"><span class="pulse"></span>' +
-      '<span class="tstate">Working</span><span class="tinfo"></span><span class="chev">⌄</span></div>' +
-      '<div class="tlist"></div>';
-    block.querySelector('.thead').addEventListener('click', () => block.classList.toggle('collapsed'));
-    act.block = null; // append to the log root (always the LAST element while live)
-    const log = $('log');
-    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
-    log.appendChild(block);
-    if (nearBottom) log.scrollTop = log.scrollHeight;
-    act.block = block;
-    act.startAt = Date.now();
-    act.ticker = setInterval(actHeader, 1000);
+    arr.push({
+      key: 't' + (++turnSeq), seq: turnSeq, peer, runtime: e.runtime || '',
+      startedAt: Date.parse(e.ts) || Date.now(),
+      // Место хода в хронологии: сразу за последним сообщением пира. Если своё
+      // сообщение ещё не подтверждено (гонка verdict/turn-start) — привяжемся к
+      // нему, как только оно запишется: ход отвечает именно на него.
+      afterId: maxMsgIdFor(peer),
+      awaitingOwnMsg: state.pending.some(p => p.peer === peer),
+      steps: [], byCall: Object.create(null), thinking: false, tokens: null,
+      live: true, durationMs: 0, collapsed: false,
+    });
+    if (peer === state.selected) renderLog();
     return;
   }
-  if (!act.block) {
-    // mid-turn attach (replay ring gives us events without a seen turn-start)
-    handleActivity({ kind: 'turn-start', peer: e.peer, runtime: '' });
+  let t = arr.length ? arr[arr.length - 1] : null;
+  if (!t || !t.live) { // события без своего turn-start (подключились посреди хода)
+    handleActivity({ kind: 'turn-start', peer, ts: e.ts, runtime: '' });
+    t = arr[arr.length - 1];
   }
   if (e.kind === 'tool') {
-    if (act.think) { act.think.remove(); act.think = null; }
-    act.steps++;
-    const card = document.createElement('div');
-    card.className = 'tcard';
-    card.innerHTML = '<div class="thdr"><span class="tglyph">▸</span><span class="tname">' + esc(e.tool) + '</span>' +
-      (e.label ? '<span class="tlabel">' + esc(e.label) + '</span>' : '') + '<span class="chev">⌄</span></div><div class="tbody"></div>';
-    const body = card.querySelector('.tbody');
-    if (e.input) {
-      const pre = document.createElement('pre'); pre.className = 'io';
-      pre.innerHTML = '<span class="iolabel">input' + (e.inputTruncated ? ' (truncated)' : '') + '</span>';
-      pre.appendChild(document.createTextNode(e.input));
-      body.appendChild(pre);
-    }
-    card.querySelector('.thdr').addEventListener('click', () => card.classList.toggle('open'));
-    if (e.callId) act.cards.set(e.callId, card);
-    actAppend(card);
+    const s = { tool: e.tool, open: false };
+    if (e.label !== undefined) s.label = e.label;
+    if (e.input !== undefined) { s.input = e.input; s.inputTruncated = !!e.inputTruncated; }
+    if (e.callId) { s.callId = e.callId; t.byCall[e.callId] = s; }
+    t.steps.push(s);
+    t.thinking = false;
+    patchTurn(t);
     return;
   }
   if (e.kind === 'tool-result') {
-    const card = e.callId && act.cards.get(e.callId);
-    if (!card) return;
-    card.classList.add(e.isError ? 'err' : 'done');
-    card.querySelector('.tglyph').textContent = e.isError ? '✗' : '✓';
-    if (e.output) {
-      const pre = document.createElement('pre'); pre.className = 'io';
-      pre.innerHTML = '<span class="iolabel">result' + (e.outputTruncated ? ' (truncated)' : '') + '</span>';
-      pre.appendChild(document.createTextNode(e.output));
-      card.querySelector('.tbody').appendChild(pre);
-    }
+    const s = e.callId ? t.byCall[e.callId] : null;
+    if (!s) return;
+    s.output = e.output || '';
+    s.outputTruncated = !!e.outputTruncated;
+    s.isError = !!e.isError;
+    patchTurn(t);
     return;
   }
-  if (e.kind === 'thinking') {
-    if (!act.think) {
-      act.think = document.createElement('div');
-      act.think.className = 'thinkrow';
-      act.think.textContent = '⋯ thinking';
-      actAppend(act.think);
-    }
-    return;
-  }
-  if (e.kind === 'tokens') { act.tokens = e.tokens; actHeader(); return; }
+  if (e.kind === 'thinking') { t.thinking = true; patchTurn(t); return; }
+  if (e.kind === 'tokens') { t.tokens = e.tokens; patchTurn(t); return; }
   if (e.kind === 'turn-end') {
-    if (act.think) { act.think.remove(); act.think = null; }
-    const block = act.block;
-    block.classList.remove('live');
-    block.classList.add('collapsed'); // GPT-эталон: завершённая работа свёрнута
-    const state_ = block.querySelector('.tstate');
-    if (state_) state_.textContent = 'Worked ' + fmtDur(e.durationMs);
-    const info = block.querySelector('.tinfo');
-    if (info) {
-      const bits = [];
-      if (e.steps) bits.push(e.steps + (e.steps === 1 ? ' step' : ' steps'));
-      if (e.tokens) bits.push(fmtTokens(e.tokens) + ' tokens');
-      info.textContent = bits.length ? ' · ' + bits.join(' · ') : '';
-    }
-    if (act.ticker) { clearInterval(act.ticker); act.ticker = null; }
-    act.block = null; act.cards = new Map(); act.steps = 0;
+    t.live = false;
+    t.thinking = false;
+    t.durationMs = e.durationMs;
+    if (e.tokens) t.tokens = e.tokens;
+    t.collapsed = true; // завершённая работа сворачивается (GPT-эталон), но ОСТАЁТСЯ
+    patchTurn(t);
     return;
   }
 }
+
+// Тикер живого хода правит только счётчик в шапке блока — не перерисовывает ленту.
+setInterval(() => {
+  if (!state.selected) return;
+  const t = liveTurn(state.selected);
+  if (!t) return;
+  const node = document.querySelector('#log .turn[data-turn="' + t.key + '"] .tinfo');
+  if (node) node.textContent = turnInfo(t);
+}, 1000);
 
 // ── activity summary (панель: «чем занят») ─────────────────────────────────────
 function connectActivitySummary() {
@@ -1115,7 +1188,7 @@ function renderChips() {
   box.style.display = 'flex';
   box.innerHTML = state.pendingFiles.map((f, i) =>
     '<span class="chip"><span class="cname">' + esc(f.name) + '</span>' +
-    '<span style="color:var(--secondary-label)">' + fmtBytes(f.size) + '</span>' +
+    '<span class="csize">' + fmtBytes(f.size) + '</span>' +
     '<button data-i="' + i + '" title="remove">✕</button></span>').join('');
   for (const btn of box.querySelectorAll('button')) {
     btn.addEventListener('click', () => {
@@ -1441,10 +1514,26 @@ $('recCancel').addEventListener('click', () => stopRec(false));
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && rec.mr) { e.preventDefault(); stopRec(false); }
 });
-// TTS speak buttons live inside re-rendered bubbles — delegate on the log.
+// Клики в ленте — делегированием: раскрывашки ходов/шагов переживают перерисовку,
+// потому что состояние open/collapsed живёт в state.turns, а не в DOM-узле.
 $('log').addEventListener('click', e => {
-  const btn = e.target.closest && e.target.closest('.spk');
-  if (btn) speakMessage(btn, Number(btn.dataset.mid));
+  if (!e.target.closest) return;
+  const btn = e.target.closest('.spk');
+  if (btn) { speakMessage(btn, Number(btn.dataset.mid)); return; }
+  const stepHdr = e.target.closest('.tcard > .thdr');
+  if (stepHdr) {
+    const card = stepHdr.parentElement;
+    const t = (state.turns[state.selected] || []).find(x => x.key === card.dataset.turn);
+    const s = t && t.steps[Number(card.dataset.step)];
+    if (s) { s.open = !s.open; card.classList.toggle('open', s.open); }
+    return;
+  }
+  const turnHead = e.target.closest('.turn > .thead');
+  if (turnHead) {
+    const block = turnHead.parentElement;
+    const t = (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
+    if (t) { t.collapsed = !t.collapsed; block.classList.toggle('collapsed', t.collapsed); }
+  }
 });
 // Автодогрузка старших страниц при скролле к верху — только когда владелец УЖЕ
 // раскрыл раннее; иначе сессионная граница держится (не подтягиваем молча).
