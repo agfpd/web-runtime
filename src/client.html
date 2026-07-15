@@ -143,6 +143,7 @@
     font-size: 10.5px; line-height: 1.5; flex: none;
   }
   #legend .lrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #legend .lrow2 { margin-top: 4px; }
   #legend .rdot { width: 8px; height: 8px; }
   .rdot.mono { --rt: var(--secondary-label); }
   /* Системные пиры — индикаторами в шапке, рядом с chat/fleet (правка владельца) */
@@ -645,12 +646,15 @@ function renderLegend() {
   const dots = [...seen].sort().map(rt =>
     '<span class="lrow" style="gap:4px"><span class="rdot r-live" style="--rt:' + runtimeColor(rt) + '"></span>' + esc(rt) + '</span>'
   ).join('');
-  const samples = ['r-live:работает', 'r-asleep:спит', 'r-stopped:остановлен'].map(x => {
-    const [cls, title] = x.split(':');
-    return '<span class="rdot mono ' + cls + '" title="' + title + '"></span>';
-  }).join('');
+  // Образцы состояний — с ВИДИМЫМИ подписями (правка владельца: «не подписано, что
+  // значат кружки»); подсказки не читаются без наведения. Обе строки собраны одной
+  // структурой (.lrow → .lrow), поэтому стоят ровно друг под другом.
+  const samples = [['r-live', 'работает'], ['r-asleep', 'спит'], ['r-stopped', 'остановлен']].map(
+    ([cls, label]) =>
+      '<span class="lrow" style="gap:4px"><span class="rdot mono ' + cls + '" title="' + label + '"></span>' + label + '</span>',
+  ).join('');
   $('legend').innerHTML = '<div class="lrow">' + dots + '</div>' +
-    '<div class="lrow" style="gap:9px;margin-top:5px">' + samples + '</div>';
+    '<div class="lrow lrow2">' + samples + '</div>';
 }
 
 // Системные пиры (правка владельца): из боковой панели убраны совсем — живут
