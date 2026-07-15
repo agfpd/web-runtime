@@ -23,6 +23,16 @@ export interface PushSubscriptionJson {
   keys: { p256dh: string; auth: string }
 }
 
+/** Subject по умолчанию (RFC 8292: кому писать по поводу этих пушей).
+ *
+ *  ПОЧЕМУ URL ПРОЕКТА, А НЕ ПОЧТА ВЛАДЕЛЬЦА: адреса владельца пакет не знает и
+ *  выдумывать его не имеет права. Прежний дефолт `mailto:<owner>@localhost` был
+ *  ровно таким выдуманным правдоподобием — и Apple честно отверг его целиком:
+ *  403 BadJwtToken, пуши молча не доходили. Валидный https-URI пакета — правда,
+ *  которую можно проверить (Apple принял: 201). Оператор с настоящим контактом
+ *  ставит WEB_RUNTIME_PUSH_SUBJECT. */
+export const DEFAULT_PUSH_SUBJECT = 'https://github.com/agfpd/web-runtime'
+
 export interface VapidKeys {
   /** base64url, uncompressed P-256 point (65 байт) — уходит клиенту в applicationServerKey. */
   publicKey: string

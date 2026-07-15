@@ -297,3 +297,26 @@ describe('previewText — секьюрити-инвариант тела пуш�
     expect(long.endsWith('…')).toBe(true)
   })
 })
+
+// Регресс живого бага (20:03, телефон Артура): пуши молча не доходили, Apple
+// отвечал 403 BadJwtToken. Корень — выдуманный дефолт `mailto:<owner>@localhost`:
+// адреса владельца пакет не знает, а правдоподобная подделка была отвергнута
+// целиком. Тест не даёт фейку вернуться.
+describe('VAPID subject — регресс BadJwtToken', () => {
+  test('дефолт — валидный URI, а не выдуманная почта', async () => {
+    const { DEFAULT_PUSH_SUBJECT } = await import('../src/push.ts')
+    expect(DEFAULT_PUSH_SUBJECT).toMatch(/^https:\/\//)
+    expect(DEFAULT_PUSH_SUBJECT).not.toContain('localhost')
+    expect(() => new URL(DEFAULT_PUSH_SUBJECT)).not.toThrow()
+  })
+
+  test('sub попадает в JWT как есть и остаётся валидным URI', async () => {
+    const keys = await generateVapidKeys('https://github.com/agfpd/web-runtime')
+    const jwt = await signVapidJwt(keys, 'https://web.push.apple.com')
+    const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(jwt.split('.')[1])))
+    // Apple: BadJwtToken, если sub не URL и не mailto: — проверяем разбором
+    expect(payload.sub).toBe('https://github.com/agfpd/web-runtime')
+    expect(/^(https?:|mailto:)/.test(payload.sub)).toBe(true)
+    expect(() => new URL(payload.sub)).not.toThrow()
+  })
+})

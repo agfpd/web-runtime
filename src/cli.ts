@@ -47,7 +47,7 @@ import { frameConsoleInbound, iapDeliveryFailureVerdict, iapEnv, runIapSendComma
 import { ActivityEngine } from './activity.ts'
 import { activityEnabled, listRegistryPeers } from './commands.ts'
 import { HistoryStore, TurnStore, historyFilePath, turnsFilePath } from './history.ts'
-import { loadOrCreateVapid, vapidFileNote } from './push.ts'
+import { DEFAULT_PUSH_SUBJECT, loadOrCreateVapid, vapidFileNote } from './push.ts'
 import { PushDispatcher, SubscriptionStore, subscriptionsFilePath } from './pushService.ts'
 import { fleetGetJson } from './fleet.ts'
 import { MessageHub, startConsoleServer, type SendVerdict } from './server.ts'
@@ -418,10 +418,7 @@ async function runCommand(extraArgs: string[]): Promise<void> {
   // ── Push: владелец узнаёт об ответе пира и об аппруве, не заходя в консоль ──
   // Ключи VAPID: генерятся один раз в файл 0600. Приватный — секрет уровня двери во
   // флот: не в argv, не в логи, не в plaintext-конфиг (сегодняшний урок с токеном).
-  const vapid = await loadOrCreateVapid(
-    process.env.WEB_RUNTIME_PUSH_SUBJECT || `mailto:${owner.personality}@localhost`,
-    process.env,
-  )
+  const vapid = await loadOrCreateVapid(process.env.WEB_RUNTIME_PUSH_SUBJECT || DEFAULT_PUSH_SUBJECT, process.env)
   const subscriptions = new SubscriptionStore(subscriptionsFilePath(process.env))
   const loadedSubs = subscriptions.load()
   const pushes = new PushDispatcher({ store: subscriptions, keys: vapid, env: process.env, log: logEvt })
