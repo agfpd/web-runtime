@@ -80,12 +80,15 @@ describe('approvals — прокси очереди брокера', () => {
 })
 
 describe('approvals — решение', () => {
-  test('approve помечает источник решения (аудит-трейс не врёт про поверхность)', async () => {
+  test('approve помечает ПОВЕРХНОСТЬ и решившего (аудит-трейс не врёт про источник)', async () => {
     const res = await fetch(`${base}/api/approvals/apv-1/approve`, { method: 'POST' })
     const body = (await res.json()) as { ok: boolean; decision: string }
     expect(res.status).toBe(200)
     expect(body.ok).toBe(true)
     expect(body.decision).toBe('approve')
+    // via — форма согласована с iapeer (поле тела; ядро ≥0.4.91 пишет его в
+    // approvals.log verbatim). Без него ядро честно оставляет поле пустым.
+    expect(lastDecision?.body.via).toBe('web')
     expect(lastDecision?.body.approver).toBe('arthur (web console)')
   })
 
@@ -97,6 +100,7 @@ describe('approvals — решение', () => {
     })
     expect(res.status).toBe(200)
     expect(lastDecision?.body.reason).toBe('не трогай кэш')
+    expect(lastDecision?.body.via).toBe('web')
     expect(lastDecision?.body.approver).toBe('arthur (web console)')
   })
 

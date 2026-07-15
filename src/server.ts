@@ -750,8 +750,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         }
         const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : undefined
         // Аудит-трейс (approvals.log) не должен врать про источник решения:
-        // помечаем, что решил владелец из web-консоли.
+        // `via` — поверхность (форма согласована с iapeer 15.07: поле тела, ядро
+        // ≥0.4.91 пропускает его verbatim; молчащему клиенту via больше не
+        // подставляется), `approver` — кто именно решил.
         const payload = {
+          via: RUNTIME,
           approver: `${opts.owner} (web console)`,
           ...(decision === 'deny' && reason ? { reason } : {}),
         }
