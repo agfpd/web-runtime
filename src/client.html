@@ -369,6 +369,40 @@
     color: var(--accent); font-weight: 600; font-size: 15px;
   }
   #empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--secondary-label); }
+  /* ── approvals: консоль как поверхность approval-контура ── */
+  #approvals { display: none; flex: none; border-bottom: 1px solid var(--separator); background: var(--bg2); }
+  body.has-approvals #approvals { display: block; }
+  .apv { padding: 10px 14px; border-bottom: 1px solid var(--separator); }
+  .apv:last-child { border-bottom: none; }
+  .apv-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+  .apv-peer { font-weight: 600; }
+  .apv-kind {
+    font-size: 11px; padding: 1px 7px; border-radius: 8px;
+    background: var(--chip-bg); color: var(--secondary-label);
+  }
+  .apv-tool { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; color: var(--secondary-label); }
+  .apv-left { margin-left: auto; font-size: 11px; color: var(--tertiary-label); font-variant-numeric: tabular-nums; }
+  .apv-left.soon { color: var(--stopped); }
+  .apv-sum { font-size: 13px; margin-top: 4px; word-break: break-word; }
+  .apv-body { display: none; }
+  .apv.open .apv-body { display: block; }
+  .apv-more {
+    background: none; border: none; color: var(--tint); cursor: pointer; padding: 3px 0;
+    font-size: 12px; min-height: 24px;
+  }
+  .apv-acts { display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
+  .apv-btn {
+    border: none; border-radius: 14px; padding: 6px 16px; cursor: pointer;
+    font-size: 13px; font-weight: 590; min-height: 30px;
+  }
+  .apv-allow { background: var(--live); color: #fff; }
+  .apv-deny { background: var(--chip-bg); color: var(--label); }
+  .apv-btn:disabled { opacity: .5; cursor: default; }
+  .apv-reason {
+    flex: 1; min-width: 120px; border: 1px solid var(--separator); border-radius: 14px;
+    padding: 5px 12px; background: var(--bg); color: var(--label); outline: none; font: inherit; font-size: 12px;
+  }
+  .apv-note { font-size: 12px; color: var(--secondary-label); margin-top: 6px; }
   /* ── activity turn block (веха 2) ── */
   .peer .act { color: var(--tint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
   /* GPT-эталон: работа — тонкие сворачиваемые строки, без рамок и панелей */
@@ -447,6 +481,7 @@
 </header>
 <main>
   <div id="sidebar">
+    <div id="approvals"></div>
     <div id="filterWrap"><span class="ficon"></span><input id="filter" type="search" placeholder="search" autocomplete="off"></div>
     <div id="peers"></div>
     <div id="legend"></div>
@@ -503,6 +538,10 @@ const state = {
   cutoff: Object.create(null),            // peer -> граница сессионного вида (ms) | null
   showAll: Object.create(null),           // peer -> владелец раскрыл раннее
   turns: Object.create(null),             // peer -> [ходы работы; часть ленты, не DOM]
+  approvals: [],                          // очередь брокера ядра (не наша истина)
+  apvOpen: Object.create(null),           // id -> раскрыто полное действие
+  apvReason: Object.create(null),         // id -> причина отказа (черновик)
+  apvNote: Object.create(null),           // id -> заметка о неудачном решении
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1557,9 +1596,13 @@ function connectFleetEvents() {
   es.onerror = () => $('dotFleet').classList.remove('on');
   es.onmessage = () => scheduleSnapshotRefetch();
   for (const kind of ['wake','supervise','stopped','started','delivery','attach','attach-end',
-                      'hosted-deliver','session-exit','topic-note','ephemeral-drain',
-                      'approval-request','approval-resolved']) {
+                      'hosted-deliver','session-exit','topic-note','ephemeral-drain']) {
     es.addEventListener(kind, () => scheduleSnapshotRefetch());
+  }
+  // Approval-события ядра: очередь живёт в брокере — перечитываем её у него,
+  // а не строим свою копию из событий (событие не несёт полного content).
+  for (const kind of ['approval-request', 'approval-resolved']) {
+    es.addEventListener(kind, () => { scheduleSnapshotRefetch(); loadApprovals(); });
   }
 }
 
@@ -1652,6 +1695,104 @@ if (window.ResizeObserver) {
   ro.observe($('composerWrap'));
 }
 
+// ── approvals: консоль подтверждает действия пиров наравне с telegram ──────────
+//
+// Очередь и решения живут в БРОКЕРЕ ядра — он единственный источник истины, и он
+// же снимает гонку поверхностей: решение с любой (TG-кнопки, tray, CLI, консоль)
+// разрешает запрос везде. Поэтому здесь никакой своей «блокировки двойного
+// ответа» нет и быть не должно: второй ответ придёт на уже решённый id, демон
+// откажет, а мы честно скажем «решено на другой поверхности» и перечитаем очередь.
+// Fail-safe тоже ядра: любой сбой = deny, таймаут брокера 300с = default-deny —
+// поэтому показываем обратный отсчёт, чтобы владелец видел, сколько осталось.
+async function loadApprovals() {
+  const { status, body } = await fetchJson('/api/approvals');
+  if (status !== 200 || !body || !Array.isArray(body.approvals)) {
+    // Демон недоступен — очередь не выдумываем, просто ничего не показываем.
+    state.approvals = [];
+  } else {
+    state.approvals = body.approvals;
+  }
+  renderApprovals();
+}
+
+function apvLeftMs(a) {
+  const exp = a.expiresMs || a.expires || 0;
+  return exp ? exp - Date.now() : 0;
+}
+
+function renderApprovals() {
+  const box = $('approvals');
+  const list = state.approvals || [];
+  document.body.classList.toggle('has-approvals', list.length > 0);
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = list.map(a => {
+    const left = apvLeftMs(a);
+    const leftTxt = left > 0 ? fmtDur(left) + ' до авто-отказа' : 'истекает';
+    const content = a.content || '';
+    const note = state.apvNote[a.id];
+    return '<div class="apv' + (state.apvOpen[a.id] ? ' open' : '') + '" data-id="' + esc(a.id) + '">' +
+      '<div class="apv-head"><span class="apv-peer">' + esc(a.personality || '?') + '</span>' +
+      '<span class="apv-kind">' + esc(a.kind || 'tool') + '</span>' +
+      (a.tool ? '<span class="apv-tool">' + esc(a.tool) + '</span>' : '') +
+      '<span class="apv-left' + (left > 0 && left < 60000 ? ' soon' : '') + '">' + esc(leftTxt) + '</span></div>' +
+      '<div class="apv-sum">' + esc(a.summary || '') + '</div>' +
+      (content ? '<button class="apv-more" data-more="' + esc(a.id) + '">' +
+        (state.apvOpen[a.id] ? 'скрыть действие' : 'показать действие целиком') + '</button>' +
+        '<div class="apv-body"><pre class="io">' + esc(content) + '</pre></div>' : '') +
+      (note ? '<div class="apv-note">' + esc(note) + '</div>' : '') +
+      '<div class="apv-acts">' +
+      '<button class="apv-btn apv-allow" data-decide="approve" data-id="' + esc(a.id) + '">разрешить</button>' +
+      '<button class="apv-btn apv-deny" data-decide="deny" data-id="' + esc(a.id) + '">отклонить</button>' +
+      '<input class="apv-reason" data-reason="' + esc(a.id) + '" placeholder="причина отказа (уйдёт агенту)" ' +
+      'value="' + esc(state.apvReason[a.id] || '') + '">' +
+      '</div></div>';
+  }).join('');
+}
+
+async function decideApproval(id, decision) {
+  const btns = $('approvals').querySelectorAll('[data-id="' + CSS.escape(id) + '"]');
+  for (const b of btns) if (b.tagName === 'BUTTON') b.disabled = true;
+  const reason = state.apvReason[id] || '';
+  const { status, body } = await fetchJson('/api/approvals/' + encodeURIComponent(id) + '/' + decision, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(decision === 'deny' && reason ? { reason } : {}),
+  });
+  if (status === 200 && body.ok) {
+    // Решено — брокер разошлёт approval-resolved, очередь перечитается сама;
+    // но убираем сразу, чтобы не ждать события.
+    state.approvals = (state.approvals || []).filter(a => a.id !== id);
+    delete state.apvReason[id];
+    delete state.apvOpen[id];
+    renderApprovals();
+    return;
+  }
+  // Честно: скорее всего решено на другой поверхности (TG/tray/CLI) или истекло.
+  state.apvNote[id] = 'не применилось: ' + (body.error || ('HTTP ' + status)) +
+    ' — возможно, решение уже принято на другой поверхности; обновляю очередь';
+  renderApprovals();
+  setTimeout(() => { delete state.apvNote[id]; loadApprovals(); }, 2500);
+}
+
+// Отсчёт до авто-отказа тикает сам (брокер default-deny через 300с).
+setInterval(() => { if ((state.approvals || []).length && !document.hidden) renderApprovals(); }, 1000);
+
+$('approvals').addEventListener('click', e => {
+  const more = e.target.closest && e.target.closest('[data-more]');
+  if (more) {
+    const id = more.dataset.more;
+    state.apvOpen[id] = !state.apvOpen[id];
+    renderApprovals();
+    return;
+  }
+  const btn = e.target.closest && e.target.closest('[data-decide]');
+  if (btn) decideApproval(btn.dataset.id, btn.dataset.decide);
+});
+$('approvals').addEventListener('input', e => {
+  const inp = e.target.closest && e.target.closest('[data-reason]');
+  if (inp) state.apvReason[inp.dataset.reason] = inp.value;
+});
+
 // ── theme toggle (правка владельца: dark независимо от системы) ────────────────
 // Три режима: auto (следует системе) → light → dark. Ранний скрипт в <head> уже
 // применил сохранённый выбор до первой отрисовки; здесь — цикл и иконка.
@@ -1677,8 +1818,12 @@ applyTheme(currentTheme());
 loadMeta();
 loadSnapshot();
 loadVoiceHealth();
+loadApprovals();
 loadRecent().then(() => { renderLog(); connectStream(); connectFleetEvents(); connectActivitySummary(); });
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
+// Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —
+// он ждёт живого человека и сгорит по таймауту брокера через 300с.
+setInterval(() => { if (!document.hidden) loadApprovals(); }, 20_000);
 </script>
 </body>
 </html>

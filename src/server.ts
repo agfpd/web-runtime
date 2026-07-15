@@ -718,6 +718,56 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         return json(200, { ok: true, text: result.text })
       }
 
+      // ── approvals: консоль как полноценная поверхность approval-контура ─────
+      //
+      // Ядро НЕ трогаем — контракт целиком уже выставлен демоном (доки 15/17):
+      // очередь и решения живут в БРОКЕРЕ, он же единственный источник истины.
+      // Отсюда и кросс-поверхностность: решение с любой поверхности (TG-кнопки,
+      // tray, CLI, консоль) разрешает запрос ВЕЗДЕ; двойной ответ безопасен —
+      // второй придёт на уже решённый id и получит отказ, а не сломает контур.
+      if (path === '/api/approvals') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const r = await fleetGetJson('/fleet/v1/approvals', env)
+        return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
+      }
+
+      const approvalItem = path.match(/^\/api\/approvals\/([A-Za-z0-9_.:-]{1,128})$/)
+      if (approvalItem) {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const r = await fleetGetJson(`/fleet/v1/approvals/${encodeURIComponent(approvalItem[1])}`, env)
+        return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
+      }
+
+      const approvalDecision = path.match(/^\/api\/approvals\/([A-Za-z0-9_.:-]{1,128})\/(approve|deny)$/)
+      if (approvalDecision) {
+        if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
+        const [, id, decision] = approvalDecision
+        let body: Record<string, unknown> = {}
+        try {
+          body = (await req.json()) as Record<string, unknown>
+        } catch {
+          // тело необязательно: у approve его может не быть вовсе
+        }
+        const reason = typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : undefined
+        // Аудит-трейс (approvals.log) не должен врать про источник решения:
+        // помечаем, что решил владелец из web-консоли.
+        const payload = {
+          approver: `${opts.owner} (web console)`,
+          ...(decision === 'deny' && reason ? { reason } : {}),
+        }
+        const r = await fleetPostJson(`/fleet/v1/approvals/${encodeURIComponent(id)}/${decision}`, payload, env)
+        log('approval.decision', { id, decision, status: r.status, reason: reason ?? null })
+        // Тот же контракт, что у /api/send: исход, который владелец должен
+        // прочитать, не отдаём 5xx — тело 5xx подменит edge.
+        if (r.status >= 200 && r.status < 300) return json(200, { ok: true, id, decision })
+        let detail = r.body.slice(0, 300)
+        try {
+          const parsed = JSON.parse(r.body) as Record<string, unknown>
+          if (typeof parsed.error === 'string') detail = parsed.error
+        } catch {}
+        return json(200, { ok: false, id, decision, error: detail, status: r.status })
+      }
+
       // ── fleet panel (loopback proxy) ───────────────────────────────────────
       if (path === '/api/fleet/snapshot') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
