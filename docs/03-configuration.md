@@ -30,9 +30,27 @@ foundation.
 | `WEB_RUNTIME_IAP_BIN` / `IAP_BIN` | the `iapeer` binary used for chat delivery | `iapeer` |
 | `WEB_RUNTIME_IAP_SEND_TIMEOUT_MS` | delivery timeout for one send | `60000` |
 | `WEB_RUNTIME_FRAME` | `0` disables the modality frame on console messages | enabled |
+| `WEB_RUNTIME_MAX_UPLOAD_MB` | per-file upload cap (≤20 files/message) | `50` |
+| `WEB_RUNTIME_ACTIVITY_POLL_MS` | transcript tail cadence per watched peer | `500` |
+| `WEB_RUNTIME_ACTIVITY_SCAN_MS` | panel summary scan cadence (all peers, stat-only) | `2000` |
+| `WEB_RUNTIME_PANELOG_BUSY_MS` | pane-log mtime age counted as "busy" | `4000` |
+| `WEB_RUNTIME_CODEX_WINDOW_MS` | codex rollout scan window | 6h |
+| `WEB_RUNTIME_ACTIVITY_BODY_CAP` | per-event cap on tool input/result bodies | `32768` |
+| `WEB_RUNTIME_IAPEER_BIN` | binary for the `live-runtime` verb | `iapeer` |
+| `WEB_RUNTIME_VOICE_ENDPOINT` | voice provider override (else `voice-provider.json`) | discovery |
+| `WEB_RUNTIME_VOICE_TIMEOUT_MS` | voice provider request timeout | `60000` |
+| `WEB_RUNTIME_TTS_LIMIT` | max chars for sync TTS | `2000` |
 | `IAPEER_BEARER_TOKEN` | daemon bearer, forwarded on fleet requests | — |
 | `IAPEER_ROOT` | iapeer root override | `~/.iapeer` |
 | `IAPEER_BIN_DIR` | self-install bin dir override | `~/.local/bin` |
+
+## Console state (all under `<IAPEER_ROOT>/runtimes/web/`, 0700/0600)
+
+| Path | What |
+|---|---|
+| `history/messages.jsonl` (+`.1`) | durable chat history (rotated append log) |
+| `inbox/YYYY-MM/` | files uploaded from the browser (attachment sources) |
+| `settings.json` | per-peer console settings (`/activity` toggle) |
 
 ## interfaces.web
 
