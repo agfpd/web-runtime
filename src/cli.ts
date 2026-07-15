@@ -406,6 +406,12 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     if (m.dir === 'out') activity.noteOwnerMessage(m.peer, m.id)
   })
 
+  // Наблюдение включено ВСЕГДА, а не только пока открыт браузер. Иначе история
+  // работы записывалась бы лишь когда владелец смотрит — а он хочет видеть ходы,
+  // которые случились ДО того, как он открыл консоль. Цена невелика: скан —
+  // stat по реестру раз в 2с, транскрипт тейлится только у занятых пиров.
+  activity.subscribeSummary(() => {})
+
   const server = startConsoleServer({
     port,
     owner: owner.personality,
