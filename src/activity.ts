@@ -690,7 +690,9 @@ export class ActivityEngine {
       }
     }
 
-    if (watcher.turnActive && !busy && age !== null && age >= PANELOG_BUSY_MS && !events.length) {
+    // age === null = the pane-log vanished (rotation edge / session teardown) — that
+    // is definitively NOT busy; without this branch a vanished log wedges the turn open.
+    if (watcher.turnActive && !busy && !events.length && (age === null || age >= PANELOG_BUSY_MS)) {
       watcher.turnActive = false
       this.emit(watcher, {
         kind: 'turn-end',
