@@ -45,6 +45,8 @@ import {
   setActivityEnabled,
 } from './commands.ts'
 import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
+import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voice.ts'
+import type { ActivityEngine } from './activity.ts'
 import type { HistoryStore } from './history.ts'
 import type { IapEnvelope } from './envelope.ts'
 // Bundled at build time (Bun text import) — the compiled bin serves the UI with no
@@ -160,6 +162,11 @@ export interface ConsoleServerOptions {
   control?: (peer: string, fleetVerb: string) => Promise<{ status: number; body: string }>
   peerAliases?: (peer: string) => Record<string, string>
   saveUpload?: (file: File) => Promise<SavedUpload>
+  /** The live activity engine (веха 2). Absent → activity endpoints degrade 503. */
+  activity?: ActivityEngine
+  /** Voice bridge injectables (веха 3; tests stub them). */
+  tts?: typeof voiceTts
+  stt?: typeof voiceStt
 }
 
 const SSE_HEADERS = {
@@ -369,6 +376,39 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         return sseResponse(send => opts.hub.subscribe(m => send('message', JSON.stringify(m))))
       }
 
+      // ── activity: per-peer live stream + panel summary (веха 2) ─────────────
+      if (path === '/api/activity') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        if (!opts.activity) return json(503, { error: 'activity engine is not running' })
+        const peer = url.searchParams.get('peer')?.trim().toLowerCase() ?? ''
+        if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
+        const engine = opts.activity
+        return sseResponse(send => engine.subscribe(peer, e => send('activity', JSON.stringify(e))))
+      }
+
+      if (path === '/api/activity/summary') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        if (!opts.activity) return json(503, { error: 'activity engine is not running' })
+        const engine = opts.activity
+        return sseResponse(send => {
+          const push = () => send('summary', JSON.stringify({ peers: engine.summarySnapshot() }))
+          push()
+          // Coalesce notification bursts to at most ~2 frames/s.
+          let pending: ReturnType<typeof setTimeout> | null = null
+          const unsub = engine.subscribeSummary(() => {
+            if (pending) return
+            pending = setTimeout(() => {
+              pending = null
+              push()
+            }, 500)
+          })
+          return () => {
+            if (pending) clearTimeout(pending)
+            unsub()
+          }
+        })
+      }
+
       // ── chat: attachments download (allowlist: recorded messages only) ──────
       const fileMatch = path.match(/^\/api\/file\/(\d+)\/(\d+)$/)
       if (fileMatch) {
@@ -539,6 +579,64 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const text = controlVerdictText(verb, entry.fleet, verdict.status, verdict.body)
         const recorded = recordSystem(peer, text)
         return json(200, { ok: verdict.status >= 200 && verdict.status < 300, command: verb, message: recorded })
+      }
+
+      // ── voice (веха 3): browser mic → STT; any message → TTS ─────────────────
+      if (path === '/api/voice/health') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const provider = resolveVoiceProvider(env)
+        return json(200, { ok: true, voice: provider ? { endpoint: provider.endpoint, version: provider.version ?? null } : null })
+      }
+
+      if (path === '/api/voice/tts') {
+        if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
+        let body: Record<string, unknown>
+        try {
+          body = (await req.json()) as Record<string, unknown>
+        } catch (err) {
+          return json(400, { error: `invalid JSON body: ${err instanceof Error ? err.message : String(err)}` })
+        }
+        const text = typeof body.text === 'string' ? body.text.trim() : ''
+        if (!text) return json(400, { error: 'empty text' })
+        if (text.length > TTS_TEXT_LIMIT) {
+          return json(400, { error: `text too long for sync tts (${text.length} > ${TTS_TEXT_LIMIT})` })
+        }
+        const lang = typeof body.lang === 'string' ? body.lang : undefined
+        const voice = typeof body.voice === 'string' ? body.voice : undefined
+        const result = await (opts.tts ?? voiceTts)(text, { ...(lang ? { lang } : {}), ...(voice ? { voice } : {}) }, env)
+        if (!result.ok) {
+          log('voice.tts.failed', { status: result.status, error: result.error })
+          return json(result.status, { ok: false, error: result.error })
+        }
+        log('voice.tts', { chars: text.length, engine: result.engine ?? null })
+        return new Response(result.body, {
+          headers: {
+            'content-type': result.contentType,
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'no-store',
+          },
+        })
+      }
+
+      if (path === '/api/voice/stt') {
+        if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
+        let form: FormData
+        try {
+          form = await req.formData()
+        } catch (err) {
+          return json(400, { error: `invalid multipart body: ${err instanceof Error ? err.message : String(err)}` })
+        }
+        const file = form.get('file')
+        if (!(file instanceof File) || !file.size) return json(400, { error: 'missing audio file' })
+        if (file.size > maxUploadBytes) return json(400, { error: `audio too large (${file.size} > ${maxUploadBytes})` })
+        const lang = String(form.get('lang') ?? '').trim() || undefined
+        const result = await (opts.stt ?? voiceStt)(file, { ...(lang ? { lang } : {}) }, env)
+        if (!result.ok) {
+          log('voice.stt.failed', { status: result.status, error: result.error })
+          return json(result.status, { ok: false, error: result.error })
+        }
+        log('voice.stt', { bytes: file.size, chars: result.text.length })
+        return json(200, { ok: true, text: result.text })
       }
 
       // ── fleet panel (loopback proxy) ───────────────────────────────────────

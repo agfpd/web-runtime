@@ -88,6 +88,13 @@ function readRegistryPeers(env: NodeJS.ProcessEnv): RegistryPeer[] {
   }
 }
 
+/** All registry personalities (for the activity panel scan). */
+export function listRegistryPeers(env: NodeJS.ProcessEnv = process.env): string[] {
+  return readRegistryPeers(env)
+    .map(p => (typeof p.personality === 'string' ? p.personality : ''))
+    .filter(p => NAME_RE.test(p))
+}
+
 export function findPeerCwd(personality: string, env: NodeJS.ProcessEnv = process.env): string | null {
   if (!NAME_RE.test(personality)) return null
   const entry = readRegistryPeers(env).find(p => p.personality === personality)

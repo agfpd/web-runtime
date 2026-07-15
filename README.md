@@ -66,10 +66,16 @@ web-runtime run [--port <n>]
 web-runtime doctor [--json]
 ```
 
+- **Activity stream.** While a peer works, the console tails its own transcript and
+  shows the turn live: every tool call with expandable FULL arguments and results,
+  thinking presence, context tokens, turn boundaries — richer than the Telegram
+  bridge. The panel shows what every busy peer is doing right now.
+- **Voice.** Record in the browser (MediaRecorder) → voice-connect STT → the peer
+  gets `🎤 [voice] <text>`; any reply can be spoken via voice-connect TTS (Ogg/Opus),
+  and agent-sent `.ogg` attachments play inline.
+
 ## Current bounds
 
-- Voice (record → STT, TTS playback) and the live activity stream — next milestones
-  of the working-product phase.
 - Approvals surface, PWA — future phases.
 
 ## Docs

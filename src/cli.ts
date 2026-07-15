@@ -44,6 +44,8 @@ import { runSelfConfig, parsePort } from './selfConfig.ts'
 import { writeJsonAtomic } from './fsAtomic.ts'
 import { extractIapEnvelopes, parseIapEnvelope, isIntelligence, type IapEnvelope, type Intelligence } from './envelope.ts'
 import { frameConsoleInbound, iapDeliveryFailureVerdict, iapEnv, runIapSendCommand } from './iapSend.ts'
+import { ActivityEngine } from './activity.ts'
+import { activityEnabled, listRegistryPeers } from './commands.ts'
 import { HistoryStore, historyFilePath } from './history.ts'
 import { MessageHub, startConsoleServer, type SendVerdict } from './server.ts'
 import { readRouterInfo, resolveFleetEndpoint, routerJsonPath } from './fleet.ts'
@@ -375,6 +377,15 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     return { ok: false, detail: iapDeliveryFailureVerdict(result) }
   }
 
+  // Live activity engine (веха 2): transcript-tail + pane-log quiescence. The
+  // console never shows the OWNER's own activity — only fleet peers'.
+  const activity = new ActivityEngine({
+    env: process.env,
+    log: logEvt,
+    enabled: peer => activityEnabled(peer, process.env),
+    listPeers: () => listRegistryPeers(process.env).filter(p => p !== owner.personality),
+  })
+
   const server = startConsoleServer({
     port,
     owner: owner.personality,
@@ -383,10 +394,14 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     store,
     env: process.env,
     log: logEvt,
+    activity,
   })
   installStdinEnvelopeReader(hub, owner.personality)
 
   const cleanup = () => {
+    try {
+      activity.stop()
+    } catch {}
     try {
       server.stop(true)
     } catch {}

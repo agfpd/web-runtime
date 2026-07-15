@@ -14,8 +14,35 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/file/<msgId>/<idx>` | GET | download a RECORDED attachment; `?download=1` forces attachment disposition |
 | `/api/peer/<p>/commands` | GET | composer menu: `{ control:[{name,hint}], aliases:[{name,preview}], activity }` |
 | `/api/peer/<p>/command` | POST | `{ command }` → daemon control verb via Fleet API |
+| `/api/activity?peer=<p>` | GET | SSE: live turn events for one peer (replays the current turn on connect) |
+| `/api/activity/summary` | GET | SSE: busy-peers summary for the panel (`{peers:[{peer,busy,since,tool,label}]}`) |
+| `/api/voice/health` | GET | voice provider discovery verdict |
+| `/api/voice/tts` | POST | `{ text, lang?, voice? }` → Ogg/Opus bytes (voice-connect `/v1/audio/speech`) |
+| `/api/voice/stt` | POST | multipart `file` → `{ ok, text }` (voice-connect `/v1/audio/transcriptions`) |
 | `/api/fleet/snapshot` | GET | pass-through of daemon `GET /fleet/v1/snapshot` |
 | `/api/fleet/events` | GET | SSE pass-through of daemon `GET /fleet/v1/events?replay=N` |
+
+## Activity stream (веха 2)
+
+Source: the peer's own transcript (claude `~/.claude/projects/<slug>/*.jsonl`, codex
+rollout jsonl) tailed by byte-offset polling (500 ms), plus pane-log mtime quiescence
+for turn boundaries (busy < 4 s; pane path from the supervisor's serve.json). Event
+kinds: `turn-start`, `tool` (FULL input, capped 32 KB/event with a truncation flag),
+`tool-result` (full output, capped), `thinking` (presence), `text`, `tokens` (context
+occupancy), `turn-end` (duration/steps/tokens). Richer than the telegram bridge by
+design: full bodies are owner-only behind the tunnel gate. The `/activity off` toggle
+disables a peer's stream. Live runtime resolution: `iapeer live-runtime` verb
+(TTL-cached) with a pane-mtime fallback.
+
+## Voice (веха 3)
+
+Provider discovery: `<IAPEER_ROOT>/voice-provider.json` (voice-connect registration
+slot); `WEB_RUNTIME_VOICE_ENDPOINT` overrides. No provider → 503 + the client hides
+mic/speaker affordances. Recording arrives in the browser's native container
+(webm/opus in Chrome, mp4 in Safari — MediaRecorder emits no ogg anywhere); whisper
+accepts both; the transcript is sent to the peer as `🎤 [voice] <text>` (telegram
+parity). STT failure degrades to attaching the recording as a file. TTS returns
+`.ogg`/Opus (sync facade, text ≤ `WEB_RUNTIME_TTS_LIMIT`, default 2000).
 
 ## History
 

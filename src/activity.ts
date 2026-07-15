@@ -1,0 +1,753 @@
+// ActivityEngine — the live "what is the peer doing" channel (веха 2 of the
+// working-product phase). Ported from telegram-runtime's transcript-polling design
+// (its src/cli.ts activity section; functions COPIED, not imported — the package
+// exposes no library surface) and EXTENDED for the console:
+//
+//   telegram keeps only `tool + short label` per gesture; the console keeps the FULL
+//   tool input and tool result bodies (capped per event), thinking presence, text
+//   blocks, context tokens and turn boundaries. Full bodies are fine here — the
+//   console is the owner-only surface behind the operator's tunnel gate; the cap is
+//   a transport bound (SSE frames), not a privacy clip.
+//
+// Sources (same contracts telegram-runtime consumes, verified against live files):
+//   • claude: ~/.claude/projects/<slug(cwd)>/<newest>.jsonl — assistant lines carry
+//     tool_use/thinking/text blocks + usage; user lines carry tool_result blocks.
+//   • codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl — response_item payloads
+//     (function_call / custom_tool_call / *_output / reasoning) + token_count.
+//   • busy/turn-end: pane-log mtime quiescence (the supervisor repaints ~1Hz while
+//     the peer works). The pane-log path comes from the supervisor's serve.json
+//     (`paneLogPath`) — NOT hardcoded logs/lifecycle (infra peers live elsewhere).
+//   • live runtime: `iapeer live-runtime <p>` verb (TTL-cached), pane-mtime fallback.
+
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'fs'
+import { homedir } from 'os'
+import { basename, join } from 'path'
+import { spawnSync } from 'child_process'
+import { NAME_RE } from './constants.ts'
+import { resolveIapeerRoot } from './manifest.ts'
+
+// ── tunables (env-overridable, web-namespaced) ─────────────────────────────────
+
+const POLL_MS = Number(process.env.WEB_RUNTIME_ACTIVITY_POLL_MS ?? '') || 500
+const SUMMARY_SCAN_MS = Number(process.env.WEB_RUNTIME_ACTIVITY_SCAN_MS ?? '') || 2000
+const PANELOG_BUSY_MS = Number(process.env.WEB_RUNTIME_PANELOG_BUSY_MS ?? '') || 4000
+const CODEX_SESSION_WINDOW_MS = Number(process.env.WEB_RUNTIME_CODEX_WINDOW_MS ?? '') || 6 * 3600_000
+/** Per-event body cap: full args/results are the product point, but a multi-MB tool
+ *  result must not become a multi-MB SSE frame. Truncation is marked. */
+export const EVENT_BODY_CAP = Number(process.env.WEB_RUNTIME_ACTIVITY_BODY_CAP ?? '') || 32_768
+const LIVE_RUNTIME_TTL_MS = 5_000
+const LIVE_RUNTIME_NEG_TTL_MS = 60_000
+
+// ── event vocabulary ───────────────────────────────────────────────────────────
+
+export type ActivityEvent =
+  | { kind: 'turn-start'; peer: string; runtime: string; ts: string; seq: number }
+  | { kind: 'tool'; peer: string; ts: string; seq: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | { kind: 'tool-result'; peer: string; ts: string; seq: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
+  | { kind: 'thinking'; peer: string; ts: string; seq: number; chars?: number }
+  | { kind: 'text'; peer: string; ts: string; seq: number; text: string; textTruncated?: boolean }
+  | { kind: 'tokens'; peer: string; ts: string; seq: number; tokens: number }
+  | { kind: 'turn-end'; peer: string; ts: string; seq: number; durationMs: number; tokens: number | null; steps: number }
+
+export interface PeerActivitySummary {
+  peer: string
+  busy: boolean
+  /** ISO instant the current turn started (when busy). */
+  since?: string
+  runtime?: string
+  tool?: string
+  label?: string
+  tokens?: number
+}
+
+// ── small ports from telegram-runtime (same semantics) ────────────────────────
+
+export function shortToolName(name: string): string {
+  if (name.startsWith('mcp__')) {
+    const idx = name.lastIndexOf('__')
+    if (idx >= 0 && idx + 2 < name.length) return name.slice(idx + 2)
+  }
+  return name
+}
+
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
+}
+
+/** The short human gesture label (telegram parity) — shown in the card HEADER; the
+ *  full input travels alongside in `input`. */
+export function toolLabel(name: string, input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined
+  const inp = input as Record<string, unknown>
+  const short = shortToolName(name)
+  const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
+  if (short === 'Bash') {
+    const desc = str(inp.description)
+    if (desc) return oneLine(desc)
+    const cmd = str(inp.command)
+    if (cmd) return oneLine(cmd.trim().split(/\s+/)[0] ?? '')
+    return undefined
+  }
+  if (short === 'Read' || short === 'Edit' || short === 'Write' || short === 'NotebookEdit') {
+    const fp = str(inp.file_path) ?? str(inp.notebook_path)
+    return fp ? oneLine(basename(fp)) : undefined
+  }
+  if (short === 'send_to_peer') return str(inp.personality)
+  if (short === 'Skill') {
+    const skill = str(inp.skill) ?? str(inp.name)
+    return skill ? oneLine(skill) : undefined
+  }
+  if (short === 'Task' || short === 'Agent') {
+    const sub = str(inp.subagent_type) ?? str(inp.description)
+    return sub ? oneLine(sub) : undefined
+  }
+  const generic = str(inp.query) ?? str(inp.pattern) ?? str(inp.description)
+  return generic ? oneLine(generic) : undefined
+}
+
+function codexCallLabel(name: string, args: unknown): string | undefined {
+  if (typeof args !== 'string' || !args) return undefined
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(args) as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+  if (typeof parsed.personality === 'string' && shortToolName(name) === 'send_to_peer') return parsed.personality
+  const cmd = parsed.cmd ?? parsed.command
+  if ((name === 'exec_command' || name === 'shell' || name === 'bash') && typeof cmd === 'string') {
+    return oneLine(cmd.trim().split(/\s+/)[0] ?? '')
+  }
+  const fp = parsed.file_path ?? parsed.path
+  if (typeof fp === 'string') return basename(fp)
+  return undefined
+}
+
+// ── body capping / result flattening ───────────────────────────────────────────
+
+export function capBody(value: string): { text: string; truncated: boolean } {
+  if (value.length <= EVENT_BODY_CAP) return { text: value, truncated: false }
+  return { text: value.slice(0, EVENT_BODY_CAP), truncated: true }
+}
+
+/** tool_result / *_output content → plain text. Claude: string or [{type:'text',…}];
+ *  codex: JSON-string of [{type:'input_text', text}] (observed live) or plain text. */
+export function flattenResultContent(content: unknown): string {
+  if (typeof content === 'string') {
+    // codex output is often a JSON-encoded array of {type,text} — unwrap if so.
+    const trimmed = content.trim()
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      try {
+        return flattenResultContent(JSON.parse(trimmed))
+      } catch {
+        return content
+      }
+    }
+    return content
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map(item => {
+        if (typeof item === 'string') return item
+        if (item && typeof item === 'object' && typeof (item as { text?: unknown }).text === 'string') {
+          return (item as { text: string }).text
+        }
+        return ''
+      })
+      .filter(Boolean)
+      .join('\n')
+  }
+  if (content && typeof content === 'object') {
+    const text = (content as { text?: unknown }).text
+    if (typeof text === 'string') return text
+    try {
+      return JSON.stringify(content)
+    } catch {
+      return String(content)
+    }
+  }
+  return content === undefined || content === null ? '' : String(content)
+}
+
+// ── rich line parsers (the telegram parsers EXTENDED — full bodies kept) ───────
+
+type RawEvent =
+  | { kind: 'tool'; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | { kind: 'tool-result'; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
+  | { kind: 'thinking'; chars?: number }
+  | { kind: 'text'; text: string; textTruncated?: boolean }
+  | { kind: 'tokens'; tokens: number }
+
+export function claudeRichEvents(obj: unknown): RawEvent[] {
+  const o = obj as Record<string, any> | null
+  if (!o || o.isSidechain) return []
+  const out: RawEvent[] = []
+  if (o.type === 'assistant') {
+    const content = o.message?.content
+    if (Array.isArray(content)) {
+      for (const c of content) {
+        if (!c || typeof c !== 'object') continue
+        if (c.type === 'tool_use' && typeof c.name === 'string') {
+          let input: string | undefined
+          let inputTruncated: boolean | undefined
+          if (c.input && typeof c.input === 'object' && Object.keys(c.input).length) {
+            const capped = capBody(JSON.stringify(c.input, null, 1))
+            input = capped.text
+            if (capped.truncated) inputTruncated = true
+          }
+          out.push({
+            kind: 'tool',
+            ...(typeof c.id === 'string' ? { callId: c.id } : {}),
+            tool: shortToolName(c.name),
+            ...(toolLabel(c.name, c.input) !== undefined ? { label: toolLabel(c.name, c.input) } : {}),
+            ...(input !== undefined ? { input } : {}),
+            ...(inputTruncated ? { inputTruncated } : {}),
+          })
+        } else if (c.type === 'thinking') {
+          out.push({ kind: 'thinking', ...(typeof c.thinking === 'string' ? { chars: c.thinking.length } : {}) })
+        } else if (c.type === 'text' && typeof c.text === 'string' && c.text.trim()) {
+          const capped = capBody(c.text)
+          out.push({ kind: 'text', text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}) })
+        }
+      }
+    }
+    const u = o.message?.usage
+    if (u && typeof u === 'object') {
+      const n = (v: unknown): number => (typeof v === 'number' && v > 0 ? v : 0)
+      const total = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens)
+      if (total > 0) out.push({ kind: 'tokens', tokens: total })
+    }
+  } else if (o.type === 'user') {
+    const content = o.message?.content
+    if (Array.isArray(content)) {
+      for (const c of content) {
+        if (c && typeof c === 'object' && c.type === 'tool_result') {
+          const flat = flattenResultContent(c.content)
+          const capped = capBody(flat)
+          out.push({
+            kind: 'tool-result',
+            ...(typeof c.tool_use_id === 'string' ? { callId: c.tool_use_id } : {}),
+            output: capped.text,
+            ...(capped.truncated ? { outputTruncated: true } : {}),
+            ...(c.is_error === true ? { isError: true } : {}),
+          })
+        }
+      }
+    }
+  }
+  return out
+}
+
+export function codexRichEvents(obj: unknown): RawEvent[] {
+  const o = obj as Record<string, any> | null
+  const p = o?.payload
+  if (!p || typeof p !== 'object') return []
+  const t = p.type
+  if (t === 'function_call' && typeof p.name === 'string') {
+    const capped = typeof p.arguments === 'string' && p.arguments ? capBody(p.arguments) : undefined
+    return [
+      {
+        kind: 'tool',
+        ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
+        tool: shortToolName(p.name),
+        ...(codexCallLabel(p.name, p.arguments) !== undefined ? { label: codexCallLabel(p.name, p.arguments) } : {}),
+        ...(capped ? { input: capped.text, ...(capped.truncated ? { inputTruncated: true } : {}) } : {}),
+      },
+    ]
+  }
+  if (t === 'custom_tool_call' && typeof p.name === 'string') {
+    const capped = typeof p.input === 'string' && p.input ? capBody(p.input) : undefined
+    return [
+      {
+        kind: 'tool',
+        ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
+        tool: shortToolName(p.name),
+        ...(capped ? { input: capped.text, ...(capped.truncated ? { inputTruncated: true } : {}) } : {}),
+      },
+    ]
+  }
+  if (t === 'function_call_output' || t === 'custom_tool_call_output') {
+    const capped = capBody(flattenResultContent(p.output))
+    return [
+      {
+        kind: 'tool-result',
+        ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
+        output: capped.text,
+        ...(capped.truncated ? { outputTruncated: true } : {}),
+      },
+    ]
+  }
+  if (t === 'local_shell_call') return [{ kind: 'tool', tool: 'shell' }]
+  if (t === 'tool_search_call') return [{ kind: 'tool', tool: 'tool_search' }]
+  if (t === 'image_generation_call') return [{ kind: 'tool', tool: 'image_generation' }]
+  if (t === 'reasoning') return [{ kind: 'thinking' }]
+  if (t === 'agent_message' && typeof p.message === 'string' && p.message.trim()) {
+    const capped = capBody(p.message)
+    return [{ kind: 'text', text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}) }]
+  }
+  if (t === 'token_count') {
+    const v = p.info?.last_token_usage?.input_tokens
+    if (typeof v === 'number' && v > 0) return [{ kind: 'tokens', tokens: v }]
+  }
+  return []
+}
+
+// ── transcript location (telegram port) ────────────────────────────────────────
+
+export function claudeProjectDirName(cwd: string): string {
+  return cwd.replace(/[^a-zA-Z0-9]/g, '-')
+}
+
+function latestJsonl(dir: string): string | null {
+  let best: { path: string; mtime: number } | null = null
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isFile() || !e.name.endsWith('.jsonl')) continue
+      const p = join(dir, e.name)
+      try {
+        const m = statSync(p).mtimeMs
+        if (!best || m > best.mtime) best = { path: p, mtime: m }
+      } catch {}
+    }
+  } catch {
+    return null
+  }
+  return best?.path ?? null
+}
+
+export function claudeTranscriptPath(cwd: string): string | null {
+  return latestJsonl(join(homedir(), '.claude', 'projects', claudeProjectDirName(cwd)))
+}
+
+export function codexTranscriptPath(cwd: string): string | null {
+  const root = join(homedir(), '.codex', 'sessions')
+  const want = cwd.replace(/\/+$/, '').toLowerCase()
+  const cutoff = Date.now() - CODEX_SESSION_WINDOW_MS
+  const candidates: { path: string; mtime: number }[] = []
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 4) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      const p = join(dir, e.name)
+      if (e.isDirectory()) walk(p, depth + 1)
+      else if (e.isFile() && e.name.startsWith('rollout-') && e.name.endsWith('.jsonl')) {
+        try {
+          const m = statSync(p).mtimeMs
+          if (m >= cutoff) candidates.push({ path: p, mtime: m })
+        } catch {}
+      }
+    }
+  }
+  walk(root, 0)
+  candidates.sort((a, b) => b.mtime - a.mtime)
+  for (const c of candidates) {
+    try {
+      const firstLine = readFileSync(c.path, 'utf8').split('\n', 1)[0]
+      const meta = JSON.parse(firstLine)
+      const metaCwd = meta?.payload?.cwd ?? meta?.cwd
+      if (typeof metaCwd === 'string' && metaCwd.replace(/\/+$/, '').toLowerCase() === want) return c.path
+    } catch {}
+  }
+  return null
+}
+
+export function transcriptPathFor(cwd: string, runtime: string): string | null {
+  return runtime === 'codex' ? codexTranscriptPath(cwd) : claudeTranscriptPath(cwd)
+}
+
+// ── peer location: registry + supervisor state ─────────────────────────────────
+
+export interface PeerLocation {
+  personality: string
+  cwd: string
+  runtimes: string[]
+  defaultRuntime: string
+}
+
+export function locatePeer(personality: string, env: NodeJS.ProcessEnv = process.env): PeerLocation | null {
+  if (!NAME_RE.test(personality)) return null
+  const path = join(resolveIapeerRoot(env), 'peers-profiles.json')
+  if (!existsSync(path)) return null
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as { peers?: unknown }
+    const peers = Array.isArray(raw.peers) ? (raw.peers as Record<string, any>[]) : []
+    const entry = peers.find(p => p?.personality === personality)
+    if (!entry || typeof entry.cwd !== 'string' || !entry.cwd) return null
+    const def = typeof entry.default_runtime === 'string' && entry.default_runtime ? entry.default_runtime : 'claude'
+    const runtimes = Array.isArray(entry.runtimes)
+      ? entry.runtimes.filter((r: unknown): r is string => typeof r === 'string')
+      : [def]
+    return { personality, cwd: entry.cwd, runtimes: [...new Set([def, ...runtimes])], defaultRuntime: def }
+  } catch {
+    return null
+  }
+}
+
+/** Pane-log path: the supervisor's serve.json `paneLogPath` is authoritative
+ *  (infra peers log outside logs/lifecycle); the conventional path is the fallback. */
+export function paneLogPathFor(personality: string, runtime: string, env: NodeJS.ProcessEnv = process.env): string {
+  const root = resolveIapeerRoot(env)
+  const servePath = join(root, 'state', 'supervisor', `${runtime}-${personality}.serve.json`)
+  try {
+    const serve = JSON.parse(readFileSync(servePath, 'utf8')) as { paneLogPath?: unknown }
+    if (typeof serve.paneLogPath === 'string' && serve.paneLogPath) return serve.paneLogPath
+  } catch {}
+  return join(root, 'logs', 'lifecycle', `${runtime}-${personality}.log`)
+}
+
+export function paneLogAgeMs(personality: string, runtime: string, env: NodeJS.ProcessEnv = process.env): number | null {
+  try {
+    return Date.now() - statSync(paneLogPathFor(personality, runtime, env)).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+// live-runtime verb + TTL cache + pane-mtime fallback (telegram port, sync flavor —
+// the verb answers from daemon state in single-digit ms on loopback).
+const liveRuntimeCache = new Map<string, { runtime: string | null; at: number }>()
+
+export function resolveActiveRuntime(loc: PeerLocation, env: NodeJS.ProcessEnv = process.env): string {
+  const cached = liveRuntimeCache.get(loc.personality)
+  if (cached) {
+    const ttl = cached.runtime ? LIVE_RUNTIME_TTL_MS : LIVE_RUNTIME_NEG_TTL_MS
+    if (Date.now() - cached.at < ttl && cached.runtime) return cached.runtime
+    if (Date.now() - cached.at < ttl && !cached.runtime) return freshestRuntime(loc, env)
+  }
+  const bin = env.WEB_RUNTIME_IAPEER_BIN ?? env.IAP_BIN ?? 'iapeer'
+  try {
+    const r = spawnSync(bin, ['live-runtime', loc.personality], { timeout: 3000, encoding: 'utf8' })
+    const out = (r.stdout ?? '').trim()
+    if (r.status === 0 && out && loc.runtimes.includes(out)) {
+      liveRuntimeCache.set(loc.personality, { runtime: out, at: Date.now() })
+      return out
+    }
+  } catch {}
+  liveRuntimeCache.set(loc.personality, { runtime: null, at: Date.now() })
+  return freshestRuntime(loc, env)
+}
+
+function freshestRuntime(loc: PeerLocation, env: NodeJS.ProcessEnv): string {
+  let best: { runtime: string; age: number } | null = null
+  for (const rt of loc.runtimes) {
+    const age = paneLogAgeMs(loc.personality, rt, env)
+    if (age !== null && (!best || age < best.age)) best = { runtime: rt, age }
+  }
+  return best?.runtime ?? loc.defaultRuntime
+}
+
+// ── byte-offset transcript reader (telegram port, rich parse) ──────────────────
+
+export interface RichReader {
+  path: string
+  poll: () => RawEvent[]
+}
+
+export function createRichReader(path: string, runtime: string, startAtEof = true): RichReader | null {
+  const parse = runtime === 'codex' ? codexRichEvents : claudeRichEvents
+  let offset = 0
+  try {
+    offset = startAtEof ? statSync(path).size : 0
+  } catch {
+    return null
+  }
+  return {
+    path,
+    poll(): RawEvent[] {
+      try {
+        const size = statSync(path).size
+        if (size < offset) offset = 0 // rotated/truncated
+        if (size <= offset) return []
+        const len = size - offset
+        const buf = Buffer.allocUnsafe(len)
+        const fd = openSync(path, 'r')
+        try {
+          readSync(fd, buf, 0, len, offset)
+        } finally {
+          closeSync(fd)
+        }
+        const text = buf.toString('utf8')
+        const lastNl = text.lastIndexOf('\n')
+        if (lastNl < 0) return []
+        const consumed = text.slice(0, lastNl + 1)
+        offset += Buffer.byteLength(consumed, 'utf8')
+        const events: RawEvent[] = []
+        for (const line of consumed.split('\n')) {
+          if (!line.trim()) continue
+          let obj: unknown
+          try {
+            obj = JSON.parse(line)
+          } catch {
+            continue
+          }
+          for (const e of parse(obj)) events.push(e)
+        }
+        return events
+      } catch {
+        return []
+      }
+    },
+  }
+}
+
+// ── the engine ─────────────────────────────────────────────────────────────────
+
+interface Watcher {
+  peer: string
+  loc: PeerLocation
+  runtime: string
+  reader: RichReader | null
+  timer: ReturnType<typeof setInterval>
+  turnActive: boolean
+  turnStartedAt: number
+  steps: number
+  tokens: number | null
+  seq: number
+  /** Current-turn replay ring so a chat opened mid-turn sees the turn so far. */
+  turnRing: ActivityEvent[]
+  subscribers: Set<(e: ActivityEvent) => void>
+  /** Watcher survives with zero subscribers only while the peer is busy (summary). */
+  idleSince: number | null
+}
+
+const TURN_RING_CAP = 400
+
+/** Omit distributed over a union (plain Omit collapses union members). */
+type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never
+
+export interface ActivityEngineOptions {
+  env?: NodeJS.ProcessEnv
+  log?: (evt: string, fields: Record<string, unknown>) => void
+  /** Per-peer gate (the /activity console toggle). */
+  enabled?: (peer: string) => boolean
+  /** Peers to scan for the panel summary (personalities). */
+  listPeers?: () => string[]
+}
+
+export class ActivityEngine {
+  private env: NodeJS.ProcessEnv
+  private log: (evt: string, fields: Record<string, unknown>) => void
+  private enabled: (peer: string) => boolean
+  private listPeers: () => string[]
+  private watchers = new Map<string, Watcher>()
+  private summary = new Map<string, PeerActivitySummary>()
+  private summarySubscribers = new Set<() => void>()
+  private scanTimer: ReturnType<typeof setInterval> | null = null
+
+  constructor(opts: ActivityEngineOptions = {}) {
+    this.env = opts.env ?? process.env
+    this.log = opts.log ?? (() => {})
+    this.enabled = opts.enabled ?? (() => true)
+    this.listPeers = opts.listPeers ?? (() => [])
+  }
+
+  /** Live per-peer event stream for an open chat. Replays the current turn, then
+   *  streams. Returns the unsubscribe. */
+  subscribe(peer: string, fn: (e: ActivityEvent) => void): () => void {
+    const watcher = this.ensureWatcher(peer)
+    if (!watcher) return () => {}
+    for (const e of watcher.turnRing) {
+      try {
+        fn(e)
+      } catch {}
+    }
+    watcher.subscribers.add(fn)
+    watcher.idleSince = null
+    return () => {
+      watcher.subscribers.delete(fn)
+      if (!watcher.subscribers.size) watcher.idleSince = Date.now()
+    }
+  }
+
+  subscribeSummary(fn: () => void): () => void {
+    this.summarySubscribers.add(fn)
+    if (!this.scanTimer) {
+      this.scanTimer = setInterval(() => this.scan(), SUMMARY_SCAN_MS)
+      this.scan()
+    }
+    return () => {
+      this.summarySubscribers.delete(fn)
+      if (!this.summarySubscribers.size && this.scanTimer) {
+        clearInterval(this.scanTimer)
+        this.scanTimer = null
+      }
+    }
+  }
+
+  summarySnapshot(): PeerActivitySummary[] {
+    return [...this.summary.values()].filter(s => s.busy)
+  }
+
+  stop(): void {
+    for (const w of this.watchers.values()) clearInterval(w.timer)
+    this.watchers.clear()
+    if (this.scanTimer) clearInterval(this.scanTimer)
+    this.scanTimer = null
+  }
+
+  // ── internals ────────────────────────────────────────────────────────────────
+
+  private ensureWatcher(peer: string): Watcher | null {
+    const existing = this.watchers.get(peer)
+    if (existing) return existing
+    if (!this.enabled(peer)) return null
+    const loc = locatePeer(peer, this.env)
+    if (!loc) return null
+    const runtime = resolveActiveRuntime(loc, this.env)
+    const path = transcriptPathFor(loc.cwd, runtime)
+    const watcher: Watcher = {
+      peer,
+      loc,
+      runtime,
+      reader: path ? createRichReader(path, runtime) : null,
+      timer: setInterval(() => this.tick(watcher), POLL_MS),
+      turnActive: false,
+      turnStartedAt: 0,
+      steps: 0,
+      tokens: null,
+      seq: 0,
+      turnRing: [],
+      subscribers: new Set(),
+      idleSince: Date.now(),
+    }
+    this.watchers.set(peer, watcher)
+    this.log('activity.watch', { peer, runtime, transcript: path })
+    return watcher
+  }
+
+  private emit(watcher: Watcher, e: DistributiveOmit<ActivityEvent, 'ts' | 'seq' | 'peer'>): void {
+    const event = { ...e, peer: watcher.peer, ts: new Date().toISOString(), seq: ++watcher.seq } as ActivityEvent
+    watcher.turnRing.push(event)
+    if (watcher.turnRing.length > TURN_RING_CAP) watcher.turnRing.splice(0, watcher.turnRing.length - TURN_RING_CAP)
+    for (const fn of watcher.subscribers) {
+      try {
+        fn(event)
+      } catch {}
+    }
+  }
+
+  private tick(watcher: Watcher): void {
+    // Reap: no chat subscribers AND the peer has been idle a while → stop watching
+    // (the summary scan will re-create the watcher when the peer turns busy again).
+    if (
+      !watcher.subscribers.size &&
+      watcher.idleSince !== null &&
+      !watcher.turnActive &&
+      Date.now() - watcher.idleSince > 60_000
+    ) {
+      clearInterval(watcher.timer)
+      this.watchers.delete(watcher.peer)
+      return
+    }
+
+    const age = paneLogAgeMs(watcher.peer, watcher.runtime, this.env)
+    let busy = age !== null && age < PANELOG_BUSY_MS
+    // A declared runtime flip (e.g. claude → codex) surfaces as a fresher OTHER pane.
+    if (!busy && !watcher.turnActive) {
+      const rt = resolveActiveRuntime(watcher.loc, this.env)
+      if (rt !== watcher.runtime) {
+        watcher.runtime = rt
+        const path = transcriptPathFor(watcher.loc.cwd, rt)
+        watcher.reader = path ? createRichReader(path, rt) : null
+        const flippedAge = paneLogAgeMs(watcher.peer, rt, this.env)
+        busy = flippedAge !== null && flippedAge < PANELOG_BUSY_MS
+      }
+    }
+
+    const events = watcher.reader?.poll() ?? []
+
+    if ((busy || events.length) && !watcher.turnActive) {
+      watcher.turnActive = true
+      watcher.turnStartedAt = Date.now()
+      watcher.steps = 0
+      watcher.turnRing = []
+      // /new rotates the transcript — re-locate at each turn start.
+      const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime)
+      if (path && watcher.reader?.path !== path) {
+        watcher.reader = createRichReader(path, watcher.runtime)
+      }
+      this.emit(watcher, { kind: 'turn-start', runtime: watcher.runtime })
+      this.updateSummary(watcher, true)
+    }
+
+    for (const raw of events) {
+      if (raw.kind === 'tool') watcher.steps++
+      if (raw.kind === 'tokens') watcher.tokens = raw.tokens
+      this.emit(watcher, raw)
+      if (raw.kind === 'tool') {
+        const s = this.summary.get(watcher.peer)
+        if (s) {
+          s.tool = raw.tool
+          if (raw.label !== undefined) s.label = raw.label
+          else delete s.label
+          this.notifySummary()
+        }
+      }
+    }
+
+    if (watcher.turnActive && !busy && age !== null && age >= PANELOG_BUSY_MS && !events.length) {
+      watcher.turnActive = false
+      this.emit(watcher, {
+        kind: 'turn-end',
+        durationMs: Date.now() - watcher.turnStartedAt,
+        tokens: watcher.tokens,
+        steps: watcher.steps,
+      })
+      this.updateSummary(watcher, false)
+    }
+  }
+
+  private updateSummary(watcher: Watcher, busy: boolean): void {
+    const prev = this.summary.get(watcher.peer)
+    this.summary.set(watcher.peer, {
+      peer: watcher.peer,
+      busy,
+      ...(busy ? { since: new Date(watcher.turnStartedAt).toISOString(), runtime: watcher.runtime } : {}),
+      ...(busy && prev?.tool ? { tool: prev.tool, ...(prev.label !== undefined ? { label: prev.label } : {}) } : {}),
+      ...(watcher.tokens !== null ? { tokens: watcher.tokens } : {}),
+    })
+    this.notifySummary()
+  }
+
+  private notifySummary(): void {
+    for (const fn of this.summarySubscribers) {
+      try {
+        fn()
+      } catch {}
+    }
+  }
+
+  /** Panel scan: cheap pane-age stats over the whole registry; busy peers get a
+   *  watcher (so the summary carries their current tool) even with no open chat. */
+  private scan(): void {
+    let changed = false
+    for (const peer of this.listPeers()) {
+      if (!this.enabled(peer)) continue
+      const watcher = this.watchers.get(peer)
+      if (watcher) continue // its own tick maintains the summary
+      const loc = locatePeer(peer, this.env)
+      if (!loc) continue
+      let busy = false
+      for (const rt of loc.runtimes) {
+        const age = paneLogAgeMs(peer, rt, this.env)
+        if (age !== null && age < PANELOG_BUSY_MS) {
+          busy = true
+          break
+        }
+      }
+      if (busy) {
+        this.ensureWatcher(peer) // its first tick emits turn-start + summary
+        changed = true
+      } else if (this.summary.get(peer)?.busy) {
+        this.summary.set(peer, { peer, busy: false })
+        changed = true
+      }
+    }
+    if (changed) this.notifySummary()
+  }
+}

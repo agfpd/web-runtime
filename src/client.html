@@ -123,7 +123,10 @@
   .sysnote { align-self: center; color: var(--secondary-label); font-size: 12px; padding: 4px 12px; text-align: center; max-width: 90%; }
   /* attachments in bubbles */
   .att { display: block; margin-top: 6px; }
-  .att img { max-width: min(320px, 100%); max-height: 260px; border-radius: 10px; display: block; }
+  .att img {
+    max-width: min(320px, 100%); max-height: 260px; min-width: 48px; min-height: 48px;
+    border-radius: 10px; display: block; background: var(--chip-bg); object-fit: contain;
+  }
   .att audio { max-width: 280px; display: block; }
   .att video { max-width: min(320px, 100%); max-height: 260px; border-radius: 10px; display: block; }
   .att-card {
@@ -141,11 +144,33 @@
   .chip .cname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip button { background: none; border: none; color: var(--secondary-label); cursor: pointer; font-size: 14px; padding: 0 2px; }
   #composer { display: flex; gap: 8px; align-items: flex-end; }
-  #attachBtn {
+  #attachBtn, #micBtn {
     flex: none; background: none; border: none; color: var(--accent); font-size: 22px;
     cursor: pointer; min-width: 40px; min-height: 40px; border-radius: 10px;
   }
-  #attachBtn:hover { background: var(--chip-bg); }
+  #micBtn { font-size: 18px; }
+  #attachBtn:hover, #micBtn:hover { background: var(--chip-bg); }
+  body.novoice #micBtn, body.novoice .spk { display: none; }
+  #recBar {
+    display: none; align-items: center; gap: 10px; padding: 6px 8px 10px;
+    color: var(--secondary-label); font-size: 13px;
+  }
+  body.recording #recBar { display: flex; }
+  body.recording #composer { display: none; }
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--stopped); flex: none; }
+  @media (prefers-reduced-motion: no-preference) { body.recording .rec-dot { animation: pulse 1s ease-in-out infinite; } }
+  #recTime { font-variant-numeric: tabular-nums; color: var(--label); }
+  .rec-hint { flex: 1; }
+  #recSend, #recCancel {
+    background: var(--chip-bg); border: none; border-radius: 12px; min-width: 44px; min-height: 36px;
+    cursor: pointer; font-size: 15px; color: var(--label);
+  }
+  #recSend { background: var(--accent); color: #fff; }
+  .spk {
+    background: none; border: none; cursor: pointer; font-size: 12px; padding: 0 3px;
+    opacity: .7; color: inherit;
+  }
+  .spk:hover { opacity: 1; }
   #input {
     flex: 1; resize: none; max-height: 160px; padding: 9px 14px; border-radius: 18px;
     border: 1px solid var(--separator); background: var(--bg); color: var(--label);
@@ -175,6 +200,40 @@
     color: var(--accent); font-weight: 600; font-size: 15px;
   }
   #empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--secondary-label); }
+  /* ── activity turn block (веха 2) ── */
+  .peer .act { color: var(--accent); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .turn {
+    align-self: stretch; max-width: 100%; border: 1px solid var(--separator);
+    border-radius: 12px; padding: 10px 12px; font-size: 13px; background: transparent;
+  }
+  .turn .thead { color: var(--secondary-label); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .turn.live .thead .pulse {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .turn.live .thead .pulse { animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
+  }
+  .tcard { margin-top: 7px; border-left: 2px solid var(--separator); padding-left: 9px; }
+  .tcard .thdr {
+    cursor: pointer; display: flex; gap: 7px; align-items: baseline; min-height: 22px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px;
+  }
+  .tcard .thdr .tglyph { flex: none; color: var(--secondary-label); }
+  .tcard.err .thdr .tglyph { color: var(--stopped); }
+  .tcard.done .thdr .tglyph { color: var(--live); }
+  .tcard .thdr .tname { font-weight: 590; }
+  .tcard .thdr .tlabel { color: var(--secondary-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tcard .tbody { display: none; }
+  .tcard.open .tbody { display: block; }
+  pre.io {
+    background: var(--bg2); border-radius: 8px; padding: 8px; margin: 5px 0;
+    overflow: auto; max-height: 240px; white-space: pre-wrap; word-break: break-word;
+    font: 11.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--label);
+  }
+  pre.io .iolabel { display: block; color: var(--tertiary-label); font-size: 10px; margin-bottom: 3px; }
+  .ttext { margin-top: 7px; white-space: pre-wrap; word-break: break-word; }
+  .thinkrow { margin-top: 7px; color: var(--tertiary-label); font-style: italic; font-size: 12px; }
   /* ── mobile ── */
   @media (max-width: 720px) {
     #sidebar { width: 100%; }
@@ -215,9 +274,11 @@
       <div id="slashMenu"></div>
       <div id="sendError"></div>
       <div id="chips"></div>
+      <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>
       <div id="composer">
         <button id="attachBtn" title="attach files">＋</button>
         <textarea id="input" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
+        <button id="micBtn" title="voice message">🎙</button>
         <button id="sendBtn">Send</button>
       </div>
       <input id="fileInput" type="file" multiple hidden>
@@ -240,6 +301,7 @@ const state = {
   historyLoaded: Object.create(null),     // peer -> true once fetched
   noOlder: Object.create(null),           // peer -> true when history exhausted
   slashIndex: 0,
+  activitySummary: Object.create(null),   // peer -> {busy, tool, label, since}
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -297,10 +359,15 @@ function renderPeers() {
   box.innerHTML = rows.map(p => {
     const glyphs = (p.runtimes || []).map(glyphFor).join('');
     const unread = state.unread[p.personality] || 0;
+    const s = state.activitySummary[p.personality];
+    const doing = s && s.busy
+      ? '<span class="act">▸ ' + esc(s.tool || 'working') + (s.label ? ': ' + esc(s.label) : '') +
+        (s.since ? ' · ' + fmtDur(Date.now() - new Date(s.since).getTime()) : '') + '</span>'
+      : '<span class="desc">' + esc(p.description || '') + '</span>';
     return '<div class="peer' + (state.selected === p.personality ? ' sel' : '') + '" data-peer="' + esc(p.personality) + '">' +
       '<span class="glyphs">' + glyphs + '</span>' +
       '<span class="col"><span class="name">' + esc(p.personality) + '</span><br>' +
-      '<span class="desc">' + esc(p.description || '') + '</span></span>' +
+      doing + '</span>' +
       (unread ? '<span class="badge">' + unread + '</span>' : '') +
       '</div>';
   }).join('');
@@ -402,9 +469,28 @@ function renderMessage(m, fresh) {
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
   metaBits.push(esc(fmtTs(m.ts)));
   if (m.dir === 'in' && m.runtime && m.runtime !== 'web') metaBits.push('via ' + esc(m.runtime));
+  if (m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak">🔊</button>');
   const atts = (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
-  return '<div class="msg ' + m.dir + (fresh ? ' fresh' : '') + '">' + esc(m.text) + atts +
+  return '<div class="msg ' + m.dir + (fresh ? ' fresh' : '') + '"><span class="mtext">' + esc(m.text) + '</span>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span></div>';
+}
+
+// ── typewriter (направление 5: рендер-эффект ТОЛЬКО для свежих блоков) ─────────
+const REDUCED_MOTION = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function typewrite(el, text) {
+  if (REDUCED_MOTION || !text || text.length < 24) { el.textContent = text; return; }
+  const log = $('log');
+  const durationMs = Math.min(2500, 300 + text.length * 4);
+  const start = performance.now();
+  el.textContent = '';
+  function frame(now) {
+    const t = Math.min(1, (now - start) / durationMs);
+    el.textContent = text.slice(0, Math.ceil(text.length * t));
+    if (t < 1) requestAnimationFrame(frame);
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+  }
+  requestAnimationFrame(frame);
 }
 
 function renderLog(keepScroll) {
@@ -419,6 +505,8 @@ function renderLog(keepScroll) {
   const olderBtn = document.getElementById('older');
   if (olderBtn) { olderBtn.style.display = 'inline-block'; olderBtn.addEventListener('click', loadOlder); }
   if (!keepScroll) log.scrollTop = log.scrollHeight;
+  // A full re-render detaches any live turn block; the replay ring restores it.
+  if (act.esPeer && act.esPeer === state.selected && act.block) connectActivity(act.esPeer);
 }
 
 function renderChatHeader() {
@@ -441,6 +529,7 @@ function selectPeer(name) {
   renderPeers(); renderChatHeader(); renderLog();
   if (!state.historyLoaded[name]) loadPeerHistory(name);
   loadPeerCommands(name);
+  connectActivity(name);
   hideSlashMenu();
   $('input').focus();
 }
@@ -460,8 +549,159 @@ function appendLive(m) {
     else {
       log.insertAdjacentHTML('beforeend', renderMessage(m, true));
       if (nearBottom) log.scrollTop = log.scrollHeight;
+      // Typewriter — честный рендер-эффект: блок уже материализовался целиком,
+      // печатаем только СВЕЖЕ-прибывший входящий текст (история — мгновенно).
+      if (m.dir === 'in' && m.kind !== 'system' && m.text) {
+        const span = log.querySelector('.msg:last-of-type .mtext');
+        if (span) typewrite(span, m.text);
+      }
     }
   }
+}
+
+// ── activity stream (веха 2: детальный «ход в процессе») ───────────────────────
+const act = { es: null, esPeer: null, block: null, cards: new Map(), think: null, startAt: 0, ticker: null, tokens: null };
+
+function actReset() {
+  if (act.ticker) { clearInterval(act.ticker); act.ticker = null; }
+  act.block = null; act.cards = new Map(); act.think = null; act.tokens = null;
+}
+
+function disconnectActivity() {
+  if (act.es) { act.es.close(); act.es = null; act.esPeer = null; }
+  actReset();
+}
+
+function connectActivity(peer) {
+  disconnectActivity();
+  act.es = new EventSource('/api/activity?peer=' + encodeURIComponent(peer));
+  act.esPeer = peer;
+  act.es.addEventListener('activity', ev => {
+    let e; try { e = JSON.parse(ev.data); } catch { return; }
+    if (e.peer === state.selected) handleActivity(e);
+  });
+}
+
+function actAppend(el) {
+  const log = $('log');
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+  (act.block ? act.block : log).appendChild(el);
+  if (nearBottom) log.scrollTop = log.scrollHeight;
+}
+
+function fmtDur(ms) {
+  const s = Math.max(1, Math.floor(ms / 1000));
+  if (s >= 3600) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
+  if (s >= 60) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+  return s + 's';
+}
+function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + 'k' : String(n); }
+
+function actHeader() {
+  if (!act.block) return;
+  const head = act.block.querySelector('.thead .tinfo');
+  if (!head) return;
+  const bits = [fmtDur(Date.now() - act.startAt)];
+  if (act.tokens) bits.push(fmtTokens(act.tokens) + ' tokens');
+  head.textContent = bits.join(' · ');
+}
+
+function handleActivity(e) {
+  const log = $('log');
+  if (e.kind === 'turn-start') {
+    actReset();
+    const block = document.createElement('div');
+    block.className = 'turn live';
+    block.innerHTML = '<div class="thead"><span class="pulse"></span><span class="tstate">ход · ' + esc(e.runtime) + '</span><span class="tinfo"></span></div>';
+    act.block = null; // append to log root
+    actAppend(block);
+    act.block = block;
+    act.startAt = Date.now();
+    act.ticker = setInterval(actHeader, 1000);
+    return;
+  }
+  if (!act.block) {
+    // mid-turn attach (replay ring gives us events without a seen turn-start)
+    handleActivity({ kind: 'turn-start', peer: e.peer, runtime: '…' });
+  }
+  if (e.kind === 'tool') {
+    if (act.think) { act.think.remove(); act.think = null; }
+    const card = document.createElement('div');
+    card.className = 'tcard';
+    card.innerHTML = '<div class="thdr"><span class="tglyph">▸</span><span class="tname">' + esc(e.tool) + '</span>' +
+      (e.label ? '<span class="tlabel">' + esc(e.label) + '</span>' : '') + '</div><div class="tbody"></div>';
+    const body = card.querySelector('.tbody');
+    if (e.input) {
+      const pre = document.createElement('pre'); pre.className = 'io';
+      pre.innerHTML = '<span class="iolabel">input' + (e.inputTruncated ? ' (truncated)' : '') + '</span>';
+      pre.appendChild(document.createTextNode(e.input));
+      body.appendChild(pre);
+    }
+    card.querySelector('.thdr').addEventListener('click', () => card.classList.toggle('open'));
+    if (e.callId) act.cards.set(e.callId, card);
+    actAppend(card);
+    return;
+  }
+  if (e.kind === 'tool-result') {
+    const card = e.callId && act.cards.get(e.callId);
+    if (!card) return;
+    card.classList.add(e.isError ? 'err' : 'done');
+    card.querySelector('.tglyph').textContent = e.isError ? '✗' : '✓';
+    if (e.output) {
+      const pre = document.createElement('pre'); pre.className = 'io';
+      pre.innerHTML = '<span class="iolabel">result' + (e.outputTruncated ? ' (truncated)' : '') + '</span>';
+      pre.appendChild(document.createTextNode(e.output));
+      card.querySelector('.tbody').appendChild(pre);
+    }
+    return;
+  }
+  if (e.kind === 'thinking') {
+    if (!act.think) {
+      act.think = document.createElement('div');
+      act.think.className = 'thinkrow';
+      act.think.textContent = '⋯ thinking';
+      actAppend(act.think);
+    }
+    return;
+  }
+  if (e.kind === 'text') {
+    if (act.think) { act.think.remove(); act.think = null; }
+    const p = document.createElement('div');
+    p.className = 'ttext';
+    actAppend(p);
+    typewrite(p, e.text + (e.textTruncated ? '…' : ''));
+    return;
+  }
+  if (e.kind === 'tokens') { act.tokens = e.tokens; actHeader(); return; }
+  if (e.kind === 'turn-end') {
+    if (act.think) { act.think.remove(); act.think = null; }
+    act.block.classList.remove('live');
+    const state_ = act.block.querySelector('.tstate');
+    if (state_) state_.textContent = '✓ ход завершён';
+    const info = act.block.querySelector('.tinfo');
+    if (info) {
+      const bits = [fmtDur(e.durationMs)];
+      if (e.tokens) bits.push(fmtTokens(e.tokens) + ' tokens');
+      bits.push(e.steps + ' шагов');
+      info.textContent = bits.join(' · ');
+    }
+    if (act.ticker) { clearInterval(act.ticker); act.ticker = null; }
+    act.block = null; act.cards = new Map();
+    return;
+  }
+}
+
+// ── activity summary (панель: «чем занят») ─────────────────────────────────────
+function connectActivitySummary() {
+  const es = new EventSource('/api/activity/summary');
+  es.addEventListener('summary', ev => {
+    try {
+      const parsed = JSON.parse(ev.data);
+      state.activitySummary = Object.create(null);
+      for (const s of parsed.peers || []) state.activitySummary[s.peer] = s;
+      renderPeers();
+    } catch {}
+  });
 }
 
 function showSendError(text) {
@@ -597,6 +837,124 @@ function autosize() {
   input.style.height = Math.min(input.scrollHeight, 160) + 'px';
 }
 
+// ── voice (веха 3) ───────────────────────────────────────────────────────────
+const rec = { mr: null, stream: null, chunks: [], timer: null, startAt: 0, mime: '' };
+
+async function loadVoiceHealth() {
+  try {
+    const { status, body } = await fetchJson('/api/voice/health');
+    if (status !== 200 || !body.voice) document.body.classList.add('novoice');
+  } catch { document.body.classList.add('novoice'); }
+}
+
+function pickAudioMime() {
+  if (!window.MediaRecorder) return null;
+  for (const m of ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']) {
+    if (MediaRecorder.isTypeSupported(m)) return m;
+  }
+  return '';
+}
+
+function recExt() {
+  if (rec.mime.includes('ogg')) return 'ogg';
+  if (rec.mime.includes('webm')) return 'webm';
+  if (rec.mime.includes('mp4')) return 'm4a';
+  return 'webm';
+}
+
+async function startRec() {
+  if (!state.selected || rec.mr) return;
+  const mime = pickAudioMime();
+  if (mime === null) { showSendError('MediaRecorder is not supported in this browser'); return; }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) { showSendError('microphone: ' + err); return; }
+  rec.stream = stream;
+  rec.mime = mime;
+  rec.chunks = [];
+  rec.mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+  rec.mr.ondataavailable = e => { if (e.data && e.data.size) rec.chunks.push(e.data); };
+  rec.mr.start(250);
+  rec.startAt = Date.now();
+  document.body.classList.add('recording');
+  $('recTime').textContent = '0:00';
+  rec.timer = setInterval(() => {
+    const s = Math.floor((Date.now() - rec.startAt) / 1000);
+    $('recTime').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }, 500);
+}
+
+function teardownRec() {
+  if (rec.timer) { clearInterval(rec.timer); rec.timer = null; }
+  if (rec.stream) { for (const t of rec.stream.getTracks()) t.stop(); rec.stream = null; }
+  rec.mr = null;
+  document.body.classList.remove('recording');
+}
+
+function stopRec(sendIt) {
+  const mr = rec.mr;
+  if (!mr) return;
+  mr.onstop = () => {
+    const blob = new Blob(rec.chunks, { type: rec.mime || 'audio/webm' });
+    const chunks = rec.chunks; rec.chunks = [];
+    teardownRec();
+    if (sendIt && blob.size) sttAndSend(blob);
+    void chunks;
+  };
+  try { mr.stop(); } catch { teardownRec(); }
+}
+
+async function sttAndSend(blob) {
+  const peer = state.selected;
+  if (!peer) return;
+  showSendError('');
+  $('micBtn').disabled = true;
+  try {
+    const form = new FormData();
+    const file = new File([blob], 'voice.' + recExt(), { type: blob.type });
+    form.append('file', file);
+    const { status, body } = await fetchJson('/api/voice/stt', { method: 'POST', body: form });
+    if (status === 200 && body.ok && body.text) {
+      const res = await fetchJson('/api/send', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ peer, message: '🎤 [voice] ' + body.text }),
+      });
+      if (!(res.status === 200 && res.body.ok)) showSendError(res.body.error || 'send failed');
+    } else {
+      // graceful degrade (telegram parity): STT недоступен → предложить файл вложением
+      showSendError('распознавание недоступно (' + (body.error || status) + ') — голос приложен файлом, отправь вручную');
+      addFiles([file]);
+    }
+  } catch (err) {
+    showSendError('voice failed: ' + err);
+  } finally {
+    $('micBtn').disabled = false;
+  }
+}
+
+let ttsAudio = null;
+async function speakMessage(btn, mid) {
+  if (ttsAudio) { ttsAudio.pause(); ttsAudio = null; document.querySelectorAll('.spk.playing').forEach(b => { b.textContent = '🔊'; b.classList.remove('playing'); }); if (btn.dataset.playingMid === String(mid)) { delete btn.dataset.playingMid; return; } }
+  const m = state.messages.find(x => x.id === mid);
+  if (!m || !m.text) return;
+  btn.textContent = '…';
+  try {
+    const res = await fetch('/api/voice/tts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: m.text.slice(0, 2000) }),
+    });
+    if (!res.ok) { const e = await res.json().catch(() => ({})); showSendError(e.error || 'tts failed'); btn.textContent = '🔊'; return; }
+    const blob = await res.blob();
+    ttsAudio = new Audio(URL.createObjectURL(blob));
+    btn.textContent = '⏹'; btn.classList.add('playing'); btn.dataset.playingMid = String(mid);
+    ttsAudio.onended = ttsAudio.onerror = () => { btn.textContent = '🔊'; btn.classList.remove('playing'); delete btn.dataset.playingMid; ttsAudio = null; };
+    await ttsAudio.play();
+  } catch (err) { showSendError('tts: ' + err); btn.textContent = '🔊'; }
+}
+
 // ── live streams ─────────────────────────────────────────────────────────────
 function connectStream() {
   const es = new EventSource('/api/stream');
@@ -621,10 +979,21 @@ function connectFleetEvents() {
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 $('filter').addEventListener('input', e => { state.filter = e.target.value; renderPeers(); });
-$('back').addEventListener('click', () => { document.body.classList.remove('chatting'); state.selected = null; renderPeers(); renderLog(); hideSlashMenu(); });
+$('back').addEventListener('click', () => { document.body.classList.remove('chatting'); state.selected = null; disconnectActivity(); renderPeers(); renderLog(); hideSlashMenu(); });
 $('sendBtn').addEventListener('click', sendCurrent);
 $('attachBtn').addEventListener('click', () => $('fileInput').click());
 $('fileInput').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
+$('micBtn').addEventListener('click', startRec);
+$('recSend').addEventListener('click', () => stopRec(true));
+$('recCancel').addEventListener('click', () => stopRec(false));
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && rec.mr) { e.preventDefault(); stopRec(false); }
+});
+// TTS speak buttons live inside re-rendered bubbles — delegate on the log.
+$('log').addEventListener('click', e => {
+  const btn = e.target.closest && e.target.closest('.spk');
+  if (btn) speakMessage(btn, Number(btn.dataset.mid));
+});
 $('input').addEventListener('input', () => { autosize(); renderSlashMenu(); });
 $('input').addEventListener('keydown', e => {
   if (slashMenuOpen()) {
@@ -661,7 +1030,8 @@ chatEl.addEventListener('drop', e => {
 
 loadMeta();
 loadSnapshot();
-loadRecent().then(() => { renderLog(); connectStream(); connectFleetEvents(); });
+loadVoiceHealth();
+loadRecent().then(() => { renderLog(); connectStream(); connectFleetEvents(); connectActivitySummary(); });
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
 </script>
 </body>
