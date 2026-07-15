@@ -1,11 +1,13 @@
 // The console server — ONE loopback HTTP surface serving both console faces:
 //
-//   • CHAT: POST /api/send (browser → fleet, via the injected `send` — the `iapeer
-//     send` wrapper from the owner's web identity) and GET /api/stream (fleet →
-//     browser: every message the MessageHub records is pushed as an SSE event).
+//   • CHAT: POST /api/send (browser → fleet: text, uploaded attachments, slash
+//     commands) + GET /api/stream (fleet → browser: every message the MessageHub
+//     records is pushed as an SSE event) + GET /api/messages (durable history) +
+//     GET /api/file/<id>/<idx> (attachment download — allowlist below).
 //   • PANEL: GET /api/fleet/snapshot + GET /api/fleet/events — loopback pass-through
 //     proxies of the daemon's Fleet API (docs 15). The browser NEVER talks to the
-//     daemon; the daemon stays loopback-only.
+//     daemon; the daemon stays loopback-only. Peer control commands go through
+//     POST /api/peer/<p>/command → POST /fleet/v1/peers/<p>/<verb>.
 //
 // BINDING IS LOOPBACK-ONLY (constants.BIND_HOST) — a hard invariant, not a knob. The
 // only intended external path is an operator-managed tunnel (with its own auth gate)
@@ -13,11 +15,37 @@
 // treated as the OWNER: the trust class equals the daemon's own tokenless loopback
 // surface (same-host, same-uid) — the perimeter auth lives at the tunnel edge.
 //
-// History is a bounded in-memory ring (MessageHub): the console restart clears it —
-// an honest MVP bound, documented in doctor + README.
+// ATTACHMENT ALLOWLIST INVARIANT: GET /api/file serves ONLY paths recorded inside
+// console messages (message id + attachment index — no free-form ?path=). Behind
+// Access or not, the console must never become an arbitrary file-read oracle.
+//
+// History: bounded in-memory ring (MessageHub) for SSE + page bootstrap, backed by
+// the durable JSONL HistoryStore (history.ts) when wired (cli run does).
 
-import { NAME_RE, MESSAGE_LIMIT, TOPIC_LIMIT, BIND_HOST, RUNTIME, VERSION } from './constants.ts'
-import { fleetGetJson, fleetOpenEvents, readRouterInfo, resolveFleetEndpoint } from './fleet.ts'
+import { existsSync, statSync } from 'fs'
+import { basename } from 'path'
+import {
+  ATTACHMENT_LIMIT,
+  BIND_HOST,
+  MESSAGE_LIMIT,
+  NAME_RE,
+  RUNTIME,
+  TOPIC_LIMIT,
+  VERSION,
+  uploadMaxBytes,
+} from './constants.ts'
+import { fleetGetJson, fleetOpenEvents, fleetPostJson, readRouterInfo, resolveFleetEndpoint } from './fleet.ts'
+import {
+  CONTROL_COMMANDS,
+  MENU_COMMANDS,
+  activityEnabled,
+  expandAlias,
+  parseSlashCommand,
+  readPeerAliases,
+  setActivityEnabled,
+} from './commands.ts'
+import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
+import type { HistoryStore } from './history.ts'
 import type { IapEnvelope } from './envelope.ts'
 // Bundled at build time (Bun text import) — the compiled bin serves the UI with no
 // source tree on disk. bun-types declares *.html as HTMLBundle (the fullstack dev
@@ -34,6 +62,9 @@ export interface ConsoleMessage {
   dir: 'in' | 'out'
   /** The counterparty peer (sender for 'in', target for 'out'). */
   peer: string
+  /** 'system' = console-generated note (slash command verdicts) — rendered centered,
+   *  never delivered to the peer. Absent = a real chat message. */
+  kind?: 'system'
   /** Sender's runtime/intelligence for 'in' (off the envelope). */
   runtime?: string
   intelligence?: string
@@ -41,18 +72,30 @@ export interface ConsoleMessage {
   sentAt?: string
   topic?: string
   text: string
+  /** Absolute host paths (the IAP attachment currency). Download via /api/file. */
   attachments?: string[]
+  /** Human names for `attachments` (uploads keep the original basename). */
+  attachmentNames?: string[]
 }
 
 const RING_CAP = 500
 
-/** Bounded in-memory message history + fan-out to live SSE subscribers. */
+/** Bounded in-memory message ring + fan-out to live SSE subscribers. Durable
+ *  persistence is a subscriber too (cli wires HistoryStore.append via subscribe —
+ *  record() calls subscribers synchronously, so the append order equals ring order). */
 export class MessageHub {
   private ring: ConsoleMessage[] = []
   private nextId = 1
   private subscribers = new Set<(m: ConsoleMessage) => void>()
 
   constructor(private cap = RING_CAP) {}
+
+  /** Adopt persisted history: continue ids after `lastId`, pre-fill the ring with the
+   *  tail of `messages` (newest last). Call once at boot, before any record(). */
+  adopt(lastId: number, messages: ConsoleMessage[]): void {
+    this.nextId = Math.max(this.nextId, lastId + 1)
+    this.ring = messages.slice(-this.cap)
+  }
 
   record(m: Omit<ConsoleMessage, 'id'>): ConsoleMessage {
     const message: ConsoleMessage = { ...m, id: this.nextId++ }
@@ -86,6 +129,10 @@ export class MessageHub {
     return [...this.ring]
   }
 
+  find(id: number): ConsoleMessage | undefined {
+    return this.ring.find(m => m.id === id)
+  }
+
   subscribe(fn: (m: ConsoleMessage) => void): () => void {
     this.subscribers.add(fn)
     return () => this.subscribers.delete(fn)
@@ -101,11 +148,18 @@ export interface ConsoleServerOptions {
   port: number
   owner: string
   /** Deliver one message to a fleet peer from the owner's web identity. */
-  send: (target: string, message: string, topic?: string) => Promise<SendVerdict>
+  send: (target: string, message: string, topic?: string, attachments?: string[]) => Promise<SendVerdict>
   hub: MessageHub
+  /** Durable history (queries + the /api/file allowlist). Absent in some tests —
+   *  the hub ring then backs both. */
+  store?: HistoryStore
   env?: NodeJS.ProcessEnv
   /** Structured logger (stderr in prod; capture in tests). */
   log?: (evt: string, fields: Record<string, unknown>) => void
+  /** Injectables (defaults are the real implementations; tests stub them). */
+  control?: (peer: string, fleetVerb: string) => Promise<{ status: number; body: string }>
+  peerAliases?: (peer: string) => Record<string, string>
+  saveUpload?: (file: File) => Promise<SavedUpload>
 }
 
 const SSE_HEADERS = {
@@ -152,17 +206,123 @@ function sseResponse(setup: (send: (event: string | undefined, data: string) => 
   return new Response(stream, { headers: SSE_HEADERS })
 }
 
+// ── attachment serving ─────────────────────────────────────────────────────────
+
+/** Extension → MIME for INLINE-SAFE types only: media the browser renders without a
+ *  script context. Everything else (html, svg, unknown) is served as octet-stream
+ *  with an attachment disposition — an uploaded file must never execute in the
+ *  console's origin. */
+const INLINE_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  aac: 'audio/aac',
+  flac: 'audio/flac',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  pdf: 'application/pdf',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/plain; charset=utf-8',
+  log: 'text/plain; charset=utf-8',
+}
+
+export function fileExtension(path: string): string {
+  const name = basename(path)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+/** Media class for the CLIENT's renderer choice (thumbnail / audio player / card). */
+export function mediaKind(path: string): 'image' | 'audio' | 'video' | 'other' {
+  const mime = INLINE_MIME[fileExtension(path)] ?? ''
+  if (mime.startsWith('image/')) return 'image'
+  if (mime.startsWith('audio/')) return 'audio'
+  if (mime.startsWith('video/')) return 'video'
+  return 'other'
+}
+
+function contentDisposition(kind: 'inline' | 'attachment', name: string): string {
+  const fallback = name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, "'")
+  return `${kind}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`
+}
+
+function serveAttachment(path: string, name: string, forceDownload: boolean): Response {
+  if (!existsSync(path)) return json(404, { error: 'attachment no longer exists on disk' })
+  let size: number
+  try {
+    const st = statSync(path)
+    if (!st.isFile()) return json(404, { error: 'attachment is not a regular file' })
+    size = st.size
+  } catch (err) {
+    return json(404, { error: `attachment unreadable: ${err instanceof Error ? err.message : String(err)}` })
+  }
+  const mime = INLINE_MIME[fileExtension(path)]
+  const inline = !forceDownload && mime !== undefined
+  return new Response(Bun.file(path), {
+    headers: {
+      'content-type': inline ? mime : 'application/octet-stream',
+      'content-length': String(size),
+      'content-disposition': contentDisposition(inline ? 'inline' : 'attachment', name),
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'private, max-age=3600',
+    },
+  })
+}
+
+// ── slash command verdict rendering ────────────────────────────────────────────
+
+function controlVerdictText(typedVerb: string, fleetVerb: string, status: number, body: string): string {
+  let detail = ''
+  try {
+    const obj = JSON.parse(body) as Record<string, unknown>
+    if (typeof obj.error === 'string') detail = obj.error
+    else if (typeof obj.note === 'string') detail = obj.note
+    else if (typeof obj.status === 'string') detail = obj.status
+  } catch {
+    detail = body.slice(0, 200)
+  }
+  const label = typedVerb === fleetVerb ? `/${typedVerb}` : `/${typedVerb} (${fleetVerb})`
+  if (status >= 200 && status < 300) return `${label} — ok${detail ? `: ${detail}` : ''}`
+  return `${label} — failed${detail ? `: ${detail}` : ` (HTTP ${status})`}`
+}
+
 /** Start the console HTTP server on 127.0.0.1:<port>. Returns the Bun server (its
  *  `.port` is authoritative — tests pass port 0 for an ephemeral bind). */
 export function startConsoleServer(opts: ConsoleServerOptions) {
   const env = opts.env ?? process.env
   const log = opts.log ?? (() => {})
+  const control =
+    opts.control ??
+    (async (peer: string, fleetVerb: string) => {
+      const r = await fleetPostJson(`/fleet/v1/peers/${peer}/${fleetVerb}`, {}, env)
+      return { status: r.status, body: r.body }
+    })
+  const peerAliases = opts.peerAliases ?? ((peer: string) => readPeerAliases(peer, env))
+  const saveUpload = opts.saveUpload ?? ((file: File) => saveUploadDefault(file, env))
+  const maxUploadBytes = uploadMaxBytes(env)
+
+  const findMessage = (id: number): ConsoleMessage | undefined => opts.store?.get(id) ?? opts.hub.find(id)
+
+  const recordSystem = (peer: string, text: string): ConsoleMessage =>
+    opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text })
 
   return Bun.serve({
     hostname: BIND_HOST,
     port: opts.port,
     // The console proxies a long-lived SSE stream; never idle-kill it server-side.
     idleTimeout: 0,
+    // Multipart uploads: cap the request body at the attachment budget + slack.
+    maxRequestBodySize: maxUploadBytes * ATTACHMENT_LIMIT + 1024 * 1024,
     fetch: async (req: Request): Promise<Response> => {
       const url = new URL(req.url)
       const path = url.pathname
@@ -186,10 +346,22 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         })
       }
 
-      // ── chat ───────────────────────────────────────────────────────────────
+      // ── chat: history ──────────────────────────────────────────────────────
       if (path === '/api/messages') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
-        return json(200, { messages: opts.hub.list() })
+        const peerParam = url.searchParams.get('peer')?.trim().toLowerCase() || undefined
+        if (peerParam && !NAME_RE.test(peerParam)) return json(400, { error: `invalid peer "${peerParam}"` })
+        const limit = Number(url.searchParams.get('limit') ?? '') || 300
+        const beforeRaw = Number(url.searchParams.get('before') ?? '')
+        const before = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined
+        if (opts.store) {
+          const messages = opts.store.query({ ...(peerParam ? { peer: peerParam } : {}), limit, ...(before !== undefined ? { before } : {}) })
+          return json(200, { messages })
+        }
+        let messages = opts.hub.list()
+        if (peerParam) messages = messages.filter(m => m.peer === peerParam)
+        if (before !== undefined) messages = messages.filter(m => m.id < before)
+        return json(200, { messages: messages.slice(-Math.max(1, Math.min(1000, limit))) })
       }
 
       if (path === '/api/stream') {
@@ -197,27 +369,123 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         return sseResponse(send => opts.hub.subscribe(m => send('message', JSON.stringify(m))))
       }
 
+      // ── chat: attachments download (allowlist: recorded messages only) ──────
+      const fileMatch = path.match(/^\/api\/file\/(\d+)\/(\d+)$/)
+      if (fileMatch) {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const message = findMessage(Number(fileMatch[1]))
+        if (!message) return json(404, { error: 'no such message' })
+        const idx = Number(fileMatch[2])
+        const attachment = message.attachments?.[idx]
+        if (!attachment) return json(404, { error: 'no such attachment' })
+        const name = message.attachmentNames?.[idx] ?? basename(attachment)
+        return serveAttachment(attachment, name, url.searchParams.get('download') === '1')
+      }
+
+      // ── chat: send (JSON text / multipart with files / slash commands) ──────
       if (path === '/api/send') {
         if (method !== 'POST') return json(405, { error: 'method not allowed — POST /api/send' })
-        let body: Record<string, unknown>
-        try {
-          body = (await req.json()) as Record<string, unknown>
-        } catch (err) {
-          return json(400, { error: `invalid JSON body: ${err instanceof Error ? err.message : String(err)}` })
+        let peer = ''
+        let message = ''
+        let topic: string | undefined
+        const files: File[] = []
+        const contentType = req.headers.get('content-type') ?? ''
+        if (contentType.startsWith('multipart/form-data')) {
+          let form: FormData
+          try {
+            form = await req.formData()
+          } catch (err) {
+            return json(400, { error: `invalid multipart body: ${err instanceof Error ? err.message : String(err)}` })
+          }
+          peer = String(form.get('peer') ?? '').trim().toLowerCase()
+          message = String(form.get('message') ?? '')
+          const topicRaw = String(form.get('topic') ?? '').trim()
+          topic = topicRaw || undefined
+          for (const entry of form.getAll('files')) {
+            if (entry instanceof File && entry.size > 0) files.push(entry)
+          }
+        } else {
+          let body: Record<string, unknown>
+          try {
+            body = (await req.json()) as Record<string, unknown>
+          } catch (err) {
+            return json(400, { error: `invalid JSON body: ${err instanceof Error ? err.message : String(err)}` })
+          }
+          peer = typeof body.peer === 'string' ? body.peer.trim().toLowerCase() : ''
+          message = typeof body.message === 'string' ? body.message : ''
+          topic = typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim() : undefined
         }
-        const peer = typeof body.peer === 'string' ? body.peer.trim().toLowerCase() : ''
-        const message = typeof body.message === 'string' ? body.message : ''
-        const topic = typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim() : undefined
+
         if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
-        if (!message.trim()) return json(400, { error: 'empty message' })
+        if (!message.trim() && files.length === 0) return json(400, { error: 'empty message' })
         if (message.length > MESSAGE_LIMIT) {
           return json(400, { error: `message too long (${message.length} > ${MESSAGE_LIMIT})` })
         }
         if (topic && topic.length > TOPIC_LIMIT) {
           return json(400, { error: `topic too long (${topic.length} > ${TOPIC_LIMIT})` })
         }
-        log('send.request', { peer, chars: message.length, topic: topic ?? null })
-        const verdict = await opts.send(peer, message, topic)
+        if (files.length > ATTACHMENT_LIMIT) {
+          return json(400, { error: `too many attachments (${files.length} > ${ATTACHMENT_LIMIT})` })
+        }
+        for (const file of files) {
+          if (file.size > maxUploadBytes) {
+            return json(400, {
+              error: `attachment "${file.name}" too large (${file.size} bytes > ${maxUploadBytes}; raise WEB_RUNTIME_MAX_UPLOAD_MB)`,
+            })
+          }
+        }
+
+        // Slash commands: pure-text messages only (a file with a /caption is a send).
+        if (files.length === 0 && message.trim().startsWith('/')) {
+          const aliases = peerAliases(peer)
+          const command = parseSlashCommand(message, Object.keys(aliases))
+          if (command?.kind === 'control') {
+            log('command.control', { peer, verb: command.verb, fleet: command.fleet })
+            const verdict = await control(peer, command.fleet)
+            const text = controlVerdictText(command.verb, command.fleet, verdict.status, verdict.body)
+            const recorded = recordSystem(peer, text)
+            return json(200, { ok: verdict.status >= 200 && verdict.status < 300, command: command.verb, message: recorded })
+          }
+          if (command?.kind === 'activity') {
+            if (command.arg === 'status') {
+              const on = activityEnabled(peer, env)
+              const recorded = recordSystem(peer, `/activity — ${on ? 'on' : 'off'} for ${peer}`)
+              return json(200, { ok: true, command: 'activity', message: recorded })
+            }
+            try {
+              setActivityEnabled(peer, command.arg === 'on', env)
+            } catch (err) {
+              return json(500, { ok: false, error: `activity toggle failed: ${err instanceof Error ? err.message : String(err)}` })
+            }
+            const recorded = recordSystem(peer, `/activity — turned ${command.arg} for ${peer}`)
+            return json(200, { ok: true, command: 'activity', message: recorded })
+          }
+          if (command?.kind === 'alias') {
+            const expanded = expandAlias(aliases[command.key] ?? '', command.rest)
+            if (expanded.length > MESSAGE_LIMIT) {
+              return json(400, { error: `alias expansion too long (${expanded.length} > ${MESSAGE_LIMIT})` })
+            }
+            log('command.alias', { peer, alias: command.key, chars: expanded.length })
+            message = expanded
+          }
+          // command === null → deliver verbatim (agent-side slash surfaces exist).
+        }
+
+        // Persist uploads AFTER validation, right before delivery.
+        const attachments: string[] = []
+        const attachmentNames: string[] = []
+        for (const file of files) {
+          try {
+            const saved = await saveUpload(file)
+            attachments.push(saved.path)
+            attachmentNames.push(saved.name)
+          } catch (err) {
+            return json(500, { ok: false, error: `upload failed: ${err instanceof Error ? err.message : String(err)}` })
+          }
+        }
+
+        log('send.request', { peer, chars: message.length, topic: topic ?? null, attachments: attachments.length })
+        const verdict = await opts.send(peer, message, topic, attachments.length ? attachments : undefined)
         if (!verdict.ok) {
           log('send.failed', { peer, reason: verdict.detail ?? 'delivery failed' })
           return json(502, { ok: false, error: verdict.detail ?? 'delivery failed' })
@@ -228,9 +496,49 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           peer,
           ...(topic ? { topic } : {}),
           text: message,
+          ...(attachments.length ? { attachments, attachmentNames } : {}),
         })
-        log('send.delivered', { peer, id: recorded.id })
+        log('send.delivered', { peer, id: recorded.id, attachments: attachments.length })
         return json(200, { ok: true, message: recorded })
+      }
+
+      // ── peer commands surface (composer menu + control endpoint) ────────────
+      const commandsMatch = path.match(/^\/api\/peer\/([a-z][a-z0-9-]{0,31})\/commands$/)
+      if (commandsMatch) {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const peer = commandsMatch[1]
+        const aliases = peerAliases(peer)
+        return json(200, {
+          control: MENU_COMMANDS.map(name => ({
+            name: `/${name}`,
+            hint: name === 'activity' ? 'activity stream: on|off|status' : CONTROL_COMMANDS[name]?.hint ?? '',
+          })),
+          aliases: Object.entries(aliases).map(([name, template]) => ({
+            name,
+            preview: template.replace(/\s+/g, ' ').trim().slice(0, 80),
+          })),
+          activity: activityEnabled(peer, env),
+        })
+      }
+
+      const commandMatch = path.match(/^\/api\/peer\/([a-z][a-z0-9-]{0,31})\/command$/)
+      if (commandMatch) {
+        if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
+        const peer = commandMatch[1]
+        let body: Record<string, unknown>
+        try {
+          body = (await req.json()) as Record<string, unknown>
+        } catch (err) {
+          return json(400, { error: `invalid JSON body: ${err instanceof Error ? err.message : String(err)}` })
+        }
+        const verb = typeof body.command === 'string' ? body.command.trim().toLowerCase().replace(/^\//, '') : ''
+        const entry = CONTROL_COMMANDS[verb]
+        if (!entry) return json(400, { error: `unknown command "${verb}"` })
+        log('command.control', { peer, verb, fleet: entry.fleet, via: 'endpoint' })
+        const verdict = await control(peer, entry.fleet)
+        const text = controlVerdictText(verb, entry.fleet, verdict.status, verdict.body)
+        const recorded = recordSystem(peer, text)
+        return json(200, { ok: verdict.status >= 200 && verdict.status < 300, command: verb, message: recorded })
       }
 
       // ── fleet panel (loopback proxy) ───────────────────────────────────────

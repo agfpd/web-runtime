@@ -99,6 +99,41 @@ export async function fleetGetJson(
   }
 }
 
+/** POST a fleet JSON path (peer control commands — docs 15: POST
+ *  /fleet/v1/peers/<peer>/(wake|stop|start|new|refresh|interrupt|compact)) and return
+ *  the upstream verdict for pass-through. Same honest-degradation contract as GETs. */
+export async function fleetPostJson(
+  path: string,
+  body: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<FleetProxyResult> {
+  const endpoint = resolveFleetEndpoint(env)
+  if (!endpoint) {
+    return {
+      status: 502,
+      body: JSON.stringify({ error: 'iapeer daemon fleet API is not advertised (router.json missing or pre-fleet)' }),
+      contentType: 'application/json',
+    }
+  }
+  try {
+    const res = await fetch(`${endpoint.base}${path}`, {
+      method: 'POST',
+      headers: { ...endpoint.headers, 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text, contentType: res.headers.get('content-type') ?? 'application/json' }
+  } catch (err) {
+    return {
+      status: 502,
+      body: JSON.stringify({
+        error: `iapeer daemon unreachable at ${endpoint.base}: ${err instanceof Error ? err.message : String(err)}`,
+      }),
+      contentType: 'application/json',
+    }
+  }
+}
+
 /** Open the daemon's SSE event stream for pass-through proxying. Returns the upstream
  *  Response (streaming body) or an error result. The caller pipes `response.body`
  *  straight to the browser — at-least-once/dedup semantics stay the client's duty per

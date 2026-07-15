@@ -46,3 +46,13 @@ export const BIND_HOST = '127.0.0.1'
  *  on the browser input before the daemon would refuse them. */
 export const MESSAGE_LIMIT = 16000
 export const TOPIC_LIMIT = 200
+
+/** IAP attachment count cap (docs 10 — send_to_peer maxItems). */
+export const ATTACHMENT_LIMIT = 20
+
+/** Per-file upload cap for browser → peer attachments. Deliberately generous (the
+ *  console is an owner-only loopback surface); override via WEB_RUNTIME_MAX_UPLOAD_MB. */
+export function uploadMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
+  const mb = Number(env.WEB_RUNTIME_MAX_UPLOAD_MB ?? '') || 50
+  return Math.max(1, Math.floor(mb)) * 1024 * 1024
+}

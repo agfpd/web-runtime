@@ -44,6 +44,7 @@ import { runSelfConfig, parsePort } from './selfConfig.ts'
 import { writeJsonAtomic } from './fsAtomic.ts'
 import { extractIapEnvelopes, parseIapEnvelope, isIntelligence, type IapEnvelope, type Intelligence } from './envelope.ts'
 import { frameConsoleInbound, iapDeliveryFailureVerdict, iapEnv, runIapSendCommand } from './iapSend.ts'
+import { HistoryStore, historyFilePath } from './history.ts'
 import { MessageHub, startConsoleServer, type SendVerdict } from './server.ts'
 import { readRouterInfo, resolveFleetEndpoint, routerJsonPath } from './fleet.ts'
 import { readManifest } from './manifest.ts'
@@ -347,7 +348,20 @@ async function runCommand(extraArgs: string[]): Promise<void> {
   const iapBin = process.env.WEB_RUNTIME_IAP_BIN ?? process.env.IAP_BIN ?? 'iapeer'
   const hub = new MessageHub()
 
-  const send = async (target: string, message: string, topic?: string): Promise<SendVerdict> => {
+  // Durable history: load the persisted tail, continue ids after it, and persist
+  // every recorded message (the subscriber runs synchronously inside record()).
+  const store = new HistoryStore(historyFilePath(process.env))
+  const loaded = store.load()
+  hub.adopt(store.lastId, store.query({ limit: 500 }))
+  hub.subscribe(m => store.append(m))
+  logEvt('history.loaded', { file: historyFilePath(process.env), messages: loaded, lastId: store.lastId })
+
+  const send = async (
+    target: string,
+    message: string,
+    topic?: string,
+    attachments?: string[],
+  ): Promise<SendVerdict> => {
     const result = await runIapSendCommand({
       bin: iapBin,
       cwd: process.cwd(),
@@ -355,6 +369,7 @@ async function runCommand(extraArgs: string[]): Promise<void> {
       targetPersonality: target,
       message: frameConsoleInbound(message, owner.personality),
       ...(topic ? { topic } : {}),
+      ...(attachments?.length ? { attachments } : {}),
     })
     if (result.ok) return { ok: true }
     return { ok: false, detail: iapDeliveryFailureVerdict(result) }
@@ -365,6 +380,7 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     owner: owner.personality,
     send,
     hub,
+    store,
     env: process.env,
     log: logEvt,
   })

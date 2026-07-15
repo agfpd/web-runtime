@@ -17,8 +17,9 @@ serves a single loopback HTTP surface:
    - *Outbound (fleet → owner):* the daemon delivers envelopes addressed to the
      owner's web face into this process's STDIN (the supervisor-hosted session
      `web-<owner>`); the console parses them (CDATA-aware, read-both codec port) and
-     pushes them to connected browser pages over SSE, keeping a bounded in-memory
-     history ring for page loads.
+     pushes them to connected browser pages over SSE. History is durable: a JSONL
+     append log under `<IAPEER_ROOT>/runtimes/web/history/` (tail loaded on boot, ids
+     continue across restarts); the in-memory ring only backs live fan-out.
 2. **Fleet panel.** Loopback pass-through proxies of the daemon Fleet API:
    `/api/fleet/snapshot` and `/api/fleet/events` (SSE). The client follows the fleet
    contract obligations: the snapshot is the state, events are re-fetch hints,
