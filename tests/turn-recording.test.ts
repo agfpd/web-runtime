@@ -1,0 +1,139 @@
+// Круг №5: проводка «движок собрал ход → консоль записала его в durable-стор».
+// Гоняем движок на ПОДДЕЛЬНЫХ транскрипте и pane-логе — детерминированно, без
+// ожидания живого флота: именно эта проводка обещает владельцу, что блоки работы
+// переживут перезагрузку.
+
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, utimesSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { ActivityEngine } from '../src/activity.ts'
+import type { StoredTurn } from '../src/history.ts'
+
+const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-turnrec-'))
+const root = join(tmp, '.iapeer')
+const cwd = join(tmp, 'peers', 'tester')
+const env = { ...process.env, IAPEER_ROOT: root, IAPEER_TEST_SANDBOX: '1' } as NodeJS.ProcessEnv
+afterAll(() => rmSync(tmp, { recursive: true, force: true }))
+
+// slug движка: cwd → ~/.claude/projects/<slug>. HOME подменяем на песочницу.
+const home = join(tmp, 'home')
+const slug = cwd.replace(/[^a-zA-Z0-9]/g, '-')
+const projectDir = join(home, '.claude', 'projects', slug)
+const transcript = join(projectDir, 'session.jsonl')
+const paneLog = join(root, 'logs', 'lifecycle', 'claude-tester.log')
+
+function setup() {
+  mkdirSync(projectDir, { recursive: true })
+  mkdirSync(join(root, 'logs', 'lifecycle'), { recursive: true })
+  mkdirSync(join(root, 'state', 'supervisor'), { recursive: true })
+  mkdirSync(root, { recursive: true })
+  writeFileSync(
+    join(root, 'peers-profiles.json'),
+    JSON.stringify({ version: 1, peers: [{ personality: 'tester', cwd, default_runtime: 'claude', runtimes: ['claude'] }] }),
+  )
+  writeFileSync(transcript, '')
+  writeFileSync(paneLog, 'boot\n')
+}
+
+const toolLine = (id: string, name: string, input: unknown) =>
+  JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } }) + '\n'
+const resultLine = (id: string, out: string) =>
+  JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: out }] } }) + '\n'
+
+function touch(path: string, agoMs = 0) {
+  const t = new Date(Date.now() - agoMs)
+  utimesSync(path, t, t)
+}
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+describe('ActivityEngine → onTurnComplete (проводка записи ходов)', () => {
+  test('ход с тулами записывается: шаги, тела, длительность, якорь afterId', async () => {
+    setup()
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({
+      env: { ...env, HOME: home } as NodeJS.ProcessEnv,
+      listPeers: () => ['tester'],
+      lastMessageId: () => 42, // якорь: последнее сообщение чата
+      onTurnComplete: t => recorded.push(t),
+    })
+    try {
+      // пир «занят»: pane-log только что тронут → движок откроет ход
+      touch(paneLog, 0)
+      const unsub = engine.subscribe('tester', () => {})
+      await sleep(700) // тик движка (500мс) откроет ход: pane-log свежий
+      // пир работает: два инструмента с телами
+      appendFileSync(transcript, toolLine('t1', 'Bash', { command: 'bun test', description: 'Run tests' }))
+      appendFileSync(transcript, resultLine('t1', '93 pass 0 fail'))
+      appendFileSync(transcript, toolLine('t2', 'Read', { file_path: '/x/client.html' }))
+      touch(paneLog, 0)
+      await sleep(700) // тик прочитает хвост транскрипта
+      // пир затих: pane-log «постарел» за порог занятости (4с) → ход закрывается
+      touch(paneLog, 6000)
+      await sleep(1200)
+      unsub()
+
+      expect(recorded.length).toBe(1)
+      const turn = recorded[0]
+      expect(turn.peer).toBe('tester')
+      expect(turn.afterId).toBe(42) // якорь в хронологии ленты
+      expect(turn.id).toBe(`tester:${turn.startedAt}`)
+      expect(turn.durationMs).toBeGreaterThan(0)
+      expect(turn.steps.map(s => s.tool)).toEqual(['Bash', 'Read'])
+      expect(turn.steps[0].label).toBe('Run tests')
+      expect(turn.steps[0].input).toContain('bun test') // полные аргументы
+      expect(turn.steps[0].output).toBe('93 pass 0 fail') // и результат
+      expect(turn.steps[1].label).toBe('client.html')
+    } finally {
+      engine.stop()
+    }
+  })
+
+  test('пустой ход (пир дёрнулся без единого тула) НЕ пишется — лента без пустых блоков', async () => {
+    setup()
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({
+      env: { ...env, HOME: home } as NodeJS.ProcessEnv,
+      listPeers: () => ['tester'],
+      onTurnComplete: t => recorded.push(t),
+    })
+    try {
+      touch(paneLog, 0)
+      const unsub = engine.subscribe('tester', () => {})
+      await sleep(700)
+      touch(paneLog, 6000) // затих, ни одного инструмента не было
+      await sleep(1200)
+      unsub()
+      expect(recorded.length).toBe(0)
+    } finally {
+      engine.stop()
+    }
+  })
+
+  test('noteOwnerMessage переякоривает ход на своё сообщение (гонка verdict/turn-start)', async () => {
+    setup()
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({
+      env: { ...env, HOME: home } as NodeJS.ProcessEnv,
+      listPeers: () => ['tester'],
+      lastMessageId: () => 10, // на момент старта хода наше сообщение ещё не записано
+      onTurnComplete: t => recorded.push(t),
+    })
+    try {
+      touch(paneLog, 0)
+      const unsub = engine.subscribe('tester', () => {})
+      await sleep(700)
+      appendFileSync(transcript, toolLine('t1', 'Bash', { description: 'work' }))
+      touch(paneLog, 0)
+      await sleep(700)
+      engine.noteOwnerMessage('tester', 11) // вердикт демона пришёл ПОСЛЕ старта хода
+      touch(paneLog, 6000)
+      await sleep(1200)
+      unsub()
+      expect(recorded.length).toBe(1)
+      expect(recorded[0].afterId).toBe(11) // ход встал за нашим сообщением, не перед
+    } finally {
+      engine.stop()
+    }
+  })
+})

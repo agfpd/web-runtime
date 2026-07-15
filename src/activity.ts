@@ -295,6 +295,13 @@ export function codexRichEvents(obj: unknown): RawEvent[] {
 
 // ── transcript location (telegram port) ────────────────────────────────────────
 
+/** Домашний каталог для поиска транскриптов. Берём из env, чтобы путь был
+ *  конфигурируем (и проверяем — движок можно прогнать на песочнице, а не только
+ *  на живом хосте). Иначе homedir() зашивает реальный HOME намертво. */
+function homeDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.HOME || homedir()
+}
+
 export function claudeProjectDirName(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-')
 }
@@ -316,12 +323,12 @@ function latestJsonl(dir: string): string | null {
   return best?.path ?? null
 }
 
-export function claudeTranscriptPath(cwd: string): string | null {
-  return latestJsonl(join(homedir(), '.claude', 'projects', claudeProjectDirName(cwd)))
+export function claudeTranscriptPath(cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  return latestJsonl(join(homeDir(env), '.claude', 'projects', claudeProjectDirName(cwd)))
 }
 
-export function codexTranscriptPath(cwd: string): string | null {
-  const root = join(homedir(), '.codex', 'sessions')
+export function codexTranscriptPath(cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const root = join(homeDir(env), '.codex', 'sessions')
   const want = cwd.replace(/\/+$/, '').toLowerCase()
   const cutoff = Date.now() - CODEX_SESSION_WINDOW_MS
   const candidates: { path: string; mtime: number }[] = []
@@ -357,8 +364,8 @@ export function codexTranscriptPath(cwd: string): string | null {
   return null
 }
 
-export function transcriptPathFor(cwd: string, runtime: string): string | null {
-  return runtime === 'codex' ? codexTranscriptPath(cwd) : claudeTranscriptPath(cwd)
+export function transcriptPathFor(cwd: string, runtime: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  return runtime === 'codex' ? codexTranscriptPath(cwd, env) : claudeTranscriptPath(cwd, env)
 }
 
 // ── session windows (правка владельца: чат = последняя + предпоследняя сессия) ──
@@ -402,8 +409,8 @@ function transcriptStartedAt(path: string): number {
   }
 }
 
-function claudeTranscripts(cwd: string): string[] {
-  const dir = join(homedir(), '.claude', 'projects', claudeProjectDirName(cwd))
+function claudeTranscripts(cwd: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const dir = join(homeDir(env), '.claude', 'projects', claudeProjectDirName(cwd))
   try {
     return readdirSync(dir, { withFileTypes: true })
       .filter(e => e.isFile() && e.name.endsWith('.jsonl'))
@@ -416,8 +423,8 @@ function claudeTranscripts(cwd: string): string[] {
   }
 }
 
-function codexTranscripts(cwd: string): string[] {
-  const root = join(homedir(), '.codex', 'sessions')
+function codexTranscripts(cwd: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const root = join(homeDir(env), '.codex', 'sessions')
   const want = cwd.replace(/\/+$/, '').toLowerCase()
   const out: { p: string; m: number }[] = []
   const walk = (dir: string, depth: number): void => {
@@ -458,7 +465,7 @@ export function recentSessionStarts(
   if (!loc) return []
   const starts: number[] = []
   for (const rt of loc.runtimes) {
-    const files = rt === 'codex' ? codexTranscripts(loc.cwd) : claudeTranscripts(loc.cwd)
+    const files = rt === 'codex' ? codexTranscripts(loc.cwd, env) : claudeTranscripts(loc.cwd, env)
     for (const f of files.slice(0, count)) {
       const at = transcriptStartedAt(f)
       if (at > 0) starts.push(at)
@@ -734,7 +741,7 @@ export class ActivityEngine {
     const loc = locatePeer(peer, this.env)
     if (!loc) return null
     const runtime = resolveActiveRuntime(loc, this.env)
-    const path = transcriptPathFor(loc.cwd, runtime)
+    const path = transcriptPathFor(loc.cwd, runtime, this.env)
     const watcher: Watcher = {
       peer,
       loc,
@@ -791,7 +798,7 @@ export class ActivityEngine {
       const rt = resolveActiveRuntime(watcher.loc, this.env)
       if (rt !== watcher.runtime) {
         watcher.runtime = rt
-        const path = transcriptPathFor(watcher.loc.cwd, rt)
+        const path = transcriptPathFor(watcher.loc.cwd, rt, this.env)
         watcher.reader = path ? createRichReader(path, rt) : null
         const flippedAge = paneLogAgeMs(watcher.peer, rt, this.env)
         busy = flippedAge !== null && flippedAge < PANELOG_BUSY_MS
@@ -813,7 +820,7 @@ export class ActivityEngine {
       watcher.turnAfterId = this.lastMessageId(watcher.peer)
       watcher.awaitingOwnMsg = true
       // /new rotates the transcript — re-locate at each turn start.
-      const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime)
+      const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime, this.env)
       if (path && watcher.reader?.path !== path) {
         watcher.reader = createRichReader(path, watcher.runtime)
       }
