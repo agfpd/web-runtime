@@ -463,6 +463,8 @@ const state = {
   lastMsgId: 0,                           // newest message id seen (SSE replay anchor)
   pending: [],                            // оптимистично отрисованные свои сообщения
   sessionStarts: Object.create(null),     // peer -> [начала сессий, новейшая первой]
+  cutoff: Object.create(null),            // peer -> граница сессионного вида (ms) | null
+  showAll: Object.create(null),           // peer -> владелец раскрыл раннее
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -697,17 +699,22 @@ async function loadRecent() {
 async function loadPeerHistory(peer) {
   const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions');
   if (status !== 200 || !Array.isArray(body.messages)) return;
-  state.historyLoaded[peer] = true;
   state.sessionStarts[peer] = Array.isArray(body.sessionStarts) ? body.sessionStarts : [];
-  // Старое есть на диске ⇒ кнопка догрузки; нет — значит показано всё.
+  // Граница вида — сервер посчитал её по транскриптам агента. renderLog применяет
+  // её САМ ко всему state.messages: сообщения попадают туда не только отсюда, но и
+  // из общего префетча loadRecent и из живого SSE — вид обязан держать контракт
+  // независимо от происхождения данных (иначе старое протекает мимо фильтра).
+  state.cutoff[peer] = typeof body.cutoff === 'number' ? body.cutoff : null;
   if (!body.hasOlder) state.noOlder[peer] = true;
   mergeMessages(body.messages);
+  state.historyLoaded[peer] = true;
   if (state.selected === peer) renderLog();
 }
 
 async function loadOlder() {
   const peer = state.selected;
   if (!peer || state.noOlder[peer]) return;
+  state.showAll[peer] = true; // догрузка раннего подразумевает снятую границу
   const mine = state.messages.filter(m => m.peer === peer);
   if (!mine.length) return;
   const before = mine[0].id;
@@ -799,10 +806,20 @@ function renderPending(p) {
 
 function renderLog(keepScroll) {
   const log = $('log');
-  if (!state.selected) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
-  const rows = state.messages.filter(m => m.peer === state.selected);
-  const pend = state.pending.filter(p => p.peer === state.selected);
-  const older = !state.noOlder[state.selected] && rows.length
+  const sel = state.selected;
+  if (!sel) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
+  // Пока границы сессии не знаем — не рисуем ничего: иначе на миг протекло бы
+  // раннее из общего префетча (ровно та утечка, что чиним). Запрос локальный, мс.
+  if (!state.historyLoaded[sel]) { log.innerHTML = '<div class="sysnote">загрузка…</div>'; return; }
+  // Границу вида применяет САМ вид — ко всему, что лежит в state.messages, откуда
+  // бы оно ни пришло (сессионный запрос, общий префетч loadRecent, живой SSE).
+  const all = state.messages.filter(m => m.peer === sel);
+  const cutoff = state.showAll[sel] ? null : state.cutoff[sel];
+  const rows = typeof cutoff === 'number' ? all.filter(m => Date.parse(m.ts) >= cutoff) : all;
+  const hiddenByCutoff = all.length - rows.length;
+  const pend = state.pending.filter(p => p.peer === sel);
+  // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
+  const older = !state.showAll[sel] && (hiddenByCutoff > 0 || !state.noOlder[sel])
     ? '<button id="older">показать более раннее</button>' : '';
   // Разделитель начала сессии — чтобы обрез не выглядел рваным: видно, что чат
   // начинается с границы сессии пира, а не просто обрублен.
@@ -824,7 +841,16 @@ function renderLog(keepScroll) {
     : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(state.selected) + ' yet</div>'))
     + pend.map(renderPending).join('');
   const olderBtn = document.getElementById('older');
-  if (olderBtn) { olderBtn.style.display = 'inline-block'; olderBtn.addEventListener('click', loadOlder); }
+  if (olderBtn) {
+    olderBtn.style.display = 'inline-block';
+    // Раскрыть раннее = снять границу вида для этого пира + догрузить с диска то,
+    // чего ещё нет локально. Ничего не удалялось — старое просто было за границей.
+    olderBtn.addEventListener('click', () => {
+      state.showAll[sel] = true;
+      renderLog(true);
+      loadOlder();
+    });
+  }
   if (!keepScroll) log.scrollTop = log.scrollHeight;
   // A full re-render detaches any live turn block; the replay ring restores it.
   if (act.esPeer && act.esPeer === state.selected && act.block) connectActivity(act.esPeer);
@@ -1420,9 +1446,11 @@ $('log').addEventListener('click', e => {
   const btn = e.target.closest && e.target.closest('.spk');
   if (btn) speakMessage(btn, Number(btn.dataset.mid));
 });
-// Вся история: автодогрузка старших страниц при скролле к верху.
+// Автодогрузка старших страниц при скролле к верху — только когда владелец УЖЕ
+// раскрыл раннее; иначе сессионная граница держится (не подтягиваем молча).
 $('log').addEventListener('scroll', () => {
   if (!state.selected || state.loadingOlder || state.noOlder[state.selected]) return;
+  if (!state.showAll[state.selected]) return;
   if ($('log').scrollTop < 80) {
     state.loadingOlder = true;
     loadOlder().finally(() => { state.loadingOlder = false; });
