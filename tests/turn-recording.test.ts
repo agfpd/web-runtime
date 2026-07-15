@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { ActivityEngine } from '../src/activity.ts'
+import { ActivityEngine, backfillCurrentTurn } from '../src/activity.ts'
 import type { StoredTurn } from '../src/history.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-turnrec-'))
@@ -135,5 +135,51 @@ describe('ActivityEngine → onTurnComplete (проводка записи хо�
     } finally {
       engine.stop()
     }
+  })
+})
+
+// Круг №6, п.3: подключение ПОСРЕДИ хода. Баг у codex-пира (Артур, 18:30): блок
+// «Working · 8m» не раскрывался — ридер стартует с конца файла, шаги, сделанные до
+// подключения, невидимы. Добор берёт их из хвоста, обрезая по границе хода.
+describe('backfillCurrentTurn — подключились посреди хода', () => {
+  test('codex: берёт шаги ТЕКУЩЕГО хода (после последнего task_started), прошлые не тянет', () => {
+    const file = join(tmp, 'rollout-mid.jsonl')
+    const call = (id: string, input: string) =>
+      JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: id, input } }) + '\n'
+    const started = JSON.stringify({ type: 'event_msg', payload: { type: 'task_started' } }) + '\n'
+    writeFileSync(
+      file,
+      started + call('c0', 'ПРОШЛЫЙ ход') + started + call('c1', 'шаг один') + call('c2', 'шаг два'),
+    )
+    const events = backfillCurrentTurn(file, 'codex') as Array<{ kind: string; input?: string }>
+    const tools = events.filter(e => e.kind === 'tool')
+    expect(tools.map(t => t.input)).toEqual(['шаг один', 'шаг два']) // прошлый ход отсечён
+  })
+
+  test('claude: граница хода — входящее сообщение, а не tool_result', () => {
+    const file = join(tmp, 'claude-mid.jsonl')
+    const userMsg = JSON.stringify({ type: 'user', message: { content: 'новая задача' } }) + '\n'
+    const toolUse = (id: string, f: string) =>
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: f } }] } }) + '\n'
+    const toolRes = (id: string) =>
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] } }) + '\n'
+    writeFileSync(file, userMsg + toolUse('a', '/старый.ts') + userMsg + toolUse('b', '/новый.ts') + toolRes('b'))
+    const events = backfillCurrentTurn(file, 'claude') as Array<{ kind: string; label?: string }>
+    const tools = events.filter(e => e.kind === 'tool')
+    expect(tools.map(t => t.label)).toEqual(['новый.ts']) // tool_result границей не считается
+    expect(events.some(e => e.kind === 'tool-result')).toBe(true)
+  })
+
+  test('окно добора ограничено байтами — гигантский транскрипт не читаем целиком', () => {
+    const file = join(tmp, 'huge.jsonl')
+    const filler = JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: 1 } } } }) + '\n'
+    const call = JSON.stringify({ type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'x', input: 'свежий шаг' } }) + '\n'
+    writeFileSync(file, filler.repeat(5000) + call) // ~1МБ мусора + шаг в хвосте
+    const events = backfillCurrentTurn(file, 'codex', 4096) as Array<{ kind: string; input?: string }>
+    expect(events.filter(e => e.kind === 'tool').map(t => t.input)).toEqual(['свежий шаг'])
+  })
+
+  test('нет транскрипта — добор молчит, не бросает', () => {
+    expect(backfillCurrentTurn(join(tmp, 'нет-такого.jsonl'), 'codex')).toEqual([])
   })
 })

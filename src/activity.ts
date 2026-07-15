@@ -563,6 +563,69 @@ export interface RichReader {
   poll: () => RawEvent[]
 }
 
+/** Сколько хвоста транскрипта дочитывать, подключившись ПОСРЕДИ хода. */
+const BACKFILL_BYTES = Number(process.env.WEB_RUNTIME_ACTIVITY_BACKFILL_BYTES ?? '') || 512 * 1024
+
+/** Начало хода в транскрипте: у codex — явный маркер task_started; у claude —
+ *  строка реального входящего сообщения (user-строка БЕЗ tool_result: у результатов
+ *  инструментов тот же тип, но они часть хода, а не его начало). */
+function isTurnBoundary(obj: unknown, runtime: string): boolean {
+  const o = obj as Record<string, any> | null
+  if (!o) return false
+  if (runtime === 'codex') return o.type === 'event_msg' && o.payload?.type === 'task_started'
+  if (o.type !== 'user' || o.isSidechain) return false
+  const content = o.message?.content
+  if (typeof content === 'string') return true
+  if (!Array.isArray(content)) return false
+  return !content.some((c: any) => c && typeof c === 'object' && c.type === 'tool_result')
+}
+
+/** Дочитать хвост и вернуть события ТЕКУЩЕГО хода (после последней его границы).
+ *  Нужно, когда наблюдатель появился, пока пир уже работал: иначе шаги, сделанные
+ *  до подключения, не видны — блок «Working» стоит пустым и раскрывать нечего. */
+export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BACKFILL_BYTES): RawEvent[] {
+  const parse = runtime === 'codex' ? codexRichEvents : claudeRichEvents
+  let text: string
+  try {
+    const size = statSync(path).size
+    const from = Math.max(0, size - maxBytes)
+    const len = size - from
+    const buf = Buffer.allocUnsafe(len)
+    const fd = openSync(path, 'r')
+    try {
+      readSync(fd, buf, 0, len, from)
+    } finally {
+      closeSync(fd)
+    }
+    text = buf.toString('utf8')
+    if (from > 0) {
+      const nl = text.indexOf('\n')
+      text = nl >= 0 ? text.slice(nl + 1) : '' // первая строка обрезана окном — пропускаем
+    }
+  } catch {
+    return []
+  }
+  const lines = text.split('\n').filter(l => l.trim())
+  const parsed: unknown[] = []
+  for (const line of lines) {
+    try {
+      parsed.push(JSON.parse(line))
+    } catch {
+      // хвост может быть дописан прямо сейчас — неполная строка не страшна
+    }
+  }
+  let start = 0
+  for (let i = parsed.length - 1; i >= 0; i--) {
+    if (isTurnBoundary(parsed[i], runtime)) {
+      start = i + 1
+      break
+    }
+  }
+  const events: RawEvent[] = []
+  for (const obj of parsed.slice(start)) for (const e of parse(obj)) events.push(e)
+  return events
+}
+
 export function createRichReader(path: string, runtime: string, startAtEof = true): RichReader | null {
   const parse = runtime === 'codex' ? codexRichEvents : claudeRichEvents
   let offset = 0
@@ -631,6 +694,8 @@ interface Watcher {
   turnAfterId: number
   /** Своё сообщение ещё не записано (гонка verdict/turn-start) — переякорим. */
   awaitingOwnMsg: boolean
+  /** Наблюдатель создан, когда пир УЖЕ работал → добрать шаги хода из хвоста. */
+  attachedMidTurn: boolean
   /** Current-turn replay ring so a chat opened mid-turn sees the turn so far. */
   turnRing: ActivityEvent[]
   subscribers: Set<(e: ActivityEvent) => void>
@@ -755,6 +820,9 @@ export class ActivityEngine {
       turnByCall: new Map(),
       turnAfterId: 0,
       awaitingOwnMsg: false,
+      // Пир уже занят в момент создания наблюдателя? Тогда первый же тик откроет
+      // ход, которого мы не видели с начала — пометим для добора шагов.
+      attachedMidTurn: (paneLogAgeMs(peer, runtime, this.env) ?? Infinity) < PANELOG_BUSY_MS,
       tokens: null,
       seq: 0,
       turnRing: [],
@@ -764,6 +832,31 @@ export class ActivityEngine {
     this.watchers.set(peer, watcher)
     this.log('activity.watch', { peer, runtime, transcript: path })
     return watcher
+  }
+
+  /** Накопить событие в собираемый ход (шаги/тела/токены) — общий путь для живого
+   *  тика и для добора шагов при подключении посреди хода. */
+  private absorbStep(watcher: Watcher, raw: RawEvent): void {
+    if (raw.kind === 'tool') {
+      watcher.steps++
+      const step: StoredStep = { tool: raw.tool }
+      if (raw.label !== undefined) step.label = raw.label
+      if (raw.input !== undefined) {
+        step.input = raw.input
+        if (raw.inputTruncated) step.inputTruncated = true
+      }
+      watcher.turnSteps.push(step)
+      if (raw.callId) watcher.turnByCall.set(raw.callId, step)
+    }
+    if (raw.kind === 'tool-result' && raw.callId) {
+      const step = watcher.turnByCall.get(raw.callId)
+      if (step) {
+        step.output = raw.output ?? ''
+        if (raw.outputTruncated) step.outputTruncated = true
+        if (raw.isError) step.isError = true
+      }
+    }
+    if (raw.kind === 'tokens') watcher.tokens = raw.tokens
   }
 
   private emit(watcher: Watcher, e: DistributiveOmit<ActivityEvent, 'ts' | 'seq' | 'peer'>): void {
@@ -825,6 +918,18 @@ export class ActivityEngine {
         watcher.reader = createRichReader(path, watcher.runtime)
       }
       this.emit(watcher, { kind: 'turn-start', runtime: watcher.runtime })
+      // Подключились ПОСРЕДИ хода (пир уже работал, когда появился наблюдатель) —
+      // дочитываем шаги этого хода из хвоста транскрипта. Без этого блок «Working»
+      // стоял бы пустым: ридер начинает с конца файла и всё, что было до нас, не
+      // видно (так и выглядел баг у codex-пира: раскрывать нечего).
+      if (watcher.attachedMidTurn && path) {
+        watcher.attachedMidTurn = false
+        for (const raw of backfillCurrentTurn(path, watcher.runtime)) {
+          if (raw.kind === 'text') continue
+          this.absorbStep(watcher, raw)
+          this.emit(watcher, raw)
+        }
+      }
       this.updateSummary(watcher, true)
     }
 
@@ -834,26 +939,7 @@ export class ActivityEngine {
       // arrives as a real chat message. Parsers still extract text (tests, future
       // consumers); the engine just does not emit it to the console stream.
       if (raw.kind === 'text') continue
-      if (raw.kind === 'tool') {
-        watcher.steps++
-        const step: StoredStep = { tool: raw.tool }
-        if (raw.label !== undefined) step.label = raw.label
-        if (raw.input !== undefined) {
-          step.input = raw.input
-          if (raw.inputTruncated) step.inputTruncated = true
-        }
-        watcher.turnSteps.push(step)
-        if (raw.callId) watcher.turnByCall.set(raw.callId, step)
-      }
-      if (raw.kind === 'tool-result' && raw.callId) {
-        const step = watcher.turnByCall.get(raw.callId)
-        if (step) {
-          step.output = raw.output ?? ''
-          if (raw.outputTruncated) step.outputTruncated = true
-          if (raw.isError) step.isError = true
-        }
-      }
-      if (raw.kind === 'tokens') watcher.tokens = raw.tokens
+      this.absorbStep(watcher, raw)
       this.emit(watcher, raw)
       if (raw.kind === 'tool') {
         const s = this.summary.get(watcher.peer)

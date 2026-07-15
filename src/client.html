@@ -121,10 +121,16 @@
     width: 300px; flex: none; background: var(--bg2);
     border-right: 1px solid var(--separator); display: flex; flex-direction: column; min-height: 0;
   }
-  #filterWrap { padding: 8px; }
+  /* Поиск: лупа вместо словесного placeholder'а (правка владельца). */
+  #filterWrap {
+    display: flex; align-items: center; gap: 6px; margin: 8px;
+    padding: 0 10px; border-radius: 10px; background: var(--chip-bg);
+  }
+  #filterWrap .ficon { flex: none; display: inline-flex; color: var(--tertiary-label); }
+  #filterWrap .ficon svg { width: 15px; height: 15px; display: block; }
   #filter {
-    width: 100%; padding: 8px 12px; border-radius: 10px; border: none;
-    background: var(--chip-bg); color: var(--label); outline: none; font-size: 14px;
+    flex: 1; min-width: 0; padding: 8px 0; border: none;
+    background: transparent; color: var(--label); outline: none; font-size: 14px;
   }
   #peers { flex: 1; overflow-y: auto; }
   .peer {
@@ -315,10 +321,20 @@
   }
   #recSend { background: var(--accent); color: #fff; }
   .spk {
-    background: none; border: none; cursor: pointer; font-size: 13px; padding: 4px 8px;
-    margin: -4px 0; opacity: .7; color: inherit; min-width: 28px; min-height: 24px;
+    background: none; border: none; cursor: pointer; padding: 2px 6px;
+    margin: -2px 0; opacity: .7; color: inherit; min-width: 26px; min-height: 22px;
+    display: inline-flex; align-items: center; vertical-align: middle;
   }
+  .spk svg { width: 14px; height: 14px; display: block; }
   .spk:hover { opacity: 1; }
+  .spk.playing { opacity: 1; }
+  .spk.busy { opacity: .45; }
+  @media (prefers-reduced-motion: no-preference) {
+    .spk.busy { animation: pulse 1s ease-in-out infinite; }
+  }
+  /* иконки внутри карточек вложений и меток */
+  .att-card svg { width: 15px; height: 15px; flex: none; display: block; }
+  .matt svg { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; }
   .chip button { min-width: 28px; min-height: 24px; }
   #input {
     flex: 1; resize: none; max-height: 160px; padding: 8px 6px;
@@ -431,7 +447,7 @@
 </header>
 <main>
   <div id="sidebar">
-    <div id="filterWrap"><input id="filter" type="search" placeholder="filter peers…" autocomplete="off"></div>
+    <div id="filterWrap"><span class="ficon"></span><input id="filter" type="search" placeholder="search" autocomplete="off"></div>
     <div id="peers"></div>
     <div id="legend"></div>
   </div>
@@ -557,6 +573,16 @@ function renderMarkdown(src) {
   html = html.replace(new RegExp(MD_NUL + 'I(\\d+)' + MD_NUL, 'g'), (m, i) => inlines[Number(i)]);
   return html;
 }
+
+// Иконки интерфейса — только линейные SVG в тон набору композера (правка
+// владельца: «ни одного эмодзи в роли UI-иконки»). Эмодзи остаётся лишь в ТЕКСТЕ
+// сообщений («🎤 [voice] …» — паритет с telegram), это контент, а не иконка.
+const SVG_ = (d, extra) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+const ICON_SPEAK = SVG_('<path d="M4 9.5h3L11 6v12l-4-3.5H4z"/><path d="M14.5 9.5a3.5 3.5 0 0 1 0 5"/><path d="M17 7a7 7 0 0 1 0 10"/>');
+const ICON_STOP = SVG_('<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>');
+const ICON_CLIP = SVG_('<path d="M20 11.5l-7.6 7.6a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.2-2.2l7.3-7.3"/>');
+const ICON_FILE = SVG_('<path d="M13.5 3.5H7a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8.5z"/><path d="M13.5 3.5v5h5"/>');
+const ICON_SEARCH = SVG_('<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/>');
 
 const IMAGE_EXT = new Set(['png','jpg','jpeg','gif','webp','avif']);
 const AUDIO_EXT = new Set(['ogg','oga','opus','mp3','m4a','wav','aac','flac']);
@@ -828,7 +854,7 @@ function renderAttachment(m, idx) {
     return '<span class="att"><video controls preload="metadata" src="' + src + '"></video>' +
       '<span class="att-card"><span class="fname">' + esc(name) + '</span><a class="dl" href="' + dl + '" title="download">⬇</a></span></span>';
   }
-  return '<span class="att"><span class="att-card">📄 <span class="fname">' + esc(name) + '</span>' +
+  return '<span class="att"><span class="att-card">' + ICON_FILE + '<span class="fname">' + esc(name) + '</span>' +
     '<a class="dl" href="' + dl + '" title="download">⬇</a></span></span>';
 }
 
@@ -840,7 +866,7 @@ function renderMessage(m, fresh) {
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
   metaBits.push(esc(fmtTs(m.ts)));
   if (m.dir === 'in' && m.runtime && m.runtime !== 'web') metaBits.push('via ' + esc(m.runtime));
-  if (m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak">🔊</button>');
+  if (m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="озвучить" aria-label="озвучить">' + ICON_SPEAK + '</button>');
   const atts = (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
   return '<div class="msg ' + m.dir + (fresh ? ' fresh' : '') + '"><span class="mtext md">' +
     renderMarkdown(m.text) + '</span>' + atts +
@@ -868,7 +894,7 @@ function typewrite(el, text) {
 // Оптимистичный пузырь: показывается СРАЗУ по Enter, до вердикта демона; исчезает,
 // когда та же реплика прилетает записанной через SSE (reconcilePending).
 function renderPending(p) {
-  const atts = p.files ? '<span class="matt">📎 ' + p.files + ' файл(ов)</span>' : '';
+  const atts = p.files ? '<span class="matt">' + ICON_CLIP + ' ' + p.files + ' файл(ов)</span>' : '';
   return '<div class="msg out pending"><span class="mtext md">' + renderMarkdown(p.text) + '</span>' + atts +
     '<span class="mmeta">отправляется…</span></div>';
 }
@@ -1099,12 +1125,20 @@ function renderStepHtml(s, i, tkey) {
 function renderTurnHtml(t) {
   const state_ = t.live ? '<span class="pulse"></span><span class="tstate">Working</span>'
                         : '<span class="tstate">Worked ' + fmtDur(t.durationMs || 0) + '</span>';
+  // Пустой блок не притворяется раскрывающимся: шеврон только когда есть что
+  // показать (баг владельца — «шеврон есть, а не раскрывается»); вместо пустоты
+  // честная строка о том, что шагов пока нет.
+  const empty = !t.steps.length && !t.thinking;
+  const inner = empty
+    ? '<div class="thinkrow">' + (t.live ? 'шагов пока нет' : 'без инструментов') + '</div>'
+    : t.steps.map((s, i) => renderStepHtml(s, i, t.key)).join('') +
+      (t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '');
   return '<div class="turn' + (t.live ? ' live' : '') + (t.collapsed ? ' collapsed' : '') +
-    '" data-turn="' + t.key + '">' +
+    (empty ? ' empty' : '') + '" data-turn="' + t.key + '">' +
     '<div class="thead" title="' + esc(t.runtime || '') + '">' + state_ +
-    '<span class="tinfo">' + turnInfo(t) + '</span><span class="chev">⌄</span></div>' +
-    '<div class="tlist">' + t.steps.map((s, i) => renderStepHtml(s, i, t.key)).join('') +
-    (t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '') + '</div></div>';
+    '<span class="tinfo">' + turnInfo(t) + '</span>' +
+    (empty ? '' : '<span class="chev">⌄</span>') + '</div>' +
+    '<div class="tlist">' + inner + '</div></div>';
 }
 
 // Точечный патч одного блока — лента вокруг не трогается (никаких дёрганий).
@@ -1464,23 +1498,23 @@ async function sttAndSend(blob) {
 
 let ttsAudio = null;
 async function speakMessage(btn, mid) {
-  if (ttsAudio) { ttsAudio.pause(); ttsAudio = null; document.querySelectorAll('.spk.playing').forEach(b => { b.textContent = '🔊'; b.classList.remove('playing'); }); if (btn.dataset.playingMid === String(mid)) { delete btn.dataset.playingMid; return; } }
+  if (ttsAudio) { ttsAudio.pause(); ttsAudio = null; document.querySelectorAll('.spk.playing').forEach(b => { b.innerHTML = ICON_SPEAK; b.classList.remove('playing'); }); if (btn.dataset.playingMid === String(mid)) { delete btn.dataset.playingMid; return; } }
   const m = state.messages.find(x => x.id === mid);
   if (!m || !m.text) return;
-  btn.textContent = '…';
+  btn.classList.add('busy');
   try {
     const res = await fetch('/api/voice/tts', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text: m.text.slice(0, 2000) }),
     });
-    if (!res.ok) { const e = await res.json().catch(() => ({})); showSendError(e.error || 'tts failed'); btn.textContent = '🔊'; return; }
+    if (!res.ok) { const e = await res.json().catch(() => ({})); showSendError(e.error || 'tts failed'); btn.classList.remove('busy'); return; }
     const blob = await res.blob();
     ttsAudio = new Audio(URL.createObjectURL(blob));
-    btn.textContent = '⏹'; btn.classList.add('playing'); btn.dataset.playingMid = String(mid);
-    ttsAudio.onended = ttsAudio.onerror = () => { btn.textContent = '🔊'; btn.classList.remove('playing'); delete btn.dataset.playingMid; ttsAudio = null; };
+    btn.classList.remove('busy'); btn.innerHTML = ICON_STOP; btn.classList.add('playing'); btn.dataset.playingMid = String(mid);
+    ttsAudio.onended = ttsAudio.onerror = () => { btn.innerHTML = ICON_SPEAK; btn.classList.remove('playing'); delete btn.dataset.playingMid; ttsAudio = null; };
     await ttsAudio.play();
-  } catch (err) { showSendError('tts: ' + err); btn.textContent = '🔊'; }
+  } catch (err) { showSendError('tts: ' + err); btn.classList.remove('busy'); btn.innerHTML = ICON_SPEAK; }
 }
 
 // ── live streams ─────────────────────────────────────────────────────────────
@@ -1530,6 +1564,7 @@ function connectFleetEvents() {
 }
 
 // ── wiring ───────────────────────────────────────────────────────────────────
+document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
 $('filter').addEventListener('input', e => { state.filter = e.target.value; renderPeers(); });
 $('back').addEventListener('click', () => { document.body.classList.remove('chatting'); state.selected = null; disconnectActivity(); renderPeers(); renderLog(); hideSlashMenu(); });
 $('sendBtn').addEventListener('click', sendCurrent);
