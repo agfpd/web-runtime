@@ -360,6 +360,113 @@ export function transcriptPathFor(cwd: string, runtime: string): string | null {
   return runtime === 'codex' ? codexTranscriptPath(cwd) : claudeTranscriptPath(cwd)
 }
 
+// ── session windows (правка владельца: чат = последняя + предпоследняя сессия) ──
+//
+// Сессия агента ≡ его транскрипт: /new рвёт файл, сон/пробуждение — нет (resume
+// дописывает тот же). Поэтому границы сессий берём из самих транскриптов — они
+// историчны, ретроспективны и не требуют нового durable-состояния у консоли.
+// (state/lifecycle/<id>.session для этого не годится: он живёт только пока сессия
+// бодрствует — у спящего пира файла просто нет; проверено на живом хосте.)
+
+/** Начало сессии по транскрипту: первая строка с временем, иначе birthtime файла. */
+function transcriptStartedAt(path: string): number {
+  try {
+    const fd = openSync(path, 'r')
+    try {
+      const buf = Buffer.allocUnsafe(64 * 1024)
+      const read = readSync(fd, buf, 0, buf.length, 0)
+      for (const line of buf.toString('utf8', 0, read).split('\n')) {
+        if (!line.trim()) continue
+        let obj: Record<string, any>
+        try {
+          obj = JSON.parse(line)
+        } catch {
+          continue // хвост обрезан по границе буфера
+        }
+        const ts = obj.timestamp ?? obj.payload?.timestamp
+        if (typeof ts === 'string') {
+          const parsed = Date.parse(ts)
+          if (Number.isFinite(parsed)) return parsed
+        }
+      }
+    } finally {
+      closeSync(fd)
+    }
+  } catch {}
+  try {
+    const st = statSync(path)
+    return st.birthtimeMs || st.mtimeMs
+  } catch {
+    return 0
+  }
+}
+
+function claudeTranscripts(cwd: string): string[] {
+  const dir = join(homedir(), '.claude', 'projects', claudeProjectDirName(cwd))
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter(e => e.isFile() && e.name.endsWith('.jsonl'))
+      .map(e => join(dir, e.name))
+      .map(p => ({ p, m: (() => { try { return statSync(p).mtimeMs } catch { return 0 } })() }))
+      .sort((a, b) => b.m - a.m)
+      .map(x => x.p)
+  } catch {
+    return []
+  }
+}
+
+function codexTranscripts(cwd: string): string[] {
+  const root = join(homedir(), '.codex', 'sessions')
+  const want = cwd.replace(/\/+$/, '').toLowerCase()
+  const out: { p: string; m: number }[] = []
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 4) return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      const p = join(dir, e.name)
+      if (e.isDirectory()) walk(p, depth + 1)
+      else if (e.isFile() && e.name.startsWith('rollout-') && e.name.endsWith('.jsonl')) {
+        try {
+          const first = readFileSync(p, 'utf8').split('\n', 1)[0]
+          const meta = JSON.parse(first)
+          const metaCwd = meta?.payload?.cwd ?? meta?.cwd
+          if (typeof metaCwd === 'string' && metaCwd.replace(/\/+$/, '').toLowerCase() === want) {
+            out.push({ p, m: statSync(p).mtimeMs })
+          }
+        } catch {}
+      }
+    }
+  }
+  walk(root, 0)
+  return out.sort((a, b) => b.m - a.m).map(x => x.p)
+}
+
+/** Начала N последних сессий пира (новейшая первой). Пустой массив = сессий не
+ *  видно (пир без транскриптов: владелец, системные пиры) → границы нет. */
+export function recentSessionStarts(
+  personality: string,
+  count = 2,
+  env: NodeJS.ProcessEnv = process.env,
+): number[] {
+  const loc = locatePeer(personality, env)
+  if (!loc) return []
+  const starts: number[] = []
+  for (const rt of loc.runtimes) {
+    const files = rt === 'codex' ? codexTranscripts(loc.cwd) : claudeTranscripts(loc.cwd)
+    for (const f of files.slice(0, count)) {
+      const at = transcriptStartedAt(f)
+      if (at > 0) starts.push(at)
+    }
+  }
+  // Пир мог за день переключать рантайм — берём общий хвост по времени.
+  return [...new Set(starts)].sort((a, b) => b - a).slice(0, count)
+}
+
 // ── peer location: registry + supervisor state ─────────────────────────────────
 
 export interface PeerLocation {

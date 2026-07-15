@@ -46,6 +46,7 @@ import {
 } from './commands.ts'
 import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
 import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voice.ts'
+import { recentSessionStarts } from './activity.ts'
 import type { ActivityEngine } from './activity.ts'
 import type { HistoryStore } from './history.ts'
 import type { IapEnvelope } from './envelope.ts'
@@ -167,6 +168,8 @@ export interface ConsoleServerOptions {
   /** Voice bridge injectables (веха 3; tests stub them). */
   tts?: typeof voiceTts
   stt?: typeof voiceStt
+  /** Session boundaries for the default chat scope (tests stub them). */
+  sessionStarts?: (peer: string, count: number, env: NodeJS.ProcessEnv) => number[]
 }
 
 const SSE_HEADERS = {
@@ -373,6 +376,23 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const limit = Number(url.searchParams.get('limit') ?? '') || 300
         const beforeRaw = Number(url.searchParams.get('before') ?? '')
         const before = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined
+        // scope=sessions — дефолтный вид чата (правка владельца): последняя +
+        // предпоследняя сессия пира, старше — не показываем. Границы берутся из
+        // транскриптов агента (см. activity.recentSessionStarts). Durable-стор НЕ
+        // трогается: это представление, старое доступно через ?before= ("load older").
+        const scope = url.searchParams.get('scope')
+        if (opts.store && scope === 'sessions' && peerParam && before === undefined) {
+          const starts = (opts.sessionStarts ?? recentSessionStarts)(peerParam, 2, env)
+          const cutoff = starts.length ? starts[starts.length - 1] : null
+          const all = opts.store.query({ peer: peerParam, limit: 1000 })
+          const messages = cutoff === null ? all : all.filter(m => Date.parse(m.ts) >= cutoff)
+          return json(200, {
+            messages,
+            sessionStarts: starts,
+            cutoff,
+            hasOlder: cutoff !== null && all.length > messages.length,
+          })
+        }
         if (opts.store) {
           const messages = opts.store.query({ ...(peerParam ? { peer: peerParam } : {}), limit, ...(before !== undefined ? { before } : {}) })
           return json(200, { messages })

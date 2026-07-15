@@ -347,6 +347,70 @@ describe('GET /api/stream — reconnect replay (правка «live виснет
   })
 })
 
+describe('GET /api/messages?scope=sessions — дефолтный вид чата (правка владельца)', () => {
+  test('отдаёт последнюю + предпоследнюю сессию, старше — не показывает; стор цел', async () => {
+    const store2 = new HistoryStore(join(tmp, 'sessions.jsonl'))
+    const hub2 = new MessageHub()
+    hub2.subscribe(m => store2.append(m))
+    const t = (h: number) => new Date(Date.UTC(2026, 6, 15, h, 0, 0)).toISOString()
+    // 3 сессии: 09:00 (старая), 12:00 (предпоследняя), 15:00 (последняя)
+    for (const [ts, text] of [[t(8), 'до всех сессий'], [t(9), 'старая сессия'], [t(12), 'предпоследняя'], [t(15), 'последняя']] as const) {
+      hub2.record({ ts, dir: 'in', peer: 'boris', text })
+    }
+    const srv = startConsoleServer({
+      port: 0,
+      owner: 'arthur',
+      hub: hub2,
+      store: store2,
+      env,
+      send: async () => ({ ok: true }),
+      sessionStarts: () => [Date.parse(t(15)), Date.parse(t(12))], // новейшая первой
+    })
+    try {
+      const res = await fetch(`http://127.0.0.1:${srv.port}/api/messages?peer=boris&scope=sessions`)
+      const body = (await res.json()) as {
+        messages: Array<{ text: string }>
+        sessionStarts: number[]
+        cutoff: number
+        hasOlder: boolean
+      }
+      expect(body.messages.map(m => m.text)).toEqual(['предпоследняя', 'последняя'])
+      expect(body.hasOlder).toBe(true) // старое есть → кнопка догрузки живёт
+      expect(body.cutoff).toBe(Date.parse(t(12)))
+      // durable-стор НЕ тронут: старое доступно через before-курсор
+      const all = store2.query({ peer: 'boris', limit: 100 })
+      expect(all.length).toBe(4)
+    } finally {
+      srv.stop(true)
+    }
+  })
+
+  test('пир без транскриптов (владелец, системные) — границы нет, отдаём всё', async () => {
+    const store3 = new HistoryStore(join(tmp, 'nosession.jsonl'))
+    const hub3 = new MessageHub()
+    hub3.subscribe(m => store3.append(m))
+    hub3.record({ ts: new Date().toISOString(), dir: 'in', peer: 'timer', text: 'тик' })
+    const srv = startConsoleServer({
+      port: 0,
+      owner: 'arthur',
+      hub: hub3,
+      store: store3,
+      env,
+      send: async () => ({ ok: true }),
+      sessionStarts: () => [], // транскриптов нет
+    })
+    try {
+      const res = await fetch(`http://127.0.0.1:${srv.port}/api/messages?peer=timer&scope=sessions`)
+      const body = (await res.json()) as { messages: unknown[]; cutoff: number | null; hasOlder: boolean }
+      expect(body.messages.length).toBe(1)
+      expect(body.cutoff).toBeNull()
+      expect(body.hasOlder).toBe(false)
+    } finally {
+      srv.stop(true)
+    }
+  })
+})
+
 describe('GET /api/messages — durable history queries', () => {
   test('peer filter + before pagination against the store', async () => {
     const all = await fetch(`${base}/api/messages?peer=boris&limit=5`).then(r => r.json() as Promise<{ messages: Array<{ id: number }> }>)
