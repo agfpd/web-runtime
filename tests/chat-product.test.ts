@@ -320,6 +320,33 @@ describe('peer command surfaces', () => {
   })
 })
 
+describe('GET /api/stream — reconnect replay (правка «live виснет»)', () => {
+  test('?after=<id> replays missed messages with SSE ids, then goes live', async () => {
+    const all = store.query({ limit: 1000 })
+    expect(all.length).toBeGreaterThan(2)
+    const anchor = all[all.length - 3].id // pretend we missed the last two
+    const res = await fetch(`${base}/api/stream?after=${anchor}`)
+    expect(res.headers.get('content-type')).toContain('text/event-stream')
+    const reader = res.body!.getReader()
+    const decoder = new TextDecoder()
+    let buf = ''
+    const deadline = Date.now() + 2000
+    while (Date.now() < deadline && !buf.includes(`id: ${all[all.length - 1].id}\n`)) {
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<{ done: true; value: undefined }>(r => setTimeout(() => r({ done: true, value: undefined }), 300)),
+      ])
+      if (chunk.value) buf += decoder.decode(chunk.value)
+      if (chunk.done) break
+    }
+    await reader.cancel()
+    // replay carries every missed id (and none at/before the anchor)
+    for (const m of all.filter(x => x.id > anchor)) expect(buf).toContain(`id: ${m.id}\n`)
+    expect(buf).not.toContain(`id: ${anchor}\n`)
+    expect(buf.split('event: message').length - 1).toBeGreaterThanOrEqual(2)
+  })
+})
+
 describe('GET /api/messages — durable history queries', () => {
   test('peer filter + before pagination against the store', async () => {
     const all = await fetch(`${base}/api/messages?peer=boris&limit=5`).then(r => r.json() as Promise<{ messages: Array<{ id: number }> }>)

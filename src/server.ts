@@ -184,9 +184,15 @@ function json(status: number, value: unknown): Response {
 
 const SSE_HEARTBEAT_MS = 25_000
 
-/** An SSE response fed by a subscribe/unsubscribe pair, with keep-alive comments so
- *  idle tunnel hops do not reap the connection. `setup` returns the teardown. */
-function sseResponse(setup: (send: (event: string | undefined, data: string) => void) => () => void): Response {
+/** An SSE response fed by a subscribe/unsubscribe pair. The heartbeat is a VISIBLE
+ *  `event: hb` (not an SSE comment): comments never reach browser JS, so a client
+ *  cannot distinguish "quiet stream" from a half-open wedge through the tunnel — the
+ *  watchdog in client.html keys on hb arrival to force a reconnect. `send` takes an
+ *  optional SSE id (the browser echoes the last one back as Last-Event-ID on its own
+ *  reconnects, which drives the replay below). `setup` returns the teardown. */
+function sseResponse(
+  setup: (send: (event: string | undefined, data: string, id?: string) => void) => () => void,
+): Response {
   let teardown: (() => void) | undefined
   let heartbeat: ReturnType<typeof setInterval> | undefined
   const stream = new ReadableStream<Uint8Array>({
@@ -202,8 +208,10 @@ function sseResponse(setup: (send: (event: string | undefined, data: string) => 
         }
       }
       raw(`retry: 3000\n\n`)
-      heartbeat = setInterval(() => raw(`: hb\n\n`), SSE_HEARTBEAT_MS)
-      teardown = setup((event, data) => raw(`${event ? `event: ${event}\n` : ''}data: ${data}\n\n`))
+      const send = (event: string | undefined, data: string, id?: string) =>
+        raw(`${id !== undefined ? `id: ${id}\n` : ''}${event ? `event: ${event}\n` : ''}data: ${data}\n\n`)
+      heartbeat = setInterval(() => send('hb', '1'), SSE_HEARTBEAT_MS)
+      teardown = setup(send)
     },
     cancel() {
       if (heartbeat) clearInterval(heartbeat)
@@ -212,6 +220,10 @@ function sseResponse(setup: (send: (event: string | undefined, data: string) => 
   })
   return new Response(stream, { headers: SSE_HEADERS })
 }
+
+/** How many missed messages a stream (re)connect replays at most. A gap larger than
+ *  this means the page slept a long time — the client's merge-by-id refetch covers it. */
+const STREAM_REPLAY_CAP = 500
 
 // ── attachment serving ─────────────────────────────────────────────────────────
 
@@ -373,7 +385,26 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
 
       if (path === '/api/stream') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
-        return sseResponse(send => opts.hub.subscribe(m => send('message', JSON.stringify(m))))
+        // Replay-on-connect: everything recorded after the client's last seen id is
+        // re-delivered before going live — an SSE drop (tunnel flake, console
+        // restart) no longer loses messages until a manual refresh. The id comes
+        // from ?after= (manual watchdog reconnects) or Last-Event-ID (the browser's
+        // own EventSource reconnect echoes the id: field back).
+        const lastEventId = Number(req.headers.get('last-event-id') ?? '')
+        const afterParam = Number(url.searchParams.get('after') ?? '')
+        const after = Math.max(
+          Number.isFinite(lastEventId) && lastEventId > 0 ? lastEventId : 0,
+          Number.isFinite(afterParam) && afterParam > 0 ? afterParam : 0,
+        )
+        return sseResponse(send => {
+          if (after > 0) {
+            const source = opts.store ? opts.store.query({ limit: STREAM_REPLAY_CAP }) : opts.hub.list()
+            for (const m of source) {
+              if (m.id > after) send('message', JSON.stringify(m), String(m.id))
+            }
+          }
+          return opts.hub.subscribe(m => send('message', JSON.stringify(m), String(m.id)))
+        })
       }
 
       // ── activity: per-peer live stream + panel summary (веха 2) ─────────────

@@ -107,6 +107,7 @@
   .g-live { color: var(--live); } .g-asleep { color: var(--asleep); } .g-stopped { color: var(--stopped); }
   .peer .name { font-weight: 590; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .peer .desc { color: var(--secondary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .peer .last { color: var(--tertiary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
   .peer .col { min-width: 0; flex: 1; }
   .badge {
     flex: none; background: var(--tint); color: #fff; font-size: 12px; font-weight: 600;
@@ -167,12 +168,13 @@
   .chip .cname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip button { background: none; border: none; color: var(--secondary-label); cursor: pointer; font-size: 14px; padding: 0 2px; }
   #composer { display: flex; gap: 8px; align-items: flex-end; }
-  #attachBtn, #micBtn {
+  #attachBtn, #micBtn, #cmdBtn {
     flex: none; background: none; border: none; color: var(--accent); font-size: 22px;
     cursor: pointer; min-width: 40px; min-height: 40px; border-radius: 10px;
   }
   #micBtn { font-size: 18px; }
-  #attachBtn:hover, #micBtn:hover { background: var(--chip-bg); }
+  #cmdBtn { font-size: 17px; font-weight: 600; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  #attachBtn:hover, #micBtn:hover, #cmdBtn:hover { background: var(--chip-bg); }
   body.novoice #micBtn, body.novoice .spk { display: none; }
   #recBar {
     display: none; align-items: center; gap: 10px; padding: 6px 8px 10px;
@@ -226,11 +228,19 @@
   #empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--secondary-label); }
   /* ── activity turn block (веха 2) ── */
   .peer .act { color: var(--tint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
-  .turn {
-    align-self: stretch; max-width: 100%; border: 1px solid var(--separator);
-    border-radius: 12px; padding: 10px 12px; font-size: 13px; background: transparent;
+  /* GPT-эталон: работа — тонкие сворачиваемые строки, без рамок и панелей */
+  .turn { align-self: stretch; max-width: 72ch; font-size: 13px; padding: 2px 0; }
+  .turn .thead {
+    color: var(--secondary-label); font-size: 13px; display: flex; gap: 7px;
+    align-items: center; cursor: pointer; min-height: 28px; user-select: none;
   }
-  .turn .thead { color: var(--secondary-label); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .turn .thead .tstate { font-weight: 590; color: var(--label); }
+  .turn .thead .tinfo { color: var(--secondary-label); }
+  .turn .thead .chev { color: var(--tertiary-label); font-size: 12px; transition: transform .15s ease-out; }
+  .turn.collapsed .thead .chev { transform: rotate(-90deg); }
+  @media (prefers-reduced-motion: reduce) { .turn .thead .chev { transition: none; } }
+  .turn.collapsed .tlist { display: none; }
+  .turn .tlist { margin-left: 3px; border-left: 1px solid var(--separator); padding-left: 12px; }
   .turn.live .thead .pulse {
     display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
   }
@@ -238,16 +248,19 @@
     .turn.live .thead .pulse { animation: pulse 1.2s ease-in-out infinite; }
     @keyframes pulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
   }
-  .tcard { margin-top: 7px; border-left: 2px solid var(--separator); padding-left: 9px; }
+  .tcard { margin: 0; }
   .tcard .thdr {
-    cursor: pointer; display: flex; gap: 7px; align-items: baseline; min-height: 22px;
-    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px;
+    cursor: pointer; display: flex; gap: 7px; align-items: center; min-height: 26px;
+    font-size: 12.5px; user-select: none;
   }
-  .tcard .thdr .tglyph { flex: none; color: var(--secondary-label); }
+  .tcard .thdr .tglyph { flex: none; width: 13px; text-align: center; color: var(--tertiary-label); font-size: 11px; }
   .tcard.err .thdr .tglyph { color: var(--stopped); }
   .tcard.done .thdr .tglyph { color: var(--live); }
-  .tcard .thdr .tname { font-weight: 590; }
+  .tcard .thdr .tname { font-weight: 590; color: var(--label); flex: none; }
   .tcard .thdr .tlabel { color: var(--secondary-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tcard .thdr .chev { color: var(--tertiary-label); font-size: 11px; opacity: 0; transition: opacity .15s; margin-left: auto; }
+  .tcard .thdr:hover .chev { opacity: 1; }
+  .tcard.open .thdr .chev { opacity: 1; transform: rotate(180deg); }
   .tcard .tbody { display: none; }
   .tcard.open .tbody { display: block; }
   pre.io {
@@ -301,6 +314,7 @@
       <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>
       <div id="composer">
         <button id="attachBtn" title="attach files">＋</button>
+        <button id="cmdBtn" title="peer commands">/</button>
         <textarea id="input" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
         <button id="micBtn" title="voice message">🎙</button>
         <button id="sendBtn">Send</button>
@@ -324,8 +338,10 @@ const state = {
   commands: { control: [], aliases: [] }, // for the selected peer
   historyLoaded: Object.create(null),     // peer -> true once fetched
   noOlder: Object.create(null),           // peer -> true when history exhausted
+  loadingOlder: false,
   slashIndex: 0,
   activitySummary: Object.create(null),   // peer -> {busy, tool, label, since}
+  lastMsgId: 0,                           // newest message id seen (SSE replay anchor)
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -374,6 +390,17 @@ function peerSortKey(p) {
   return (anyLive ? '0' : '1') + p.personality;
 }
 
+function fmtAgo(epochMs) {
+  const s = Math.max(0, Math.floor((Date.now() - epochMs) / 1000));
+  if (s < 60) return 'now';
+  if (s < 3600) return Math.floor(s / 60) + 'm';
+  if (s < 86400) return Math.floor(s / 3600) + 'h';
+  return Math.floor(s / 86400) + 'd';
+}
+
+// Панель = iapeer list (правки владельца): имя + пер-рантайм глифы + last-active у
+// КАЖДОГО пира (из Fleet last_active_ms); описания убраны; у занятых вместо
+// last-active — текущее действие.
 function renderPeers() {
   const box = $('peers');
   const q = state.filter.trim().toLowerCase();
@@ -384,14 +411,20 @@ function renderPeers() {
     const glyphs = (p.runtimes || []).map(glyphFor).join('');
     const unread = state.unread[p.personality] || 0;
     const s = state.activitySummary[p.personality];
-    const doing = s && s.busy
-      ? '<span class="act">▸ ' + esc(s.tool || 'working') + (s.label ? ': ' + esc(s.label) : '') +
-        (s.since ? ' · ' + fmtDur(Date.now() - new Date(s.since).getTime()) : '') + '</span>'
-      : '<span class="desc">' + esc(p.description || '') + '</span>';
+    let sub;
+    if (s && s.busy) {
+      sub = '<span class="act">▸ ' + esc(s.tool || 'working') + (s.label ? ': ' + esc(s.label) : '') +
+        (s.since ? ' · ' + fmtDur(Date.now() - new Date(s.since).getTime()) : '') + '</span>';
+    } else if (typeof p.last_active_ms === 'number' && p.last_active_ms > 0) {
+      sub = '<span class="last">last active ' + fmtAgo(p.last_active_ms) +
+        (p.last_active_runtime ? ' · ' + esc(p.last_active_runtime) : '') + '</span>';
+    } else {
+      sub = '<span class="last">—</span>';
+    }
     return '<div class="peer' + (state.selected === p.personality ? ' sel' : '') + '" data-peer="' + esc(p.personality) + '">' +
       '<span class="glyphs">' + glyphs + '</span>' +
       '<span class="col"><span class="name">' + esc(p.personality) + '</span><br>' +
-      doing + '</span>' +
+      sub + '</span>' +
       (unread ? '<span class="badge">' + unread + '</span>' : '') +
       '</div>';
   }).join('');
@@ -399,6 +432,8 @@ function renderPeers() {
     el.addEventListener('click', () => selectPeer(el.dataset.peer));
   }
 }
+// Относительное время в панели тикает и без fleet-событий.
+setInterval(() => { if (!document.hidden) renderPeers(); }, 30_000);
 
 let fleetRefetch = null;
 function scheduleSnapshotRefetch() {
@@ -413,6 +448,7 @@ function mergeMessages(list) {
     if (!m || typeof m.id !== 'number' || state.msgIds.has(m.id)) continue;
     state.msgIds.add(m.id);
     state.messages.push(m);
+    if (m.id > state.lastMsgId) state.lastMsgId = m.id;
     added++;
   }
   if (added) state.messages.sort((a, b) => a.id - b.id);
@@ -425,27 +461,29 @@ async function loadRecent() {
   mergeMessages(body.messages);
 }
 
+// Вся история сессии (правка владельца): полная подгрузка при открытии чата
+// (страницами по 1000 из durable-store) + автодогрузка по скроллу вверх.
 async function loadPeerHistory(peer) {
-  const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&limit=200');
+  const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&limit=1000');
   if (status !== 200 || !Array.isArray(body.messages)) return;
   state.historyLoaded[peer] = true;
-  if (body.messages.length < 200) state.noOlder[peer] = true;
+  if (body.messages.length < 1000) state.noOlder[peer] = true;
   mergeMessages(body.messages);
   if (state.selected === peer) renderLog();
 }
 
 async function loadOlder() {
   const peer = state.selected;
-  if (!peer) return;
+  if (!peer || state.noOlder[peer]) return;
   const mine = state.messages.filter(m => m.peer === peer);
   if (!mine.length) return;
   const before = mine[0].id;
-  const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&limit=200&before=' + before);
+  const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&limit=1000&before=' + before);
   if (status !== 200 || !Array.isArray(body.messages)) return;
-  if (body.messages.length < 200) state.noOlder[peer] = true;
+  if (body.messages.length < 1000) state.noOlder[peer] = true;
   const log = $('log');
   const keepFrom = log.scrollHeight - log.scrollTop;
-  mergeMessages(body.messages);
+  if (!mergeMessages(body.messages)) { state.noOlder[peer] = true; return; }
   renderLog(true);
   log.scrollTop = log.scrollHeight - keepFrom; // keep the viewport anchored
 }
@@ -521,7 +559,7 @@ function renderLog(keepScroll) {
   const log = $('log');
   if (!state.selected) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
   const rows = state.messages.filter(m => m.peer === state.selected);
-  const older = !state.noOlder[state.selected] && rows.length >= 50
+  const older = !state.noOlder[state.selected] && rows.length
     ? '<button id="older">load older</button>' : '';
   log.innerHTML = older + (rows.length
     ? rows.map(m => renderMessage(m, false)).join('')
@@ -571,24 +609,32 @@ function appendLive(m) {
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
     if (state.messages.filter(x => x.peer === state.selected).length === 1) renderLog();
     else {
-      log.insertAdjacentHTML('beforeend', renderMessage(m, true));
-      if (nearBottom) log.scrollTop = log.scrollHeight;
-      // Typewriter — честный рендер-эффект: блок уже материализовался целиком,
-      // печатаем только СВЕЖЕ-прибывший входящий текст (история — мгновенно).
-      if (m.dir === 'in' && m.kind !== 'system' && m.text) {
-        const span = log.querySelector('.msg:last-of-type .mtext');
-        if (span) typewrite(span, m.text);
+      // Инвариант порядка (правка владельца): живой блок хода — всегда ПОСЛЕДНИЙ.
+      // Сообщения ВЛАДЕЛЬЦА встают ПЕРЕД живым блоком (гонка «turn-start раньше
+      // verdict-записи» становится безразличной); ответ пира — после блока.
+      const liveBlock = act.block && act.block.isConnected ? act.block : null;
+      if (m.dir === 'out' && liveBlock) {
+        liveBlock.insertAdjacentHTML('beforebegin', renderMessage(m, true));
+      } else {
+        log.insertAdjacentHTML('beforeend', renderMessage(m, true));
+        // Typewriter — честный рендер-эффект: блок уже материализовался целиком,
+        // печатаем только СВЕЖЕ-прибывший входящий текст (история — мгновенно).
+        if (m.dir === 'in' && m.kind !== 'system' && m.text) {
+          const span = log.querySelector('.msg:last-of-type .mtext');
+          if (span) typewrite(span, m.text);
+        }
       }
+      if (nearBottom) log.scrollTop = log.scrollHeight;
     }
   }
 }
 
 // ── activity stream (веха 2: детальный «ход в процессе») ───────────────────────
-const act = { es: null, esPeer: null, block: null, cards: new Map(), think: null, startAt: 0, ticker: null, tokens: null };
+const act = { es: null, esPeer: null, block: null, cards: new Map(), think: null, startAt: 0, ticker: null, tokens: null, steps: 0, lastEventAt: 0 };
 
 function actReset() {
   if (act.ticker) { clearInterval(act.ticker); act.ticker = null; }
-  act.block = null; act.cards = new Map(); act.think = null; act.tokens = null;
+  act.block = null; act.cards = new Map(); act.think = null; act.tokens = null; act.steps = 0;
 }
 
 function disconnectActivity() {
@@ -600,7 +646,10 @@ function connectActivity(peer) {
   disconnectActivity();
   act.es = new EventSource('/api/activity?peer=' + encodeURIComponent(peer));
   act.esPeer = peer;
+  act.lastEventAt = Date.now();
+  act.es.addEventListener('hb', () => { act.lastEventAt = Date.now(); });
   act.es.addEventListener('activity', ev => {
+    act.lastEventAt = Date.now();
     let e; try { e = JSON.parse(ev.data); } catch { return; }
     if (e.peer === state.selected) handleActivity(e);
   });
@@ -609,7 +658,8 @@ function connectActivity(peer) {
 function actAppend(el) {
   const log = $('log');
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
-  (act.block ? act.block : log).appendChild(el);
+  const list = act.block && act.block.querySelector('.tlist');
+  (list || log).appendChild(el);
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
@@ -627,18 +677,29 @@ function actHeader() {
   if (!head) return;
   const bits = [fmtDur(Date.now() - act.startAt)];
   if (act.tokens) bits.push(fmtTokens(act.tokens) + ' tokens');
-  head.textContent = bits.join(' · ');
+  head.textContent = ' · ' + bits.join(' · ');
 }
 
+// GPT-эталон владельца: «сообщение → работа (свёрнуто) → ответ». Живой блок —
+// тонкая строка «Working · Ns · tokens» с раскрытым списком компактных шагов;
+// на turn-end список АВТО-СВОРАЧИВАЕТСЯ в «Worked Ns · M steps ⌄» (клик
+// разворачивает; детали шага — по клику на строку, полные input/result целы).
 function handleActivity(e) {
-  const log = $('log');
+  if (e.kind === 'text') return; // только тулы (правка владельца)
   if (e.kind === 'turn-start') {
     actReset();
     const block = document.createElement('div');
     block.className = 'turn live';
-    block.innerHTML = '<div class="thead"><span class="pulse"></span><span class="tstate">ход · ' + esc(e.runtime) + '</span><span class="tinfo"></span></div>';
-    act.block = null; // append to log root
-    actAppend(block);
+    block.innerHTML =
+      '<div class="thead" title="' + esc(e.runtime || '') + '"><span class="pulse"></span>' +
+      '<span class="tstate">Working</span><span class="tinfo"></span><span class="chev">⌄</span></div>' +
+      '<div class="tlist"></div>';
+    block.querySelector('.thead').addEventListener('click', () => block.classList.toggle('collapsed'));
+    act.block = null; // append to the log root (always the LAST element while live)
+    const log = $('log');
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+    log.appendChild(block);
+    if (nearBottom) log.scrollTop = log.scrollHeight;
     act.block = block;
     act.startAt = Date.now();
     act.ticker = setInterval(actHeader, 1000);
@@ -646,14 +707,15 @@ function handleActivity(e) {
   }
   if (!act.block) {
     // mid-turn attach (replay ring gives us events without a seen turn-start)
-    handleActivity({ kind: 'turn-start', peer: e.peer, runtime: '…' });
+    handleActivity({ kind: 'turn-start', peer: e.peer, runtime: '' });
   }
   if (e.kind === 'tool') {
     if (act.think) { act.think.remove(); act.think = null; }
+    act.steps++;
     const card = document.createElement('div');
     card.className = 'tcard';
     card.innerHTML = '<div class="thdr"><span class="tglyph">▸</span><span class="tname">' + esc(e.tool) + '</span>' +
-      (e.label ? '<span class="tlabel">' + esc(e.label) + '</span>' : '') + '</div><div class="tbody"></div>';
+      (e.label ? '<span class="tlabel">' + esc(e.label) + '</span>' : '') + '<span class="chev">⌄</span></div><div class="tbody"></div>';
     const body = card.querySelector('.tbody');
     if (e.input) {
       const pre = document.createElement('pre'); pre.className = 'io';
@@ -688,29 +750,23 @@ function handleActivity(e) {
     }
     return;
   }
-  if (e.kind === 'text') {
-    if (act.think) { act.think.remove(); act.think = null; }
-    const p = document.createElement('div');
-    p.className = 'ttext';
-    actAppend(p);
-    typewrite(p, e.text + (e.textTruncated ? '…' : ''));
-    return;
-  }
   if (e.kind === 'tokens') { act.tokens = e.tokens; actHeader(); return; }
   if (e.kind === 'turn-end') {
     if (act.think) { act.think.remove(); act.think = null; }
-    act.block.classList.remove('live');
-    const state_ = act.block.querySelector('.tstate');
-    if (state_) state_.textContent = '✓ ход завершён';
-    const info = act.block.querySelector('.tinfo');
+    const block = act.block;
+    block.classList.remove('live');
+    block.classList.add('collapsed'); // GPT-эталон: завершённая работа свёрнута
+    const state_ = block.querySelector('.tstate');
+    if (state_) state_.textContent = 'Worked ' + fmtDur(e.durationMs);
+    const info = block.querySelector('.tinfo');
     if (info) {
-      const bits = [fmtDur(e.durationMs)];
+      const bits = [];
+      if (e.steps) bits.push(e.steps + (e.steps === 1 ? ' step' : ' steps'));
       if (e.tokens) bits.push(fmtTokens(e.tokens) + ' tokens');
-      bits.push(e.steps + ' шагов');
-      info.textContent = bits.join(' · ');
+      info.textContent = bits.length ? ' · ' + bits.join(' · ') : '';
     }
     if (act.ticker) { clearInterval(act.ticker); act.ticker = null; }
-    act.block = null; act.cards = new Map();
+    act.block = null; act.cards = new Map(); act.steps = 0;
     return;
   }
 }
@@ -776,15 +832,19 @@ function slashCandidates(prefix) {
   return all.filter(c => c.cmd.startsWith(prefix));
 }
 
-function renderSlashMenu() {
+function renderSlashMenu(forceAll) {
   const input = $('input');
   const value = input.value;
   const menu = $('slashMenu');
-  if (!state.selected || !value.startsWith('/') || value.includes('\n') || state.pendingFiles.length) {
-    hideSlashMenu(); return;
+  if (!state.selected || state.pendingFiles.length) { hideSlashMenu(); return; }
+  let token;
+  if (forceAll) {
+    token = '/'; // кнопка команд: показать ВСЕ функции пира сразу
+  } else {
+    if (!value.startsWith('/') || value.includes('\n')) { hideSlashMenu(); return; }
+    token = value.split(/\s/)[0];
+    if (value !== token) { hideSlashMenu(); return; } // args typed — stop suggesting
   }
-  const token = value.split(/\s/)[0];
-  if (value !== token) { hideSlashMenu(); return; } // args typed — stop suggesting
   const items = slashCandidates(token);
   if (!items.length) { hideSlashMenu(); return; }
   state.slashIndex = Math.min(state.slashIndex, items.length - 1);
@@ -806,7 +866,9 @@ function slashMenuOpen() { return $('slashMenu').style.display === 'block'; }
 
 function applySlash(cmd) {
   const input = $('input');
-  input.value = cmd + ' ';
+  const prev = input.value.trim();
+  // Черновик без слеша не теряем: команда встаёт перед ним (алиасы принимают хвост).
+  input.value = prev && !prev.startsWith('/') ? cmd + ' ' + prev : cmd + ' ';
   hideSlashMenu();
   input.focus();
   autosize();
@@ -980,14 +1042,38 @@ async function speakMessage(btn, mid) {
 }
 
 // ── live streams ─────────────────────────────────────────────────────────────
+// Надёжность live (правка владельца, приоритет 1): сервер шлёт видимый `event: hb`
+// каждые 25с и replay по ?after=/Last-Event-ID; клиентский watchdog принудительно
+// переподключается, если поток молчит >70с (полуоткрытое зависание туннеля browser
+// сам не видит), а replay+дедуп по id закрывают пропуски без refresh.
+let esStream = null;
+let lastStreamEventAt = 0;
 function connectStream() {
-  const es = new EventSource('/api/stream');
-  es.onopen = () => $('dotStream').classList.add('on');
+  if (esStream) { try { esStream.close(); } catch {} esStream = null; }
+  const after = state.lastMsgId > 0 ? '?after=' + state.lastMsgId : '';
+  const es = new EventSource('/api/stream' + after);
+  esStream = es;
+  lastStreamEventAt = Date.now();
+  es.onopen = () => { $('dotStream').classList.add('on'); lastStreamEventAt = Date.now(); };
   es.onerror = () => $('dotStream').classList.remove('on');
+  es.addEventListener('hb', () => { lastStreamEventAt = Date.now(); });
   es.addEventListener('message', ev => {
+    lastStreamEventAt = Date.now();
     try { appendLive(JSON.parse(ev.data)); } catch {}
   });
 }
+
+const STREAM_STALL_MS = 70_000;
+setInterval(() => {
+  const now = Date.now();
+  if (esStream && now - lastStreamEventAt > STREAM_STALL_MS) {
+    $('dotStream').classList.remove('on');
+    connectStream();
+  }
+  if (act.es && act.esPeer && now - act.lastEventAt > STREAM_STALL_MS) {
+    connectActivity(act.esPeer);
+  }
+}, 15_000);
 
 function connectFleetEvents() {
   const es = new EventSource('/api/fleet/events');
@@ -1008,6 +1094,7 @@ $('sendBtn').addEventListener('click', sendCurrent);
 $('attachBtn').addEventListener('click', () => $('fileInput').click());
 $('fileInput').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
 $('micBtn').addEventListener('click', startRec);
+$('cmdBtn').addEventListener('click', () => { if (slashMenuOpen()) hideSlashMenu(); else renderSlashMenu(true); });
 $('recSend').addEventListener('click', () => stopRec(true));
 $('recCancel').addEventListener('click', () => stopRec(false));
 document.addEventListener('keydown', e => {
@@ -1017,6 +1104,14 @@ document.addEventListener('keydown', e => {
 $('log').addEventListener('click', e => {
   const btn = e.target.closest && e.target.closest('.spk');
   if (btn) speakMessage(btn, Number(btn.dataset.mid));
+});
+// Вся история: автодогрузка старших страниц при скролле к верху.
+$('log').addEventListener('scroll', () => {
+  if (!state.selected || state.loadingOlder || state.noOlder[state.selected]) return;
+  if ($('log').scrollTop < 80) {
+    state.loadingOlder = true;
+    loadOlder().finally(() => { state.loadingOlder = false; });
+  }
 });
 $('input').addEventListener('input', () => { autosize(); renderSlashMenu(); });
 $('input').addEventListener('keydown', e => {

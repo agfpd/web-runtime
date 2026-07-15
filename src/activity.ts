@@ -676,6 +676,11 @@ export class ActivityEngine {
     }
 
     for (const raw of events) {
+      // Only ACTIONS in the activity stream (owner's decision, 15.07): the peer's
+      // intermediate text blocks are its own narration, not work — the final answer
+      // arrives as a real chat message. Parsers still extract text (tests, future
+      // consumers); the engine just does not emit it to the console stream.
+      if (raw.kind === 'text') continue
       if (raw.kind === 'tool') watcher.steps++
       if (raw.kind === 'tokens') watcher.tokens = raw.tokens
       this.emit(watcher, raw)
