@@ -409,7 +409,10 @@
     .sendbtn { width: 40px; height: 40px; }
     /* колонка иконок на мобильном шире: 2×44 + 2×4 */
     #chips { padding-left: 96px; }
-    .sysind { padding: 2px 3px; }
+    /* На 390px имена системных пиров рвут шапку (находка смоука) — оставляем
+       только точки, имя и статус несёт подсказка. */
+    .sysind { padding: 2px 2px; font-size: 0; }
+    .sysind .dot { margin-right: 0; }
   }
 </style>
 </head>
@@ -750,8 +753,27 @@ async function loadPeerHistory(peer) {
   state.cutoff[peer] = typeof body.cutoff === 'number' ? body.cutoff : null;
   if (!body.hasOlder) state.noOlder[peer] = true;
   mergeMessages(body.messages);
+  await loadPeerTurns(peer);
   state.historyLoaded[peer] = true;
   if (state.selected === peer) renderLog();
+}
+
+// История ХОДОВ (правка владельца): завершённые блоки работы приходят с сервера —
+// он их собирает и хранит, поэтому лента с блоками восстанавливается после Cmd+R,
+// а не живёт только в пределах вкладки.
+async function loadPeerTurns(peer) {
+  const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + '&scope=sessions');
+  if (status !== 200 || !Array.isArray(body.turns)) return;
+  const live = liveTurn(peer);
+  const restored = body.turns.map(t => ({
+    key: t.id, seq: 0, peer: t.peer, runtime: t.runtime || '',
+    startedAt: t.startedAt, afterId: t.afterId, awaitingOwnMsg: false,
+    steps: (t.steps || []).map(s => ({ ...s, open: false })),
+    byCall: Object.create(null), thinking: false, tokens: t.tokens,
+    live: false, durationMs: t.durationMs, collapsed: true, bodiesTrimmed: !!t.bodiesTrimmed,
+  }));
+  // Живой ход (из SSE-replay) не трогаем — он ещё не записан на диск.
+  state.turns[peer] = live ? [...restored, live] : restored;
 }
 
 async function loadOlder() {
@@ -879,13 +901,15 @@ function renderLog(keepScroll) {
         divider = '<div class="sdiv"><span>сессия · ' + fmtTs(new Date(st).toISOString()) + '</span></div>';
       }
     }
-    items.push({ a: m.id, b: 0, s: 0, html: divider + renderMessage(m, false) });
+    items.push({ a: m.id, b: 0, s: 0, t: 0, html: divider + renderMessage(m, false) });
   }
   for (const t of (state.turns[sel] || [])) {
     if (typeof cutoff === 'number' && t.startedAt < cutoff) continue; // сессионный вид
-    items.push({ a: t.afterId, b: 1, s: t.seq, html: renderTurnHtml(t) });
+    items.push({ a: t.afterId, b: 1, s: t.seq, t: t.startedAt, html: renderTurnHtml(t) });
   }
-  items.sort((x, y) => x.a - y.a || x.b - y.b || x.s - y.s);
+  // Восстановленные с сервера ходы имеют seq=0 — при равном якоре упорядочиваем
+  // их по времени старта, чтобы порядок был тот же, что был живьём.
+  items.sort((x, y) => x.a - y.a || x.b - y.b || x.s - y.s || x.t - y.t);
   const body = items.map(i => i.html).join('');
   log.innerHTML = older + (items.length
     ? body

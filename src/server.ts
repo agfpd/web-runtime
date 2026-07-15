@@ -48,7 +48,7 @@ import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
 import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voice.ts'
 import { recentSessionStarts } from './activity.ts'
 import type { ActivityEngine } from './activity.ts'
-import type { HistoryStore } from './history.ts'
+import type { HistoryStore, TurnStore } from './history.ts'
 import type { IapEnvelope } from './envelope.ts'
 // Bundled at build time (Bun text import) — the compiled bin serves the UI with no
 // source tree on disk. bun-types declares *.html as HTMLBundle (the fullstack dev
@@ -156,6 +156,8 @@ export interface ConsoleServerOptions {
   /** Durable history (queries + the /api/file allowlist). Absent in some tests —
    *  the hub ring then backs both. */
   store?: HistoryStore
+  /** Durable история завершённых ходов — лента переживает перезагрузку страницы. */
+  turns?: TurnStore
   env?: NodeJS.ProcessEnv
   /** Structured logger (stderr in prod; capture in tests). */
   log?: (evt: string, fields: Record<string, unknown>) => void
@@ -425,6 +427,23 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           }
           return opts.hub.subscribe(m => send('message', JSON.stringify(m), String(m.id)))
         })
+      }
+
+      // ── история ХОДОВ: завершённые блоки работы переживают перезагрузку ──────
+      if (path === '/api/turns') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const peer = url.searchParams.get('peer')?.trim().toLowerCase() ?? ''
+        if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
+        if (!opts.turns) return json(200, { turns: [] })
+        // Ходы живут по тем же правилам, что и сообщения: сессионный вид отдаёт
+        // только последние две сессии — иначе лента и её блоки разъезжались бы.
+        const scope = url.searchParams.get('scope')
+        let since: number | undefined
+        if (scope === 'sessions') {
+          const starts = (opts.sessionStarts ?? recentSessionStarts)(peer, 2, env)
+          if (starts.length) since = starts[starts.length - 1]
+        }
+        return json(200, { turns: opts.turns.query({ peer, ...(since !== undefined ? { since } : {}) }) })
       }
 
       // ── activity: per-peer live stream + panel summary (веха 2) ─────────────

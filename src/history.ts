@@ -27,6 +27,10 @@ export function historyFilePath(env: NodeJS.ProcessEnv = process.env): string {
   return join(resolveIapeerRoot(env), 'runtimes', RUNTIME, 'history', 'messages.jsonl')
 }
 
+export function turnsFilePath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveIapeerRoot(env), 'runtimes', RUNTIME, 'history', 'turns.jsonl')
+}
+
 function parseLines(raw: string): ConsoleMessage[] {
   const out: ConsoleMessage[] = []
   for (const line of raw.split('\n')) {
@@ -118,5 +122,127 @@ export class HistoryStore {
 
   size(): number {
     return this.messages.length
+  }
+}
+
+// ── ходы работы (правка владельца: история ходов переживает перезагрузку) ──────
+//
+// Ход собирается ДВИЖКОМ на сервере (единый источник истины) и по завершении
+// дописывается сюда — тогда после Cmd+R лента восстанавливается вместе с блоками
+// работы, а не только с сообщениями. Живой ход не пишется: он доезжает по SSE.
+// Тела шагов уже ограничены капом события (32КБ); дополнительно ограничиваем
+// СУММУ тел на ход, чтобы одна строка JSONL не разрослась в мегабайты.
+
+export interface StoredStep {
+  tool: string
+  label?: string
+  input?: string
+  inputTruncated?: boolean
+  output?: string
+  outputTruncated?: boolean
+  isError?: boolean
+}
+
+export interface StoredTurn {
+  /** Стабильный id хода: `<peer>:<startedAt>` — переживает перезагрузку. */
+  id: string
+  peer: string
+  runtime: string
+  startedAt: number
+  endedAt: number
+  durationMs: number
+  tokens: number | null
+  /** id сообщения консоли, на которое отвечает ход — его якорь в хронологии. */
+  afterId: number
+  steps: StoredStep[]
+  /** Тела шагов подрезаны ради размера записи (сами шаги сохранены). */
+  bodiesTrimmed?: boolean
+}
+
+/** Потолок суммы тел на один ход. Свыше — тела сбрасываются (имя+цель остаются). */
+export const TURN_BODIES_BUDGET = Number(process.env.WEB_RUNTIME_TURN_BODIES_BUDGET ?? '') || 512 * 1024
+export const TURNS_ROTATE_BYTES = 64 * 1024 * 1024
+export const TURNS_MEMORY_MAX = 2000
+
+/** Ужать ход до бюджета: тела режем с САМЫХ СТАРЫХ шагов — свежие интереснее. */
+export function trimTurnBodies(turn: StoredTurn, budget = TURN_BODIES_BUDGET): StoredTurn {
+  let total = 0
+  for (const s of turn.steps) total += (s.input?.length ?? 0) + (s.output?.length ?? 0)
+  if (total <= budget) return turn
+  const steps = turn.steps.map(s => ({ ...s }))
+  for (const s of steps) {
+    if (total <= budget) break
+    total -= (s.input?.length ?? 0) + (s.output?.length ?? 0)
+    delete s.input
+    delete s.output
+    delete s.inputTruncated
+    delete s.outputTruncated
+  }
+  return { ...turn, steps, bodiesTrimmed: true }
+}
+
+export interface TurnQuery {
+  peer?: string
+  /** Отдавать только ходы, начавшиеся не раньше этого момента (сессионный вид). */
+  since?: number
+  limit?: number
+}
+
+export class TurnStore {
+  private turns: StoredTurn[] = []
+
+  constructor(
+    private file: string,
+    private rotateBytes = TURNS_ROTATE_BYTES,
+    private memoryMax = TURNS_MEMORY_MAX,
+  ) {}
+
+  load(): number {
+    const chunks: StoredTurn[] = []
+    for (const path of [`${this.file}.1`, this.file]) {
+      if (!existsSync(path)) continue
+      try {
+        for (const line of readFileSync(path, 'utf8').split('\n')) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          try {
+            const obj = JSON.parse(trimmed) as StoredTurn
+            if (obj && typeof obj.id === 'string' && Array.isArray(obj.steps)) chunks.push(obj)
+          } catch {
+            // порванный хвост после падения — пропускаем строку, не весь файл
+          }
+        }
+      } catch {}
+    }
+    chunks.sort((a, b) => a.startedAt - b.startedAt)
+    this.turns = chunks.slice(-this.memoryMax)
+    return this.turns.length
+  }
+
+  append(turn: StoredTurn): void {
+    const bounded = trimTurnBodies(turn)
+    this.turns.push(bounded)
+    if (this.turns.length > this.memoryMax) this.turns.splice(0, this.turns.length - this.memoryMax)
+    try {
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
+      if (existsSync(this.file) && statSync(this.file).size >= this.rotateBytes) {
+        rmSync(`${this.file}.1`, { force: true })
+        renameSync(this.file, `${this.file}.1`)
+      }
+      appendFileSync(this.file, `${JSON.stringify(bounded)}\n`, { mode: 0o600 })
+    } catch {
+      // запись хода — best-effort: диск не должен ломать живой чат
+    }
+  }
+
+  query(q: TurnQuery = {}): StoredTurn[] {
+    const limit = Math.max(1, Math.min(500, q.limit ?? 200))
+    return this.turns
+      .filter(t => (q.peer === undefined || t.peer === q.peer) && (q.since === undefined || t.startedAt >= q.since))
+      .slice(-limit)
+  }
+
+  size(): number {
+    return this.turns.length
   }
 }

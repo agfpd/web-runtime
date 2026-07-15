@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { HistoryStore, historyFilePath } from '../src/history.ts'
+import { HistoryStore, TurnStore, historyFilePath, trimTurnBodies, turnsFilePath, type StoredTurn } from '../src/history.ts'
 import { MessageHub, type ConsoleMessage } from '../src/server.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-history-'))
@@ -77,5 +77,63 @@ describe('HistoryStore', () => {
     expect(recorded.id).toBe(43)
     expect(s.get(43)?.text).toBe('next')
     expect(hub.find(42)?.text).toBe('m42')
+  })
+})
+
+// Круг №5: durable история ХОДОВ — блоки работы переживают перезагрузку страницы.
+describe('TurnStore', () => {
+  const turn = (id: string, startedAt: number, peer = 'boris', steps = 1): StoredTurn => ({
+    id, peer, runtime: 'claude', startedAt, endedAt: startedAt + 1000, durationMs: 1000,
+    tokens: 1234, afterId: 7,
+    steps: Array.from({ length: steps }, (_, i) => ({ tool: 'Bash', label: 'step' + i, input: 'cmd', output: 'ok' })),
+  })
+
+  test('append → load восстанавливает ходы после рестарта', () => {
+    const file = join(tmp, 'turns-a.jsonl')
+    const a = new TurnStore(file)
+    a.append(turn('boris:1', 1000))
+    a.append(turn('boris:2', 2000))
+    a.append(turn('linus:3', 3000, 'linus'))
+    const b = new TurnStore(file)
+    expect(b.load()).toBe(3)
+    expect(b.query({ peer: 'boris' }).map(t => t.id)).toEqual(['boris:1', 'boris:2'])
+    expect(b.query({ peer: 'boris' })[0].steps[0].output).toBe('ok') // тела шагов целы
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+  })
+
+  test('since отсекает ходы старше границы сессии (тот же вид, что у сообщений)', () => {
+    const s = new TurnStore(join(tmp, 'turns-b.jsonl'))
+    s.append(turn('boris:1', 1000))
+    s.append(turn('boris:2', 5000))
+    expect(s.query({ peer: 'boris', since: 4000 }).map(t => t.id)).toEqual(['boris:2'])
+  })
+
+  test('порванный хвост не роняет загрузку', () => {
+    const file = join(tmp, 'turns-c.jsonl')
+    const s = new TurnStore(file)
+    s.append(turn('boris:1', 1000))
+    appendFileSync(file, '{"id":"boris:2","steps":[')
+    const again = new TurnStore(file)
+    expect(again.load()).toBe(1)
+  })
+
+  test('trimTurnBodies: сумма тел ограничена, шаги сохранены, факт подрезки помечен', () => {
+    const big: StoredTurn = {
+      ...turn('boris:big', 1000),
+      steps: Array.from({ length: 4 }, (_, i) => ({ tool: 'Read', label: 'f' + i, input: 'x'.repeat(400), output: 'y'.repeat(400) })),
+    }
+    const trimmed = trimTurnBodies(big, 1000)
+    expect(trimmed.bodiesTrimmed).toBe(true)
+    expect(trimmed.steps.length).toBe(4) // шаги на месте — режем только тела
+    expect(trimmed.steps.map(s => s.tool)).toEqual(['Read', 'Read', 'Read', 'Read'])
+    const total = trimmed.steps.reduce((n, s) => n + (s.input?.length ?? 0) + (s.output?.length ?? 0), 0)
+    expect(total).toBeLessThanOrEqual(1000)
+    expect(trimmed.steps[3].output).toBe('y'.repeat(400)) // свежие тела сохраняются
+    expect(trimmed.steps[0].input).toBeUndefined() // старые — сбрасываются первыми
+  })
+
+  test('ход в бюджете не трогается', () => {
+    const small = turn('boris:small', 1000)
+    expect(trimTurnBodies(small, 1000)).toBe(small)
   })
 })

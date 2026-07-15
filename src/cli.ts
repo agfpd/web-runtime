@@ -46,7 +46,7 @@ import { extractIapEnvelopes, parseIapEnvelope, isIntelligence, type IapEnvelope
 import { frameConsoleInbound, iapDeliveryFailureVerdict, iapEnv, runIapSendCommand } from './iapSend.ts'
 import { ActivityEngine } from './activity.ts'
 import { activityEnabled, listRegistryPeers } from './commands.ts'
-import { HistoryStore, historyFilePath } from './history.ts'
+import { HistoryStore, TurnStore, historyFilePath, turnsFilePath } from './history.ts'
 import { MessageHub, startConsoleServer, type SendVerdict } from './server.ts'
 import { readRouterInfo, resolveFleetEndpoint, routerJsonPath } from './fleet.ts'
 import { readManifest } from './manifest.ts'
@@ -377,6 +377,12 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     return { ok: false, detail: iapDeliveryFailureVerdict(result) }
   }
 
+  // Durable история ХОДОВ (правка владельца): завершённые блоки работы должны
+  // пережить Cmd+R — их собирает движок на сервере и пишет сюда.
+  const turns = new TurnStore(turnsFilePath(process.env))
+  const loadedTurns = turns.load()
+  logEvt('turns.loaded', { file: turnsFilePath(process.env), turns: loadedTurns })
+
   // Live activity engine (веха 2): transcript-tail + pane-log quiescence. The
   // console never shows the OWNER's own activity — only fleet peers'.
   const activity = new ActivityEngine({
@@ -384,6 +390,20 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     log: logEvt,
     enabled: peer => activityEnabled(peer, process.env),
     listPeers: () => listRegistryPeers(process.env).filter(p => p !== owner.personality),
+    lastMessageId: peer => {
+      const last = store.query({ peer, limit: 1 })
+      return last.length ? last[0].id : 0
+    },
+    onTurnComplete: turn => {
+      turns.append(turn)
+      logEvt('turn.recorded', { peer: turn.peer, steps: turn.steps.length, ms: turn.durationMs, afterId: turn.afterId })
+    },
+  })
+
+  // Своё сообщение записалось — переякорить стартовавший ход на него (гонка
+  // «turn-start раньше вердикта демона» перестаёт путать хронологию ленты).
+  hub.subscribe(m => {
+    if (m.dir === 'out') activity.noteOwnerMessage(m.peer, m.id)
   })
 
   const server = startConsoleServer({
@@ -395,6 +415,7 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     env: process.env,
     log: logEvt,
     activity,
+    turns,
   })
   installStdinEnvelopeReader(hub, owner.personality)
 

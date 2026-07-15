@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { MessageHub, fileExtension, mediaKind, startConsoleServer } from '../src/server.ts'
-import { HistoryStore } from '../src/history.ts'
+import { HistoryStore, TurnStore, type StoredTurn } from '../src/history.ts'
 import {
   CONTROL_COMMANDS,
   expandAlias,
@@ -405,6 +405,54 @@ describe('GET /api/messages?scope=sessions — дефолтный вид чат�
       expect(body.messages.length).toBe(1)
       expect(body.cutoff).toBeNull()
       expect(body.hasOlder).toBe(false)
+    } finally {
+      srv.stop(true)
+    }
+  })
+})
+
+describe('GET /api/turns — история ходов переживает перезагрузку (круг №5)', () => {
+  test('отдаёт сохранённые ходы пира; scope=sessions режет по той же границе', async () => {
+    const store4 = new HistoryStore(join(tmp, 'turns-http-msgs.jsonl'))
+    const turnStore = new TurnStore(join(tmp, 'turns-http.jsonl'))
+    const mk = (id: string, startedAt: number, peer = 'boris'): StoredTurn => ({
+      id, peer, runtime: 'claude', startedAt, endedAt: startedAt + 500, durationMs: 500,
+      tokens: 100, afterId: 3, steps: [{ tool: 'Read', label: 'a.ts', input: '{}', output: 'ok' }],
+    })
+    turnStore.append(mk('boris:1000', 1000)) // старый — вне двух последних сессий
+    turnStore.append(mk('boris:9000', 9000)) // внутри
+    turnStore.append(mk('linus:9000', 9000, 'linus'))
+    const srv = startConsoleServer({
+      port: 0,
+      owner: 'arthur',
+      hub: new MessageHub(),
+      store: store4,
+      turns: turnStore,
+      env,
+      send: async () => ({ ok: true }),
+      sessionStarts: () => [9500, 5000], // граница предпоследней сессии = 5000
+    })
+    try {
+      const scoped = await fetch(`http://127.0.0.1:${srv.port}/api/turns?peer=boris&scope=sessions`)
+        .then(r => r.json() as Promise<{ turns: StoredTurn[] }>)
+      expect(scoped.turns.map(t => t.id)).toEqual(['boris:9000']) // старый отсечён
+      expect(scoped.turns[0].steps[0].output).toBe('ok') // тела шагов доезжают
+      const all = await fetch(`http://127.0.0.1:${srv.port}/api/turns?peer=boris`)
+        .then(r => r.json() as Promise<{ turns: StoredTurn[] }>)
+      expect(all.turns.map(t => t.id)).toEqual(['boris:1000', 'boris:9000']) // без scope — всё
+      const bad = await fetch(`http://127.0.0.1:${srv.port}/api/turns?peer=НЕ_ПИР`)
+      expect(bad.status).toBe(400)
+    } finally {
+      srv.stop(true)
+    }
+  })
+
+  test('без стора ходов эндпоинт честно пуст, а не падает', async () => {
+    const srv = startConsoleServer({ port: 0, owner: 'arthur', hub: new MessageHub(), env, send: async () => ({ ok: true }) })
+    try {
+      const res = await fetch(`http://127.0.0.1:${srv.port}/api/turns?peer=boris`)
+      expect(res.status).toBe(200)
+      expect(((await res.json()) as { turns: unknown[] }).turns).toEqual([])
     } finally {
       srv.stop(true)
     }

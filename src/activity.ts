@@ -25,6 +25,7 @@ import { basename, join } from 'path'
 import { spawnSync } from 'child_process'
 import { NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
+import type { StoredStep, StoredTurn } from './history.ts'
 
 // ── tunables (env-overridable, web-namespaced) ─────────────────────────────────
 
@@ -615,6 +616,14 @@ interface Watcher {
   steps: number
   tokens: number | null
   seq: number
+  /** Собираемый ход (правка владельца: история ходов переживает перезагрузку) —
+   *  движок на сервере единственный, кто видит ход целиком, он же его и пишет. */
+  turnSteps: StoredStep[]
+  turnByCall: Map<string, StoredStep>
+  /** Якорь хода: id сообщения консоли, на которое он отвечает. */
+  turnAfterId: number
+  /** Своё сообщение ещё не записано (гонка verdict/turn-start) — переякорим. */
+  awaitingOwnMsg: boolean
   /** Current-turn replay ring so a chat opened mid-turn sees the turn so far. */
   turnRing: ActivityEvent[]
   subscribers: Set<(e: ActivityEvent) => void>
@@ -634,6 +643,10 @@ export interface ActivityEngineOptions {
   enabled?: (peer: string) => boolean
   /** Peers to scan for the panel summary (personalities). */
   listPeers?: () => string[]
+  /** id последнего сообщения чата с пиром — якорь хода в хронологии ленты. */
+  lastMessageId?: (peer: string) => number
+  /** Завершённый ход — сюда; консоль пишет его в durable-стор. */
+  onTurnComplete?: (turn: StoredTurn) => void
 }
 
 export class ActivityEngine {
@@ -641,6 +654,8 @@ export class ActivityEngine {
   private log: (evt: string, fields: Record<string, unknown>) => void
   private enabled: (peer: string) => boolean
   private listPeers: () => string[]
+  private lastMessageId: (peer: string) => number
+  private onTurnComplete: ((turn: StoredTurn) => void) | null
   private watchers = new Map<string, Watcher>()
   private summary = new Map<string, PeerActivitySummary>()
   private summarySubscribers = new Set<() => void>()
@@ -651,6 +666,19 @@ export class ActivityEngine {
     this.log = opts.log ?? (() => {})
     this.enabled = opts.enabled ?? (() => true)
     this.listPeers = opts.listPeers ?? (() => [])
+    this.lastMessageId = opts.lastMessageId ?? (() => 0)
+    this.onTurnComplete = opts.onTurnComplete ?? null
+  }
+
+  /** Консоль записала сообщение ВЛАДЕЛЬЦА пиру — если ход уже стартовал (гонка
+   *  verdict/turn-start), переякориваем его на это сообщение: ход отвечает на него. */
+  noteOwnerMessage(peer: string, messageId: number): void {
+    const w = this.watchers.get(peer)
+    if (!w) return
+    if (w.awaitingOwnMsg) {
+      w.turnAfterId = messageId
+      w.awaitingOwnMsg = false
+    }
   }
 
   /** Live per-peer event stream for an open chat. Replays the current turn, then
@@ -716,6 +744,10 @@ export class ActivityEngine {
       turnActive: false,
       turnStartedAt: 0,
       steps: 0,
+      turnSteps: [],
+      turnByCall: new Map(),
+      turnAfterId: 0,
+      awaitingOwnMsg: false,
       tokens: null,
       seq: 0,
       turnRing: [],
@@ -773,6 +805,13 @@ export class ActivityEngine {
       watcher.turnStartedAt = Date.now()
       watcher.steps = 0
       watcher.turnRing = []
+      // Собираем ход заново + берём якорь: последнее сообщение чата на этот момент.
+      // Если своё сообщение ещё не записано (демон не вернул вердикт) — пометим
+      // ожидание, noteOwnerMessage переякорит на него, когда запись случится.
+      watcher.turnSteps = []
+      watcher.turnByCall = new Map()
+      watcher.turnAfterId = this.lastMessageId(watcher.peer)
+      watcher.awaitingOwnMsg = true
       // /new rotates the transcript — re-locate at each turn start.
       const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime)
       if (path && watcher.reader?.path !== path) {
@@ -788,7 +827,25 @@ export class ActivityEngine {
       // arrives as a real chat message. Parsers still extract text (tests, future
       // consumers); the engine just does not emit it to the console stream.
       if (raw.kind === 'text') continue
-      if (raw.kind === 'tool') watcher.steps++
+      if (raw.kind === 'tool') {
+        watcher.steps++
+        const step: StoredStep = { tool: raw.tool }
+        if (raw.label !== undefined) step.label = raw.label
+        if (raw.input !== undefined) {
+          step.input = raw.input
+          if (raw.inputTruncated) step.inputTruncated = true
+        }
+        watcher.turnSteps.push(step)
+        if (raw.callId) watcher.turnByCall.set(raw.callId, step)
+      }
+      if (raw.kind === 'tool-result' && raw.callId) {
+        const step = watcher.turnByCall.get(raw.callId)
+        if (step) {
+          step.output = raw.output ?? ''
+          if (raw.outputTruncated) step.outputTruncated = true
+          if (raw.isError) step.isError = true
+        }
+      }
       if (raw.kind === 'tokens') watcher.tokens = raw.tokens
       this.emit(watcher, raw)
       if (raw.kind === 'tool') {
@@ -806,12 +863,34 @@ export class ActivityEngine {
     // is definitively NOT busy; without this branch a vanished log wedges the turn open.
     if (watcher.turnActive && !busy && !events.length && (age === null || age >= PANELOG_BUSY_MS)) {
       watcher.turnActive = false
+      const endedAt = Date.now()
+      const durationMs = endedAt - watcher.turnStartedAt
       this.emit(watcher, {
         kind: 'turn-end',
-        durationMs: Date.now() - watcher.turnStartedAt,
+        durationMs,
         tokens: watcher.tokens,
         steps: watcher.steps,
       })
+      // Завершённый ход — в durable-стор: он и есть история работы, которая должна
+      // пережить перезагрузку страницы. Пустые ходы (пир дёрнулся без единого тула)
+      // не пишем — они бы засоряли ленту пустыми блоками.
+      if (this.onTurnComplete && watcher.turnSteps.length) {
+        try {
+          this.onTurnComplete({
+            id: `${watcher.peer}:${watcher.turnStartedAt}`,
+            peer: watcher.peer,
+            runtime: watcher.runtime,
+            startedAt: watcher.turnStartedAt,
+            endedAt,
+            durationMs,
+            tokens: watcher.tokens,
+            afterId: watcher.turnAfterId,
+            steps: watcher.turnSteps,
+          })
+        } catch {
+          // запись истории не должна ронять движок наблюдения
+        }
+      }
       this.updateSummary(watcher, false)
     }
   }
