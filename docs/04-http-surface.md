@@ -37,10 +37,11 @@ queue and deliberately keeps no copy of it. Consequences, all inherited from the
   re-reads the queue. There is no local "double-answer lock" by design.
 - **Fail-safe is the core's.** Every failure direction is deny; the broker
   default-denies after 300 s, so the console shows a live countdown.
-- **Audit.** Decisions carry `approver: "<owner> (web console)"` so `approvals.log`
-  attributes the source. Note: the broker's own `via` enum has no `web` value yet, so
-  a console decision is logged as `via=cli by="<owner> (web console)"` — the source is
-  recoverable from `by`, but `via` is imprecise until the core adds the face.
+- **Audit.** Decisions carry `via: "web"` (the surface) + `approver: "<owner> (web
+  console)"` (who decided), so `approvals.log` attributes the source exactly:
+  `via=web by="<owner> (web console)"`. The `via` body field is the form agreed with
+  the core (iapeer ≥ 0.4.91 passes it through verbatim; a client that sends nothing
+  gets an honest omission rather than a wrong default).
 - **Live**: the `approval-request` / `approval-resolved` SSE kinds already arrive on
   `/api/fleet/events`; the client re-reads the queue on them (the event carries no
   `content` — the full action lives in the queue).
