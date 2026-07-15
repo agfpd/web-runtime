@@ -1,0 +1,136 @@
+// Notices (доки 19): пир онемел из-за ошибки API. Консоль — ЛИЦО доски ядра:
+// рендерит, но не резолвит. Тесты держат обязанности клиента из §4 — прежде всего
+// №2: нет resetsAtMs ⇒ «неизвестно», НИКОГДА не подставлять 5h/7d из статуслайна
+// (это другой лимит; при мёртвом fable ядро намерило 5h 11%, wk 66%).
+
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { MessageHub, startConsoleServer } from '../src/server.ts'
+import { PushDispatcher, SubscriptionStore } from '../src/pushService.ts'
+import { generateVapidKeys } from '../src/push.ts'
+
+const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-notices-'))
+afterAll(() => rmSync(tmp, { recursive: true, force: true }))
+
+// Живой notice с боевого демона 15.07 (claude, fable исчерпан): resetsAtMs ОТСУТСТВУЕТ.
+const REAL_CLAUDE_NOTICE = {
+  id: 'n1',
+  personality: 'iapeer',
+  runtime: 'claude',
+  kind: 'peer-mute',
+  errorType: 'rate_limit',
+  model: 'Fable 5',
+  content: "You've reached your Fable 5 limit. Run /usage-credits to continue or switch models with /model.",
+  summary: 'iapeer · claude — rate_limit (Fable 5)',
+  createdMs: 1784139401263,
+  expiresMs: 1784143001263,
+  count: 3,
+}
+
+const daemon = Bun.serve({
+  port: 0,
+  fetch: req => {
+    const url = new URL(req.url)
+    if (url.pathname === '/fleet/v1/notices') return Response.json({ api: 1, notices: [REAL_CLAUDE_NOTICE] })
+    if (url.pathname === '/fleet/v1/notices/n1') return Response.json({ api: 1, notice: REAL_CLAUDE_NOTICE })
+    return Response.json({ error: 'not found' }, { status: 404 })
+  },
+})
+const root = join(tmp, '.iapeer')
+await Bun.write(join(root, 'state', 'iapeer', 'router.json'), JSON.stringify({
+  tcp: `http://127.0.0.1:${daemon.port}/mcp`, version: '0.4.94', fleet: 1,
+}))
+const env = { ...process.env, IAPEER_ROOT: root, IAPEER_TEST_SANDBOX: '1' } as NodeJS.ProcessEnv
+const server = startConsoleServer({ port: 0, owner: 'arthur', hub: new MessageHub(), env, send: async () => ({ ok: true }) })
+const base = `http://127.0.0.1:${server.port}`
+afterAll(() => { server.stop(true); daemon.stop(true) })
+
+describe('notices — прокси доски ядра', () => {
+  test('очередь отдаётся с полным телом и count', async () => {
+    const res = await fetch(`${base}/api/notices`)
+    const body = (await res.json()) as { notices: Array<Record<string, unknown>> }
+    expect(res.status).toBe(200)
+    const n = body.notices[0]
+    expect(n.personality).toBe('iapeer')
+    expect(n.errorType).toBe('rate_limit')
+    expect(n.model).toBe('Fable 5')
+    expect(n.count).toBe(3)
+    expect(n.content).toContain('Fable 5 limit')
+    expect(n.resetsAtMs).toBeUndefined() // claude не сообщает — поле отсутствует
+  })
+
+  test('одна заявка по id', async () => {
+    const res = await fetch(`${base}/api/notices/n1`)
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { notice: { id: string } }).notice.id).toBe('n1')
+  })
+
+  test('§1: РЕЗОЛВИТЬ НЕЧЕГО — POST на notice не существует', async () => {
+    // Notice односторонний: ни approve/deny, ни ack. Консоль не должна выдумывать
+    // действие там, где его нет в контракте.
+    for (const p of ['/api/notices', '/api/notices/n1']) {
+      expect((await fetch(`${base}${p}`, { method: 'POST' })).status).toBe(405)
+    }
+  })
+})
+
+const keys = await generateVapidKeys('https://github.com/agfpd/web-runtime')
+
+describe('пуш о немом пире — обязанность §4.2 (не врать про сброс)', () => {
+  const store = new SubscriptionStore(join(tmp, 'subs.jsonl'))
+  store.upsert({
+    endpoint: 'https://web.push.apple.com/QA/x',
+    keys: {
+      p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+      auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+    },
+  })
+  let last: { title: string; body: string; tag?: string } | null = null
+  const dispatcher = new PushDispatcher({
+    store, keys, env,
+    fetchImpl: (async () => new Response('', { status: 201 })) as unknown as typeof fetch,
+  })
+  // перехватываем содержимое пуша до шифрования
+  const origBroadcast = dispatcher.broadcast.bind(dispatcher)
+  dispatcher.broadcast = async m => { last = m as any; return origBroadcast(m) }
+
+  test('НЕТ resetsAtMs → «время сброса неизвестно», а не выдуманный срок', async () => {
+    await dispatcher.onNotice(REAL_CLAUDE_NOTICE)
+    expect(last!.title).toBe('iapeer · claude онемел ×3')
+    expect(last!.body).toContain('rate_limit')
+    expect(last!.body).toContain('Fable 5')
+    expect(last!.body).toContain('время сброса неизвестно')
+    // ни одного часа/процента из статуслайна — это ДРУГОЙ лимит
+    expect(last!.body).not.toMatch(/\d+\s*[чh]/)
+    expect(last!.body).not.toContain('%')
+  })
+
+  test('ЕСТЬ resetsAtMs (codex) → показываем настоящее время', async () => {
+    const at = Date.UTC(2026, 6, 15, 22, 30)
+    await dispatcher.onNotice({ ...REAL_CLAUDE_NOTICE, personality: 'linus', runtime: 'codex', model: undefined, resetsAtMs: at, count: 1 })
+    expect(last!.title).toBe('linus · codex онемел') // count=1 → без ×N
+    expect(last!.body).toContain('сброс в')
+    expect(last!.body).not.toContain('неизвестно')
+  })
+
+  test('тело пуша НЕ несёт сырой отказ рантайма (инвариант контура)', async () => {
+    await dispatcher.onNotice(REAL_CLAUDE_NOTICE)
+    expect(last!.body).not.toContain('usage-credits') // содержимое — только за Access
+    expect(last!.title + last!.body).not.toContain(REAL_CLAUDE_NOTICE.content)
+  })
+
+  test('tag ключуется на СУТЬ, а не на id (id не переживает рестарт демона, §4.5)', async () => {
+    await dispatcher.onNotice(REAL_CLAUDE_NOTICE)
+    const first = last!.tag
+    await dispatcher.onNotice({ ...REAL_CLAUDE_NOTICE, id: 'n99' }) // тот же пир+ошибка, новый id
+    expect(last!.tag).toBe(first!) // баннер вытеснит прежний, а не удвоит
+  })
+
+  test('§4.4: неизвестный kind/errorType всё равно уведомляет', async () => {
+    await dispatcher.onNotice({ id: 'n5', personality: 'doc', runtime: 'codex', kind: 'какой-то-новый-вид', errorType: 'never_seen_error' })
+    expect(last!.title).toContain('doc')
+    expect(last!.body).toContain('never_seen_error')
+  })
+})

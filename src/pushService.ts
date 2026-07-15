@@ -192,6 +192,42 @@ export class PushDispatcher {
     })
   }
 
+  /** Пир онемел (док 19) → пуш. Обязанность №2 контракта: НЕТ resetsAtMs ⇒ честно
+   *  «время сброса неизвестно». Подставлять 5h/7d из статуслайна НЕЛЬЗЯ — это
+   *  другой лимит (замер ядра при мёртвом fable: 5h 11%, wk 66%). Правдоподобное
+   *  умолчание сегодня укусило трижды, включая мой выдуманный mailto — хватит.
+   *  В баннер идут кто/рантайм/тип ошибки/модель; сырое тело — за Access. */
+  async onNotice(n: {
+    id: string
+    personality?: string
+    runtime?: string
+    kind?: string
+    errorType?: string
+    model?: string
+    resetsAtMs?: number
+    count?: number
+  }): Promise<void> {
+    const settings = readPushSettings(this.env)
+    if (settings.enabled === false) return
+    if (!this.opts.store.size()) return
+    const who = n.personality ?? 'пир'
+    const rt = n.runtime ? ` · ${n.runtime}` : ''
+    const times = (n.count ?? 1) > 1 ? ` ×${n.count}` : ''
+    const model = n.model ? ` (${n.model})` : ''
+    const reset =
+      typeof n.resetsAtMs === 'number'
+        ? `сброс в ${new Date(n.resetsAtMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
+        : 'время сброса неизвестно'
+    await this.broadcast({
+      title: `${who}${rt} онемел${times}`,
+      body: `${n.errorType ?? 'ошибка API'}${model} — ${reset}`,
+      url: '/',
+      // Ключ по сути события, а не по id: id не переживает рестарт демона (док 19
+      // §4, обязанность 5), а повторный баннер должен вытеснять прежний.
+      tag: `notice-${who}-${n.errorType ?? 'err'}`,
+    })
+  }
+
   /** Заявка на подтверждение → пуш. БЕЗ тела действия: в баннере только кто и что
    *  просит; команда/диф остаются за Access, как требует инвариант контура. */
   async onApprovalRequest(a: { id: string; personality?: string; kind?: string; tool?: string }): Promise<void> {

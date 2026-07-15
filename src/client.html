@@ -392,6 +392,22 @@
     color: var(--accent); font-weight: 600; font-size: 15px;
   }
   #empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--secondary-label); }
+  /* ── notices: пир онемел из-за ошибки API (доки 19) ── */
+  #notices { display: none; flex: none; border-bottom: 1px solid var(--separator); background: var(--bg2); }
+  body.has-notices #notices { display: block; }
+  .ntc { padding: 10px 14px; border-bottom: 1px solid var(--separator); border-left: 3px solid var(--stopped); }
+  .ntc:last-child { border-bottom: none; }
+  .ntc-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+  .ntc-peer { font-weight: 600; }
+  .ntc-kind { font-size: 11px; padding: 1px 7px; border-radius: 8px; background: var(--chip-bg); color: var(--secondary-label); }
+  .ntc-count { font-size: 11px; color: var(--stopped); font-weight: 600; }
+  .ntc-sum { font-size: 13px; margin-top: 4px; word-break: break-word; }
+  .ntc-reset { font-size: 12px; color: var(--secondary-label); margin-top: 3px; }
+  .ntc-reset.unknown { color: var(--tertiary-label); font-style: italic; }
+  .ntc-body { display: none; }
+  .ntc.open .ntc-body { display: block; }
+  .ntc-more { background: none; border: none; color: var(--tint); cursor: pointer; padding: 3px 0; font-size: 12px; min-height: 24px; }
+
   /* ── approvals: консоль как поверхность approval-контура ── */
   #approvals { display: none; flex: none; border-bottom: 1px solid var(--separator); background: var(--bg2); }
   body.has-approvals #approvals { display: block; }
@@ -511,6 +527,7 @@
 </header>
 <main>
   <div id="sidebar">
+    <div id="notices"></div>
     <div id="approvals"></div>
     <div id="filterWrap"><span class="ficon"></span><input id="filter" type="search" placeholder="search" autocomplete="off"></div>
     <div id="peers"></div>
@@ -568,6 +585,8 @@ const state = {
   cutoff: Object.create(null),            // peer -> граница сессионного вида (ms) | null
   showAll: Object.create(null),           // peer -> владелец раскрыл раннее
   turns: Object.create(null),             // peer -> [ходы работы; часть ленты, не DOM]
+  notices: [],                            // доска ядра: пиры, онемевшие от ошибок API
+  ntcOpen: Object.create(null),           // id -> раскрыто полное тело
   approvals: [],                          // очередь брокера ядра (не наша истина)
   apvOpen: Object.create(null),           // id -> раскрыто полное действие
   apvReason: Object.create(null),         // id -> причина отказа (черновик)
@@ -1636,6 +1655,8 @@ function connectFleetEvents() {
   for (const kind of ['approval-request', 'approval-resolved']) {
     es.addEventListener(kind, () => { scheduleSnapshotRefetch(); loadApprovals(); });
   }
+  // Доска notices ядра — тоже читаем у него, а не собираем из событий (§4).
+  es.addEventListener('notice-raised', () => { scheduleSnapshotRefetch(); loadNotices(); });
 }
 
 // ── wiring ───────────────────────────────────────────────────────────────────
@@ -1726,6 +1747,51 @@ if (window.ResizeObserver) {
   ro.observe($('chatHeader'));
   ro.observe($('composerWrap'));
 }
+
+// ── notices: пир онемел из-за ошибки API (доки 19) ────────────────────────────
+//
+// Notice — НЕ аппрув: односторонний, никто не ждёт, резолвить нечего (§1). Здесь
+// только рендер — ни одной кнопки решения. Ключевая обязанность контракта (§4.2):
+// НЕТ resetsAtMs ⇒ честно «время сброса неизвестно». Подставлять 5h/7d из
+// статуслайна ЗАПРЕЩЕНО — это другой лимит (при мёртвом fable ядро намерило 5h 11%,
+// wk 66%). Отсутствие поля = «рантайм не сказал», а НЕ «лимита нет».
+async function loadNotices() {
+  const { status, body } = await fetchJson('/api/notices');
+  state.notices = (status === 200 && Array.isArray(body.notices)) ? body.notices : [];
+  renderNotices();
+}
+
+function renderNotices() {
+  const box = $('notices');
+  const list = state.notices || [];
+  document.body.classList.toggle('has-notices', list.length > 0);
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = list.map(n => {
+    const times = (n.count || 1) > 1 ? '<span class="ntc-count">×' + n.count + '</span>' : '';
+    // Обязанность §4.2 — здесь и живёт честность про время сброса.
+    const reset = typeof n.resetsAtMs === 'number'
+      ? '<div class="ntc-reset">сброс в ' + esc(fmtTs(new Date(n.resetsAtMs).toISOString())) + '</div>'
+      : '<div class="ntc-reset unknown">время сброса неизвестно — рантайм его не сообщает</div>';
+    return '<div class="ntc' + (state.ntcOpen[n.id] ? ' open' : '') + '" data-id="' + esc(n.id) + '">' +
+      '<div class="ntc-head"><span class="ntc-peer">' + esc(n.personality || '?') + '</span>' +
+      (n.runtime ? '<span class="ntc-kind">' + esc(n.runtime) + '</span>' : '') +
+      // kind/errorType — «швы роста»: неизвестные значения всё равно рендерим (§4.4)
+      '<span class="ntc-kind">' + esc(n.kind || 'notice') + '</span>' + times + '</div>' +
+      '<div class="ntc-sum">' + esc(n.summary || (n.errorType || 'ошибка API')) +
+      (n.model ? ' · ' + esc(n.model) : '') + '</div>' + reset +
+      (n.content ? '<button class="ntc-more" data-more="' + esc(n.id) + '">' +
+        (state.ntcOpen[n.id] ? 'скрыть' : 'показать целиком') + '</button>' +
+        '<div class="ntc-body"><pre class="io">' + esc(n.content) + '</pre></div>' : '') +
+      '</div>';
+  }).join('');
+}
+
+$('notices').addEventListener('click', e => {
+  const more = e.target.closest && e.target.closest('[data-more]');
+  if (!more) return;
+  state.ntcOpen[more.dataset.more] = !state.ntcOpen[more.dataset.more];
+  renderNotices();
+});
 
 // ── approvals: консоль подтверждает действия пиров наравне с telegram ──────────
 //
@@ -1942,12 +2008,13 @@ loadMeta();
 loadSnapshot();
 loadVoiceHealth();
 loadApprovals();
+loadNotices();
 initPush();
 loadRecent().then(() => { renderLog(); connectStream(); connectFleetEvents(); connectActivitySummary(); });
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
 // Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —
 // он ждёт живого человека и сгорит по таймауту брокера через 300с.
-setInterval(() => { if (!document.hidden) loadApprovals(); }, 20_000);
+setInterval(() => { if (!document.hidden) { loadApprovals(); loadNotices(); } }, 20_000);
 </script>
 </body>
 </html>

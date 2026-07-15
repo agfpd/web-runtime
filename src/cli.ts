@@ -452,7 +452,40 @@ async function runCommand(extraArgs: string[]): Promise<void> {
       await pushes.onApprovalRequest(item).catch(() => {})
     }
   }
-  const approvalTimer = setInterval(() => void pollApprovals().catch(() => {}), 5_000)
+  // Повод 3: пир онемел из-за ошибки API (док 19). Ключ дедупа — СУТЬ события, а
+  // не id: id не переживает рестарт демона (обязанность 5 контракта). При старте
+  // консоли доску «затравливаем» молча: notice никто не ждёт, и будить владельца
+  // из-за НАШЕГО рестарта тем, что он мог уже видеть, — шум.
+  const pushedNotices = new Set<string>()
+  let noticesSeeded = false
+  const noticeKey = (n: Record<string, unknown>): string =>
+    [n.personality, n.runtime, n.kind, n.errorType, n.model].join('|')
+  const pollNotices = async (): Promise<void> => {
+    if (!subscriptions.size()) return
+    const r = await fleetGetJson('/fleet/v1/notices', process.env)
+    if (r.status !== 200) return
+    let items: Array<Record<string, any>> = []
+    try {
+      items = (JSON.parse(r.body) as { notices?: typeof items }).notices ?? []
+    } catch {
+      return
+    }
+    const live = new Set(items.map(noticeKey))
+    for (const k of pushedNotices) if (!live.has(k)) pushedNotices.delete(k) // TTL истёк
+    for (const item of items) {
+      const key = noticeKey(item)
+      if (pushedNotices.has(key)) continue
+      pushedNotices.add(key)
+      if (!noticesSeeded) continue // первый проход — только затравка, без баннеров
+      await pushes.onNotice(item as any).catch(() => {})
+    }
+    noticesSeeded = true
+  }
+
+  const approvalTimer = setInterval(() => {
+    void pollApprovals().catch(() => {})
+    void pollNotices().catch(() => {})
+  }, 5_000)
 
   const server = startConsoleServer({
     port,

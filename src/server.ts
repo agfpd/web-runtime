@@ -835,6 +835,23 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         return json(200, { ok: true, text: result.text })
       }
 
+      // ── notices: пир онемел из-за ошибки API (доки 19) ──────────────────────
+      //
+      // Notice — НЕ аппрув: он односторонний, его никто не ждёт, резолвить нечего
+      // (док 19 §1). Поэтому здесь ТОЛЬКО чтение — POST'а нет ни у ядра, ни у нас.
+      if (path === '/api/notices') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const r = await fleetGetJson('/fleet/v1/notices', env)
+        return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
+      }
+
+      const noticeItem = path.match(/^\/api\/notices\/([A-Za-z0-9_.:-]{1,128})$/)
+      if (noticeItem) {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        const r = await fleetGetJson(`/fleet/v1/notices/${encodeURIComponent(noticeItem[1])}`, env)
+        return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
+      }
+
       // ── approvals: консоль как полноценная поверхность approval-контура ─────
       //
       // Ядро НЕ трогаем — контракт целиком уже выставлен демоном (доки 15/17):
