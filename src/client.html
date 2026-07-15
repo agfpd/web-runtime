@@ -392,21 +392,43 @@
     color: var(--accent); font-weight: 600; font-size: 15px;
   }
   #empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--secondary-label); }
-  /* ── notices: пир онемел из-за ошибки API (доки 19) ── */
+  /* ── notices: пир онемел (доки 19). Доска НЕ имеет права съедать экран:
+     свёрнута в одну строку, разворот — со своим потолком и скроллом внутри.
+     Шесть карточек на iPhone владельца вытеснили чат и панель — мой дефект. ── */
   #notices { display: none; flex: none; border-bottom: 1px solid var(--separator); background: var(--bg2); }
   body.has-notices #notices { display: block; }
-  .ntc { padding: 10px 14px; border-bottom: 1px solid var(--separator); border-left: 3px solid var(--stopped); }
+  #ntc-head {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    cursor: pointer; font-size: 12.5px; color: var(--label); user-select: none; min-height: 36px;
+  }
+  #ntc-head .ntc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--stopped); flex: none; }
+  #ntc-head .ntc-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ntc-head .chev { color: var(--tertiary-label); font-size: 11px; transition: transform .15s ease-out; }
+  #notices.open #ntc-head .chev { transform: rotate(180deg); }
+  @media (prefers-reduced-motion: reduce) { #ntc-head .chev { transition: none; } }
+  /* Новая немота, пока доска свёрнута, обязана быть заметной — но не занимать экран. */
+  @media (prefers-reduced-motion: no-preference) {
+    #notices.fresh #ntc-head .ntc-dot { animation: pulse 1s ease-in-out 3; }
+  }
+  #ntc-list { display: none; max-height: 38vh; overflow-y: auto; border-top: 1px solid var(--separator); }
+  #notices.open #ntc-list { display: block; }
+  #ntc-actions { display: none; padding: 4px 12px 8px; }
+  #notices.open #ntc-actions { display: block; }
+  #ntc-clear { background: none; border: none; color: var(--tint); cursor: pointer; font-size: 12px; padding: 4px 0; min-height: 26px; }
+  .ntc { padding: 8px 12px; border-bottom: 1px solid var(--separator); border-left: 3px solid var(--stopped); }
   .ntc:last-child { border-bottom: none; }
-  .ntc-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-  .ntc-peer { font-weight: 600; }
-  .ntc-kind { font-size: 11px; padding: 1px 7px; border-radius: 8px; background: var(--chip-bg); color: var(--secondary-label); }
-  .ntc-count { font-size: 11px; color: var(--stopped); font-weight: 600; }
-  .ntc-sum { font-size: 13px; margin-top: 4px; word-break: break-word; }
-  .ntc-reset { font-size: 12px; color: var(--secondary-label); margin-top: 3px; }
-  .ntc-reset.unknown { color: var(--tertiary-label); font-style: italic; }
+  .ntc-row { display: flex; align-items: baseline; gap: 6px; }
+  .ntc-sum { flex: 1; min-width: 0; font-size: 12.5px; word-break: break-word; }
+  .ntc-count { font-size: 11px; color: var(--stopped); font-weight: 600; flex: none; }
+  .ntc-x {
+    background: none; border: none; color: var(--tertiary-label); cursor: pointer;
+    font-size: 13px; padding: 0 4px; flex: none; min-width: 24px; min-height: 22px;
+  }
+  .ntc-x:hover { color: var(--label); }
+  .ntc-reset { font-size: 11px; color: var(--tertiary-label); margin-top: 2px; }
+  .ntc-more { background: none; border: none; color: var(--tint); cursor: pointer; padding: 2px 0; font-size: 11.5px; min-height: 22px; }
   .ntc-body { display: none; }
   .ntc.open .ntc-body { display: block; }
-  .ntc-more { background: none; border: none; color: var(--tint); cursor: pointer; padding: 3px 0; font-size: 12px; min-height: 24px; }
 
   /* ── approvals: консоль как поверхность approval-контура ── */
   #approvals { display: none; flex: none; border-bottom: 1px solid var(--separator); background: var(--bg2); }
@@ -527,7 +549,11 @@
 </header>
 <main>
   <div id="sidebar">
-    <div id="notices"></div>
+    <div id="notices">
+      <div id="ntc-head"><span class="ntc-dot"></span><span class="ntc-title"></span><span class="chev">⌄</span></div>
+      <div id="ntc-list"></div>
+      <div id="ntc-actions"><button id="ntc-clear">скрыть все</button></div>
+    </div>
     <div id="approvals"></div>
     <div id="filterWrap"><span class="ficon"></span><input id="filter" type="search" placeholder="search" autocomplete="off"></div>
     <div id="peers"></div>
@@ -587,6 +613,8 @@ const state = {
   turns: Object.create(null),             // peer -> [ходы работы; часть ленты, не DOM]
   notices: [],                            // доска ядра: пиры, онемевшие от ошибок API
   ntcOpen: Object.create(null),           // id -> раскрыто полное тело
+  ntcSeen: Object.create(null),           // ключ -> уже показывали (для пульса нового)
+  ntcDismissed: {},                       // ключ -> {count,lastMs}: «видел» переживает reload
   approvals: [],                          // очередь брокера ядра (не наша истина)
   apvOpen: Object.create(null),           // id -> раскрыто полное действие
   apvReason: Object.create(null),         // id -> причина отказа (черновик)
@@ -1751,46 +1779,115 @@ if (window.ResizeObserver) {
 // ── notices: пир онемел из-за ошибки API (доки 19) ────────────────────────────
 //
 // Notice — НЕ аппрув: односторонний, никто не ждёт, резолвить нечего (§1). Здесь
-// только рендер — ни одной кнопки решения. Ключевая обязанность контракта (§4.2):
-// НЕТ resetsAtMs ⇒ честно «время сброса неизвестно». Подставлять 5h/7d из
-// статуслайна ЗАПРЕЩЕНО — это другой лимит (при мёртвом fable ядро намерило 5h 11%,
-// wk 66%). Отсутствие поля = «рантайм не сказал», а НЕ «лимита нет».
-async function loadNotices() {
-  const { status, body } = await fetchJson('/api/notices');
-  state.notices = (status === 200 && Array.isArray(body.notices)) ? body.notices : [];
+// только рендер — ни одной кнопки решения. Обязанность §4.2: НЕТ resetsAtMs ⇒
+// честно «время сброса неизвестно»; подставлять 5h/7d из статуслайна ЗАПРЕЩЕНО —
+// это другой лимит (при мёртвом fable ядро намерило 5h 11%, wk 66%).
+//
+// Доска СВЁРНУТА по умолчанию и имеет потолок: шесть карточек на iPhone владельца
+// съели весь экран — чат и панель стали недоступны. Информация о немоте ценна,
+// стена уведомлений на рабочем месте — нет.
+
+const NTC_DISMISS_KEY = 'console-notices-dismissed';
+
+/** Ключ карточки по ДОКУМЕНТИРОВАННЫМ полям, не по id: id не переживает рестарт
+ *  демона (§4.5), а «скрыл» должен переживать. */
+function noticeKey(n) {
+  return [n.personality, n.runtime, n.kind, n.errorType, n.model].join('|');
+}
+
+function loadDismissed() {
+  try { return JSON.parse(localStorage.getItem(NTC_DISMISS_KEY) || '{}'); } catch { return {}; }
+}
+function saveDismissed(d) {
+  try { localStorage.setItem(NTC_DISMISS_KEY, JSON.stringify(d)); } catch {}
+}
+
+/** Скрыто ли — и НЕ случилось ли с тех пор снова. Скрываем не пира навсегда, а
+ *  конкретное состояние: новая немота (вырос count или lastMs) всплывает опять,
+ *  иначе «скрыл» превратился бы в глушилку сигнала. */
+function isDismissed(n) {
+  const d = state.ntcDismissed[noticeKey(n)];
+  if (!d) return false;
+  if ((n.count || 1) > (d.count || 1)) return false;
+  if ((n.lastMs || n.createdMs || 0) > (d.lastMs || 0)) return false;
+  return true;
+}
+
+function dismissNotice(n) {
+  state.ntcDismissed[noticeKey(n)] = { count: n.count || 1, lastMs: n.lastMs || n.createdMs || Date.now() };
+  saveDismissed(state.ntcDismissed);
   renderNotices();
 }
 
-function renderNotices() {
+async function loadNotices() {
+  const { status, body } = await fetchJson('/api/notices');
+  const list = (status === 200 && Array.isArray(body.notices)) ? body.notices : [];
+  // Заметность новой немоты: пульс на свёрнутой шапке, если появился ключ,
+  // которого мы ещё не видели.
+  const known = state.ntcSeen;
+  let fresh = false;
+  for (const n of list) {
+    const k = noticeKey(n);
+    if (!known[k] && !isDismissed(n)) fresh = true;
+    known[k] = true;
+  }
+  state.notices = list;
+  renderNotices(fresh);
+}
+
+function renderNotices(fresh) {
   const box = $('notices');
-  const list = state.notices || [];
-  document.body.classList.toggle('has-notices', list.length > 0);
-  if (!list.length) { box.innerHTML = ''; return; }
-  box.innerHTML = list.map(n => {
+  const visible = (state.notices || []).filter(n => !isDismissed(n));
+  document.body.classList.toggle('has-notices', visible.length > 0);
+  if (!visible.length) { box.classList.remove('open', 'fresh'); return; }
+
+  const plural = visible.length === 1 ? 'пир онемел'
+    : visible.length < 5 ? 'пира онемели' : 'пиров онемели';
+  const title = visible.length === 1
+    ? `${visible[0].personality || 'пир'} онемел — ${visible[0].errorType || 'ошибка API'}`
+    : `${visible.length} ${plural}`;
+  box.querySelector('.ntc-title').textContent = title;
+  if (fresh) {
+    box.classList.add('fresh');
+    setTimeout(() => box.classList.remove('fresh'), 3500);
+  }
+
+  $('ntc-list').innerHTML = visible.map(n => {
     const times = (n.count || 1) > 1 ? '<span class="ntc-count">×' + n.count + '</span>' : '';
     // Обязанность §4.2 — здесь и живёт честность про время сброса.
     const reset = typeof n.resetsAtMs === 'number'
-      ? '<div class="ntc-reset">сброс в ' + esc(fmtTs(new Date(n.resetsAtMs).toISOString())) + '</div>'
-      : '<div class="ntc-reset unknown">время сброса неизвестно — рантайм его не сообщает</div>';
-    return '<div class="ntc' + (state.ntcOpen[n.id] ? ' open' : '') + '" data-id="' + esc(n.id) + '">' +
-      '<div class="ntc-head"><span class="ntc-peer">' + esc(n.personality || '?') + '</span>' +
-      (n.runtime ? '<span class="ntc-kind">' + esc(n.runtime) + '</span>' : '') +
-      // kind/errorType — «швы роста»: неизвестные значения всё равно рендерим (§4.4)
-      '<span class="ntc-kind">' + esc(n.kind || 'notice') + '</span>' + times + '</div>' +
-      '<div class="ntc-sum">' + esc(n.summary || (n.errorType || 'ошибка API')) +
-      (n.model ? ' · ' + esc(n.model) : '') + '</div>' + reset +
-      (n.content ? '<button class="ntc-more" data-more="' + esc(n.id) + '">' +
-        (state.ntcOpen[n.id] ? 'скрыть' : 'показать целиком') + '</button>' +
-        '<div class="ntc-body"><pre class="io">' + esc(n.content) + '</pre></div>' : '') +
+      ? 'сброс в ' + esc(fmtTs(new Date(n.resetsAtMs).toISOString()))
+      : 'время сброса неизвестно';
+    // summary ядра уже несёт «пир · рантайм — ошибка (модель)» — не дублируем.
+    const sum = n.summary || [n.personality, n.runtime].filter(Boolean).join(' · ') + ' — ' + (n.errorType || 'ошибка API');
+    return '<div class="ntc' + (state.ntcOpen[n.id] ? ' open' : '') + '" data-key="' + esc(noticeKey(n)) + '">' +
+      '<div class="ntc-row"><span class="ntc-sum">' + esc(sum) + '</span>' + times +
+      '<button class="ntc-x" data-dismiss="' + esc(n.id) + '" title="скрыть — это не решение, просто «видел»">✕</button></div>' +
+      '<div class="ntc-reset">' + esc(reset) +
+      (n.content ? ' · <button class="ntc-more" data-more="' + esc(n.id) + '">' +
+        (state.ntcOpen[n.id] ? 'скрыть текст' : 'показать целиком') + '</button>' : '') + '</div>' +
+      (n.content ? '<div class="ntc-body"><pre class="io">' + esc(n.content) + '</pre></div>' : '') +
       '</div>';
   }).join('');
 }
 
+$('ntc-head').addEventListener('click', () => $('notices').classList.toggle('open'));
+$('ntc-clear').addEventListener('click', () => {
+  for (const n of (state.notices || [])) if (!isDismissed(n)) dismissNotice(n);
+});
 $('notices').addEventListener('click', e => {
-  const more = e.target.closest && e.target.closest('[data-more]');
-  if (!more) return;
-  state.ntcOpen[more.dataset.more] = !state.ntcOpen[more.dataset.more];
-  renderNotices();
+  if (!e.target.closest) return;
+  const x = e.target.closest('[data-dismiss]');
+  if (x) {
+    const n = (state.notices || []).find(i => i.id === x.dataset.dismiss);
+    if (n) dismissNotice(n);
+    return;
+  }
+  const more = e.target.closest('[data-more]');
+  if (more) {
+    state.ntcOpen[more.dataset.more] = !state.ntcOpen[more.dataset.more];
+    renderNotices();
+  }
 });
 
 // ── approvals: консоль подтверждает действия пиров наравне с telegram ──────────
@@ -2008,6 +2105,7 @@ loadMeta();
 loadSnapshot();
 loadVoiceHealth();
 loadApprovals();
+state.ntcDismissed = loadDismissed();
 loadNotices();
 initPush();
 loadRecent().then(() => { renderLog(); connectStream(); connectFleetEvents(); connectActivitySummary(); });
