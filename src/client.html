@@ -486,6 +486,7 @@
 <header class="bar">
   <span class="title">iapeer console</span>
   <span class="meta">
+    <button id="pushBtn" class="iconbtn themebtn" title="уведомления" aria-label="уведомления" hidden></button>
     <button id="themeBtn" class="iconbtn themebtn" title="theme" aria-label="theme"></button>
     <span id="ownerLabel"></span>
     <span title="chat stream"><span class="dot" id="dotStream"></span>chat</span>
@@ -637,6 +638,8 @@ const ICON_STOP = SVG_('<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>'
 const ICON_CLIP = SVG_('<path d="M20 11.5l-7.6 7.6a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.2-2.2l7.3-7.3"/>');
 const ICON_FILE = SVG_('<path d="M13.5 3.5H7a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8.5z"/><path d="M13.5 3.5v5h5"/>');
 const ICON_SEARCH = SVG_('<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/>');
+const ICON_BELL = SVG_('<path d="M18 8.5a6 6 0 1 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 14.5 18 8.5z"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/>');
+const ICON_BELL_OFF = SVG_('<path d="M13.7 20a2 2 0 0 1-3.4 0"/><path d="M18 8.5a6 6 0 0 0-9.3-5"/><path d="M5.3 6.3A6 6 0 0 0 6 8.5c0 6-2.5 7.5-2.5 7.5h12.2"/><path d="M3 3l18 18"/>');
 
 const IMAGE_EXT = new Set(['png','jpg','jpeg','gif','webp','avif']);
 const AUDIO_EXT = new Set(['ogg','oga','opus','mp3','m4a','wav','aac','flac']);
@@ -1808,6 +1811,97 @@ $('approvals').addEventListener('input', e => {
   if (inp) state.apvReason[inp.dataset.reason] = inp.value;
 });
 
+// ── push-уведомления (боль владельца: «ответил ты или нет — не знаю, пока не зайду») ──
+//
+// Потолок платформы, который важно знать читателю: на iOS пуши живут ТОЛЬКО у
+// установленной на домашний экран PWA — в обычной вкладке Safari `Notification`
+// вообще undefined (поэтому feature-detect, иначе TypeError). В баннере видны лишь
+// title и body: кнопок «разрешить/отклонить» там не бывает, тап ведёт в консоль.
+const pushSupported = 'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window;
+
+async function initPush() {
+  if (!pushSupported) return; // не установлено на домашний экран / не тот браузер
+  $('pushBtn').hidden = false;
+  try {
+    await navigator.serviceWorker.register('/sw.js');
+  } catch (err) {
+    // Классическая грабля за auth-гейтом: 302 на /sw.js → регистрация падает
+    // (спека требует ответа без редиректа). У нас на этот путь стоит bypass.
+    console.warn('service worker registration failed', err);
+    renderPushBtn('error');
+    return;
+  }
+  if (Notification.permission === 'granted') {
+    // Подписка могла умереть незаметно (известная беда iOS) — ресинкаем при
+    // каждом запуске, а не считаем запись вечной. Разрешение уже есть → жеста
+    // не требуется.
+    await subscribePush(true);
+  } else {
+    renderPushBtn(Notification.permission === 'denied' ? 'denied' : 'off');
+  }
+}
+
+function renderPushBtn(state) {
+  const b = $('pushBtn');
+  b.innerHTML = state === 'on' ? ICON_BELL : ICON_BELL_OFF;
+  b.title = state === 'on' ? 'уведомления включены — нажмите, чтобы выключить'
+    : state === 'denied' ? 'уведомления запрещены в настройках устройства'
+    : state === 'error' ? 'уведомления недоступны (см. консоль браузера)'
+    : 'включить уведомления';
+  b.dataset.state = state;
+}
+
+async function subscribePush(silent) {
+  const reg = await navigator.serviceWorker.ready;
+  const { status, body } = await fetchJson('/api/push/key');
+  if (status !== 200 || !body.key) { renderPushBtn('error'); return; }
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true, // обязателен: тихих пушей Safari не прощает
+      applicationServerKey: body.key,
+    });
+  }
+  const json = sub.toJSON();
+  const res = await fetchJson('/api/push/subscribe', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
+  });
+  renderPushBtn(res.status === 200 && res.body.ok ? 'on' : 'error');
+  if (!silent && !(res.status === 200 && res.body.ok)) showSendError(res.body.error || 'не удалось включить уведомления');
+}
+
+async function togglePush() {
+  const state = $('pushBtn').dataset.state;
+  if (state === 'on') {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      await fetchJson('/api/push/unsubscribe', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endpoint: sub.endpoint }),
+      });
+      await sub.unsubscribe();
+    }
+    renderPushBtn('off');
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    showSendError('уведомления запрещены — включите их для этого приложения в настройках устройства');
+    return;
+  }
+  // КРИТИЧНО: запрос разрешения — синхронно из обработчика тапа. Apple дословно:
+  // «call the push subscription method immediately from the gesture's event handler».
+  // Любой await до этого места — и жест «протухнет», iOS откажет.
+  Notification.requestPermission().then(async p => {
+    if (p !== 'granted') { renderPushBtn(p === 'denied' ? 'denied' : 'off'); return; }
+    await subscribePush(false);
+  });
+}
+
+$('pushBtn').addEventListener('click', togglePush);
+
 // ── theme toggle (правка владельца: dark независимо от системы) ────────────────
 // Три режима: auto (следует системе) → light → dark. Ранний скрипт в <head> уже
 // применил сохранённый выбор до первой отрисовки; здесь — цикл и иконка.
@@ -1834,6 +1928,7 @@ loadMeta();
 loadSnapshot();
 loadVoiceHealth();
 loadApprovals();
+initPush();
 loadRecent().then(() => { renderLog(); connectStream(); connectFleetEvents(); connectActivitySummary(); });
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
 // Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —

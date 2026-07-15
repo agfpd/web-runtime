@@ -1,0 +1,211 @@
+// Push-служба консоли: durable-подписки + отправка по поводам.
+//
+// Поводы ровно два (боль владельца дословно: «ты мне ответил, и я пока не зайду —
+// не знаю, ответил ты или нет»):
+//   • входящее сообщение пира владельцу;
+//   • заявка на подтверждение действия (у неё дедлайн 300с — без пуша она почти
+//     бесполезна вне открытой вкладки).
+//
+// Подписки живут на диске: пуш обязан переживать рестарт консоли. Их МНОЖЕСТВО на
+// владельца (новый телефон = новая подписка), и они смертны: 410/404 от пуш-сервиса
+// = вычистить. Плюс ресёрч предупреждает о спонтанных отписках на iOS (известная
+// неофициальная беда без фикса Apple) — поэтому клиент ресинкает подписку при
+// каждом запуске, а не полагается на вечность записи.
+
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'fs'
+import { dirname, join } from 'path'
+import { RUNTIME } from './constants.ts'
+import { resolveIapeerRoot } from './manifest.ts'
+import { previewText, sendPush, type PushMessage, type PushSubscriptionJson, type VapidKeys } from './push.ts'
+import type { ConsoleMessage } from './server.ts'
+
+export function subscriptionsFilePath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveIapeerRoot(env), 'runtimes', RUNTIME, 'push-subscriptions.jsonl')
+}
+
+export interface StoredSubscription extends PushSubscriptionJson {
+  /** Когда клиент последний раз подтвердил, что подписка жива (ресинк при запуске). */
+  seenAt: number
+  /** Отметка об удалении — журнал append-only, «удаление» это запись-надгробие. */
+  removed?: boolean
+}
+
+const ROTATE_BYTES = 4 * 1024 * 1024
+
+/** Append-only журнал подписок: endpoint — ключ, последняя запись побеждает. */
+export class SubscriptionStore {
+  private byEndpoint = new Map<string, StoredSubscription>()
+
+  constructor(private file: string) {}
+
+  load(): number {
+    this.byEndpoint.clear()
+    for (const path of [`${this.file}.1`, this.file]) {
+      if (!existsSync(path)) continue
+      try {
+        for (const line of readFileSync(path, 'utf8').split('\n')) {
+          const t = line.trim()
+          if (!t) continue
+          try {
+            const s = JSON.parse(t) as StoredSubscription
+            if (!s?.endpoint) continue
+            if (s.removed) this.byEndpoint.delete(s.endpoint)
+            else this.byEndpoint.set(s.endpoint, s)
+          } catch {
+            // порванный хвост после падения — пропускаем строку, не весь журнал
+          }
+        }
+      } catch {}
+    }
+    return this.byEndpoint.size
+  }
+
+  private append(record: StoredSubscription): void {
+    try {
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
+      if (existsSync(this.file) && statSync(this.file).size >= ROTATE_BYTES) {
+        rmSync(`${this.file}.1`, { force: true })
+        renameSync(this.file, `${this.file}.1`)
+      }
+      appendFileSync(this.file, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+    } catch {
+      // запись best-effort: диск не должен ломать живую консоль
+    }
+  }
+
+  upsert(sub: PushSubscriptionJson): void {
+    const record: StoredSubscription = { ...sub, seenAt: Date.now() }
+    this.byEndpoint.set(sub.endpoint, record)
+    this.append(record)
+  }
+
+  remove(endpoint: string): void {
+    if (!this.byEndpoint.delete(endpoint)) return
+    this.append({ endpoint, keys: { p256dh: '', auth: '' }, seenAt: Date.now(), removed: true })
+  }
+
+  list(): StoredSubscription[] {
+    return [...this.byEndpoint.values()]
+  }
+
+  size(): number {
+    return this.byEndpoint.size
+  }
+}
+
+// ── настройки пушей (мьют) ────────────────────────────────────────────────────
+
+export interface PushSettings {
+  /** Глобальный тумблер: выключено — молчим совсем. */
+  enabled?: boolean
+  /** Пиры, чьи сообщения не будят телефон (аппрувы приходят всегда). */
+  mutedPeers?: string[]
+}
+
+export function pushSettingsPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveIapeerRoot(env), 'runtimes', RUNTIME, 'settings.json')
+}
+
+export function readPushSettings(env: NodeJS.ProcessEnv = process.env): PushSettings {
+  const path = pushSettingsPath(env)
+  if (!existsSync(path)) return {}
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as { push?: PushSettings }
+    return raw.push ?? {}
+  } catch {
+    return {}
+  }
+}
+
+// ── диспетчер ─────────────────────────────────────────────────────────────────
+
+export interface PushDispatcherOptions {
+  store: SubscriptionStore
+  keys: VapidKeys
+  env?: NodeJS.ProcessEnv
+  log?: (evt: string, fields: Record<string, unknown>) => void
+  fetchImpl?: typeof fetch
+}
+
+export class PushDispatcher {
+  private env: NodeJS.ProcessEnv
+  private log: (evt: string, fields: Record<string, unknown>) => void
+  private fetchImpl: typeof fetch
+  /** Бэкофф по endpoint: 429 от пуш-сервиса — про конкретное устройство. */
+  private backoffUntil = new Map<string, number>()
+
+  constructor(private opts: PushDispatcherOptions) {
+    this.env = opts.env ?? process.env
+    this.log = opts.log ?? (() => {})
+    this.fetchImpl = opts.fetchImpl ?? fetch
+  }
+
+  /** Разослать на все живые подписки владельца; мёртвые — вычистить. */
+  async broadcast(message: PushMessage): Promise<{ sent: number; gone: number; failed: number }> {
+    const subs = this.opts.store.list()
+    let sent = 0
+    let gone = 0
+    let failed = 0
+    const now = Date.now()
+    for (const sub of subs) {
+      const until = this.backoffUntil.get(sub.endpoint) ?? 0
+      if (until > now) continue // ждём окончания бэкоффа по этому устройству
+      const r = await sendPush(sub, message, this.opts.keys, this.fetchImpl)
+      if (r.ok) {
+        sent++
+        continue
+      }
+      if (r.gone) {
+        this.opts.store.remove(sub.endpoint)
+        gone++
+        this.log('push.subscription.gone', { status: r.status })
+        continue
+      }
+      failed++
+      const wait = (r.retryAfterSec ?? 60) * 1000
+      this.backoffUntil.set(sub.endpoint, now + wait)
+      this.log('push.failed', { status: r.status, detail: r.detail, backoffSec: wait / 1000 })
+    }
+    if (sent || gone || failed) this.log('push.sent', { sent, gone, failed, title: message.title })
+    return { sent, gone, failed }
+  }
+
+  /** Входящее сообщение пира → пуш. Тело — имя пира + короткое превью, не больше:
+   *  содержимое смотрится в консоли за Access (секьюрити-инвариант контура). */
+  async onInboundMessage(m: ConsoleMessage): Promise<void> {
+    if (m.dir !== 'in' || m.kind === 'system') return
+    const settings = readPushSettings(this.env)
+    if (settings.enabled === false) return
+    if ((settings.mutedPeers ?? []).includes(m.peer)) return
+    if (!this.opts.store.size()) return
+    const body = m.text?.trim()
+      ? previewText(m.text)
+      : m.attachments?.length
+        ? `вложение (${m.attachments.length})`
+        : 'сообщение'
+    await this.broadcast({
+      title: m.peer,
+      body,
+      url: '/',
+      // Коалесцирование по пиру: серия ответов не превращается в стену баннеров.
+      tag: `msg-${m.peer}`,
+    })
+  }
+
+  /** Заявка на подтверждение → пуш. БЕЗ тела действия: в баннере только кто и что
+   *  просит; команда/диф остаются за Access, как требует инвариант контура. */
+  async onApprovalRequest(a: { id: string; personality?: string; kind?: string; tool?: string }): Promise<void> {
+    const settings = readPushSettings(this.env)
+    if (settings.enabled === false) return // аппрувы игнорируют пер-пир мьют, но не глобальный
+    if (!this.opts.store.size()) return
+    const who = a.personality ?? 'пир'
+    const what = a.tool ? `${a.kind ?? 'действие'}: ${a.tool}` : (a.kind ?? 'действие')
+    await this.broadcast({
+      title: `${who} просит подтверждение`,
+      body: `${what} — откройте консоль, чтобы решить`,
+      url: '/',
+      // Тот же tag на заявку: повторный пуш вытеснит старый баннер, а не удвоит.
+      tag: `apv-${a.id}`,
+    })
+  }
+}

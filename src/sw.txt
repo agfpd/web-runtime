@@ -1,0 +1,48 @@
+// Service worker консоли — РОВНО для пушей и НИЧЕГО больше.
+//
+// Осознанное решение: здесь НЕТ обработчика fetch и нет кэша. Причины:
+//   • офлайн-кэш дрался бы с живыми SSE и со свежестью SPA (владелец и так весь
+//     день жал Cmd+R после выкатов — добавлять сверху кэш было бы вредительством);
+//   • fetch из SW к нашему origin за Cloudflare Access вернул бы HTML страницы
+//     логина вместо данных, когда сессия протухла — поэтому SW сюда не ходит вовсе.
+// Единственная причина его существования — на iOS Web Push без service worker'а
+// не бывает (кроме Declarative Web Push на iOS 18.4+, это отдельный шаг).
+
+self.addEventListener('install', () => self.skipWaiting())
+self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
+
+self.addEventListener('push', event => {
+  // КРИТИЧНО: showNotification строго внутри waitUntil. Apple дословно: не показал
+  // уведомление сразу — Safari ОТЗЫВАЕТ разрешение на пуши. Тихих пушей не бывает.
+  let data = {}
+  try {
+    data = event.data ? event.data.json() : {}
+  } catch {
+    data = {}
+  }
+  const title = data.title || 'iapeer console'
+  const options = {
+    body: data.body || '',
+    // На iOS в баннере видны только title и body: icon/badge/actions игнорируются
+    // (иконку берёт от установленного приложения). Ставим icon для не-iOS.
+    icon: '/icons/icon-192.png',
+    tag: data.tag || undefined,
+    data: { url: data.url || '/' },
+  }
+  event.waitUntil(self.registration.showNotification(title, options))
+})
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  const url = (event.notification.data && event.notification.data.url) || '/'
+  // Кнопок «разрешить/отклонить» в баннере iOS не бывает — тап ведёт в консоль,
+  // решение принимается там, за Access.
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+      for (const client of list) {
+        if (client.url.includes(self.registration.scope) && 'focus' in client) return client.focus()
+      }
+      return self.clients.openWindow(url)
+    }),
+  )
+})

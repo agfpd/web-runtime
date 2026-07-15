@@ -162,7 +162,25 @@ describe('PWA — установочная поверхность', () => {
     expect(html).toContain('name="apple-mobile-web-app-title" content="iapeer"')
     expect(html).toContain('viewport-fit=cover') // safe-area в standalone
     expect(html).toContain('theme-color')
-    // Service worker намеренно не ставим — он бы дрался с SSE и свежестью SPA
-    expect(html).not.toContain('serviceWorker')
+  })
+
+  test('service worker есть ТОЛЬКО ради пуша: ни кэша, ни перехвата fetch', async () => {
+    // Инвариант сменился осознанно: без SW на iOS пуша не бывает. Но SW остаётся
+    // «пустым» — иначе кэш дрался бы с живыми SSE и свежестью SPA, а fetch из SW
+    // за Access вернул бы HTML логина вместо данных.
+    const res = await fetch(`${base}/sw.js`)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('text/javascript')
+    // Спека SW: ответ обязан быть БЕЗ редиректа (redirect mode = "error"), поэтому
+    // на этот путь у оператора стоит bypass в Access.
+    expect(res.redirected).toBe(false)
+    const sw = await res.text()
+    expect(sw).toContain("addEventListener('push'")
+    expect(sw).toContain('showNotification')
+    expect(sw).toContain('waitUntil') // без него Safari отзовёт разрешение
+    expect(sw).not.toContain("addEventListener('fetch'") // ни одного перехвата
+    expect(sw).not.toContain('caches.open') // ни одного кэша
+    const html = await (await fetch(`${base}/`)).text()
+    expect(html).toContain("navigator.serviceWorker.register('/sw.js')")
   })
 })

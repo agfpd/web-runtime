@@ -47,6 +47,9 @@ import { frameConsoleInbound, iapDeliveryFailureVerdict, iapEnv, runIapSendComma
 import { ActivityEngine } from './activity.ts'
 import { activityEnabled, listRegistryPeers } from './commands.ts'
 import { HistoryStore, TurnStore, historyFilePath, turnsFilePath } from './history.ts'
+import { loadOrCreateVapid, vapidFileNote } from './push.ts'
+import { PushDispatcher, SubscriptionStore, subscriptionsFilePath } from './pushService.ts'
+import { fleetGetJson } from './fleet.ts'
 import { MessageHub, startConsoleServer, type SendVerdict } from './server.ts'
 import { readRouterInfo, resolveFleetEndpoint, routerJsonPath } from './fleet.ts'
 import { readManifest } from './manifest.ts'
@@ -412,6 +415,48 @@ async function runCommand(extraArgs: string[]): Promise<void> {
   // stat по реестру раз в 2с, транскрипт тейлится только у занятых пиров.
   activity.subscribeSummary(() => {})
 
+  // ── Push: владелец узнаёт об ответе пира и об аппруве, не заходя в консоль ──
+  // Ключи VAPID: генерятся один раз в файл 0600. Приватный — секрет уровня двери во
+  // флот: не в argv, не в логи, не в plaintext-конфиг (сегодняшний урок с токеном).
+  const vapid = await loadOrCreateVapid(
+    process.env.WEB_RUNTIME_PUSH_SUBJECT || `mailto:${owner.personality}@localhost`,
+    process.env,
+  )
+  const subscriptions = new SubscriptionStore(subscriptionsFilePath(process.env))
+  const loadedSubs = subscriptions.load()
+  const pushes = new PushDispatcher({ store: subscriptions, keys: vapid, env: process.env, log: logEvt })
+  logEvt('push.ready', { subscriptions: loadedSubs, vapid: vapidFileNote(process.env) })
+
+  // Повод 1: ответ пира владельцу. Хаб у нас и так есть — просто ещё один подписчик.
+  hub.subscribe(m => {
+    void pushes.onInboundMessage(m).catch(() => {})
+  })
+
+  // Повод 2: заявка на подтверждение. Опрашиваем очередь брокера, а не держим своё
+  // SSE-плечо: при дедлайне аппрува в 300с задержка ≤5с — 1.7% окна, зато на
+  // порядок меньше отказных режимов, чем у долгоживущего соединения.
+  const pushedApprovals = new Set<string>()
+  const pollApprovals = async (): Promise<void> => {
+    if (!subscriptions.size()) return // некому слать — не тревожим демона
+    const r = await fleetGetJson('/fleet/v1/approvals', process.env)
+    if (r.status !== 200) return
+    let items: Array<{ id: string; personality?: string; kind?: string; tool?: string }> = []
+    try {
+      const parsed = JSON.parse(r.body) as { approvals?: typeof items }
+      items = parsed.approvals ?? []
+    } catch {
+      return
+    }
+    const live = new Set(items.map(i => i.id))
+    for (const id of pushedApprovals) if (!live.has(id)) pushedApprovals.delete(id) // решён/истёк
+    for (const item of items) {
+      if (pushedApprovals.has(item.id)) continue // один аппрув — один баннер
+      pushedApprovals.add(item.id)
+      await pushes.onApprovalRequest(item).catch(() => {})
+    }
+  }
+  const approvalTimer = setInterval(() => void pollApprovals().catch(() => {}), 5_000)
+
   const server = startConsoleServer({
     port,
     owner: owner.personality,
@@ -422,10 +467,14 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     log: logEvt,
     activity,
     turns,
+    push: { publicKey: vapid.publicKey, store: subscriptions },
   })
   installStdinEnvelopeReader(hub, owner.personality)
 
   const cleanup = () => {
+    try {
+      clearInterval(approvalTimer)
+    } catch {}
     try {
       activity.stop()
     } catch {}

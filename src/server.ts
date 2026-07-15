@@ -50,14 +50,20 @@ import { recentSessionStarts } from './activity.ts'
 import { ICON_APPLE180, ICON_I192, ICON_I512, ICON_MASKABLE512, iconBytes } from './icons.ts'
 import type { ActivityEngine } from './activity.ts'
 import type { HistoryStore, TurnStore } from './history.ts'
+import type { SubscriptionStore } from './pushService.ts'
 import type { IapEnvelope } from './envelope.ts'
 // Bundled at build time (Bun text import) — the compiled bin serves the UI with no
 // source tree on disk. bun-types declares *.html as HTMLBundle (the fullstack dev
 // loader); the explicit `type: 'text'` attribute makes it a plain string at runtime,
 // hence the unknown-cast.
 import clientHtmlRaw from './client.html' with { type: 'text' }
+// SW тоже вшивается в бинарь: в проде исходного дерева на диске нет. Расширение
+// .txt, а не .js — иначе tsc пытается типизировать его как модуль проекта, хотя
+// это ресурс, который мы отдаём браузеру строкой.
+import swJsRaw from './sw.txt' with { type: 'text' }
 
 const clientHtml = clientHtmlRaw as unknown as string
+const swJs = swJsRaw as unknown as string
 
 export interface ConsoleMessage {
   id: number
@@ -173,6 +179,8 @@ export interface ConsoleServerOptions {
   stt?: typeof voiceStt
   /** Session boundaries for the default chat scope (tests stub them). */
   sessionStarts?: (peer: string, count: number, env: NodeJS.ProcessEnv) => number[]
+  /** Push: публичный VAPID-ключ + стор подписок. Отсутствует → пуши отключены. */
+  push?: { publicKey: string; store: SubscriptionStore }
 }
 
 const SSE_HEADERS = {
@@ -405,6 +413,66 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             'x-content-type-options': 'nosniff',
           },
         })
+      }
+
+      // ── push: service worker + подписки ─────────────────────────────────────
+      //
+      // /sw.js обязан отдаваться БЕЗ редиректа: спека service worker'а ставит
+      // redirect mode = "error", а Access неаутентифицированному шлёт 302 →
+      // регистрация упала бы. Оператор держит на этот путь bypass-политику
+      // (сделано boris 15.07); сам скрипт секретов не содержит.
+      if (path === '/sw.js') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        return new Response(swJs, {
+          headers: {
+            'content-type': 'text/javascript; charset=utf-8',
+            // SW обновляется, только если браузер видит свежий байт-код.
+            'cache-control': 'no-cache',
+            'service-worker-allowed': '/',
+          },
+        })
+      }
+
+      if (path === '/api/push/key') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        // Публичный VAPID-ключ → applicationServerKey у клиента. Приватный не
+        // покидает файл 0600 никогда.
+        return json(200, { key: opts.push ? opts.push.publicKey : null })
+      }
+
+      if (path === '/api/push/subscribe') {
+        if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
+        if (!opts.push) return json(200, { ok: false, error: 'push is not configured on this console' })
+        let body: Record<string, any>
+        try {
+          body = (await req.json()) as Record<string, any>
+        } catch (err) {
+          return json(400, { error: `invalid JSON body: ${err instanceof Error ? err.message : String(err)}` })
+        }
+        const endpoint = typeof body.endpoint === 'string' ? body.endpoint : ''
+        const p256dh = body.keys?.p256dh
+        const auth = body.keys?.auth
+        if (!/^https:\/\//.test(endpoint) || typeof p256dh !== 'string' || typeof auth !== 'string') {
+          return json(400, { error: 'invalid subscription' })
+        }
+        opts.push.store.upsert({ endpoint, keys: { p256dh, auth } })
+        log('push.subscribed', { origin: new URL(endpoint).origin, total: opts.push.store.size() })
+        return json(200, { ok: true })
+      }
+
+      if (path === '/api/push/unsubscribe') {
+        if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
+        if (!opts.push) return json(200, { ok: true })
+        let body: Record<string, unknown>
+        try {
+          body = (await req.json()) as Record<string, unknown>
+        } catch {
+          body = {}
+        }
+        const endpoint = typeof body.endpoint === 'string' ? body.endpoint : ''
+        if (endpoint) opts.push.store.remove(endpoint)
+        log('push.unsubscribed', { total: opts.push.store.size() })
+        return json(200, { ok: true })
       }
 
       // ── meta ───────────────────────────────────────────────────────────────

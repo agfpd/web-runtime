@@ -1,0 +1,299 @@
+// Web Push: криптоядро. Здесь ошибка молча превращается в «пуши не доходят», и
+// наблюдением её не поймать — поэтому шифрование проверяется ВЕКТОРОМ из RFC 8291
+// §5 (единственный способ доказать, что мы шифруем ровно так, как ждёт браузер),
+// а VAPID — разбором и верификацией подписи, а не «строка похожа на JWT».
+
+import { describe, expect, test } from 'bun:test'
+import {
+  PUSH_PLAINTEXT_MAX,
+  b64urlDecode,
+  b64urlEncode,
+  encryptPushPayload,
+  generateVapidKeys,
+  previewText,
+  pushOrigin,
+  resetVapidJwtCache,
+  sendPush,
+  signVapidJwt,
+  vapidAuthHeader,
+  type PushSubscriptionJson,
+  type VapidKeys,
+} from '../src/push.ts'
+
+describe('base64url', () => {
+  test('круговой обход, без паддинга, url-safe алфавит', () => {
+    const bytes = new Uint8Array([0, 1, 250, 251, 252, 253, 254, 255, 62, 63])
+    const enc = b64urlEncode(bytes)
+    expect(enc).not.toContain('=')
+    expect(enc).not.toContain('+')
+    expect(enc).not.toContain('/')
+    expect([...b64urlDecode(enc)]).toEqual([...bytes])
+  })
+  test('декодирует вход без паддинга (так приходят ключи подписки)', () => {
+    expect([...b64urlDecode('AQID')]).toEqual([1, 2, 3])
+    expect(b64urlDecode('BP4').length).toBe(2)
+  })
+})
+
+// ── ВЕКТОР RFC 8291 §5 ────────────────────────────────────────────────────────
+// Единственный честный способ проверить шифрование: подставить те же ключи и salt,
+// что в примере спеки, и сверить байты результата с эталоном. Если сойдётся —
+// браузер расшифрует; если нет — пуши будут молча «не доходить».
+describe('encryptPushPayload — вектор RFC 8291 §5', () => {
+  const RFC = {
+    plaintext: 'When I grow up, I want to be a watermelon',
+    uaPublic: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+    uaPrivate: 'q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94',
+    authSecret: 'BTBZMqHH6r4Tts7J_aSIgg',
+    asPublic: 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8',
+    asPrivate: 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw',
+    salt: 'DGv6ra1nlYgDCS1FRnbzlw',
+    // эталонное тело из спеки (заголовок + шифртекст)
+    expected:
+      'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml' +
+      'mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPT' +
+      'pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN',
+  }
+
+  /** Ключи сервера из спеки: приватный d + публичный raw → CryptoKeyPair (jwk). */
+  async function importAsKeys(): Promise<CryptoKeyPair> {
+    const pub = b64urlDecode(RFC.asPublic)
+    const x = b64urlEncode(pub.slice(1, 33))
+    const y = b64urlEncode(pub.slice(33, 65))
+    const privateKey = await crypto.subtle.importKey(
+      'jwk',
+      { kty: 'EC', crv: 'P-256', x, y, d: RFC.asPrivate, ext: true },
+      { name: 'ECDH', namedCurve: 'P-256' },
+      true,
+      ['deriveBits'],
+    )
+    const publicKey = await crypto.subtle.importKey(
+      'jwk',
+      { kty: 'EC', crv: 'P-256', x, y, ext: true },
+      { name: 'ECDH', namedCurve: 'P-256' },
+      true,
+      [],
+    )
+    return { privateKey, publicKey }
+  }
+
+  test('шифртекст байт-в-байт совпадает с эталоном спеки', async () => {
+    const sub: PushSubscriptionJson = {
+      endpoint: 'https://push.example/x',
+      keys: { p256dh: RFC.uaPublic, auth: RFC.authSecret },
+    }
+    const out = await encryptPushPayload(new TextEncoder().encode(RFC.plaintext), sub, {
+      salt: b64urlDecode(RFC.salt),
+      serverKeys: await importAsKeys(),
+    })
+    expect(b64urlEncode(out.body)).toBe(RFC.expected)
+  })
+
+  test('шифртекст расшифровывается ключом получателя (полный круг)', async () => {
+    // Проверяем с ДРУГОЙ стороны: берём приватный ключ «браузера» из спеки и
+    // разбираем наш вывод так же, как это делает WebKit.
+    const sub: PushSubscriptionJson = {
+      endpoint: 'https://push.example/x',
+      keys: { p256dh: RFC.uaPublic, auth: RFC.authSecret },
+    }
+    const out = await encryptPushPayload(new TextEncoder().encode(RFC.plaintext), sub, {
+      salt: b64urlDecode(RFC.salt),
+      serverKeys: await importAsKeys(),
+    })
+    const uaPub = b64urlDecode(RFC.uaPublic)
+    const uaPriv = await crypto.subtle.importKey(
+      'jwk',
+      {
+        kty: 'EC', crv: 'P-256',
+        x: b64urlEncode(uaPub.slice(1, 33)), y: b64urlEncode(uaPub.slice(33, 65)),
+        d: RFC.uaPrivate, ext: true,
+      },
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      ['deriveBits'],
+    )
+    // разбор заголовка aes128gcm: salt(16) rs(4) idlen(1) as_public(65)
+    const salt = out.body.slice(0, 16)
+    const idlen = out.body[20]
+    const asPub = out.body.slice(21, 21 + idlen)
+    const cipher = out.body.slice(21 + idlen)
+    const asKey = await crypto.subtle.importKey('raw', asPub as unknown as ArrayBuffer, { name: 'ECDH', namedCurve: 'P-256' }, false, [])
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: asKey }, uaPriv, 256))
+    const enc = new TextEncoder()
+    const hk = async (s: Uint8Array, ikm: Uint8Array, info: Uint8Array, len: number) => {
+      const k = await crypto.subtle.importKey('raw', ikm as unknown as ArrayBuffer, 'HKDF', false, ['deriveBits'])
+      return new Uint8Array(await crypto.subtle.deriveBits(
+        { name: 'HKDF', hash: 'SHA-256', salt: s as unknown as ArrayBuffer, info: info as unknown as ArrayBuffer }, k, len * 8))
+    }
+    const cat = (...p: Uint8Array[]) => {
+      const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0))
+      let a = 0
+      for (const x of p) { o.set(x, a); a += x.length }
+      return o
+    }
+    const ikm = await hk(b64urlDecode(RFC.authSecret), shared, cat(enc.encode('WebPush: info\0'), uaPub, asPub), 32)
+    const cek = await hk(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16)
+    const nonce = await hk(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12)
+    const aes = await crypto.subtle.importKey('raw', cek as unknown as ArrayBuffer, 'AES-GCM', false, ['decrypt'])
+    const plain = new Uint8Array(await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: nonce as unknown as ArrayBuffer, tagLength: 128 }, aes, cipher as unknown as ArrayBuffer))
+    expect(plain[plain.length - 1]).toBe(0x02) // разделитель последней записи
+    expect(new TextDecoder().decode(plain.slice(0, -1))).toBe(RFC.plaintext)
+  })
+
+  test('каждый вызов даёт новые salt и эфемерный ключ (без инъекции)', async () => {
+    const sub: PushSubscriptionJson = {
+      endpoint: 'https://push.example/x',
+      keys: { p256dh: RFC.uaPublic, auth: RFC.authSecret },
+    }
+    const a = await encryptPushPayload(new TextEncoder().encode('x'), sub)
+    const b = await encryptPushPayload(new TextEncoder().encode('x'), sub)
+    expect(b64urlEncode(a.salt)).not.toBe(b64urlEncode(b.salt))
+    expect(b64urlEncode(a.serverPublic)).not.toBe(b64urlEncode(b.serverPublic))
+  })
+
+  test('слишком большой payload отвергается ДО отправки (Apple: PayloadTooLarge)', async () => {
+    const sub: PushSubscriptionJson = {
+      endpoint: 'https://push.example/x',
+      keys: { p256dh: RFC.uaPublic, auth: RFC.authSecret },
+    }
+    await expect(encryptPushPayload(new Uint8Array(PUSH_PLAINTEXT_MAX + 1), sub)).rejects.toThrow(/too large/)
+  })
+})
+
+// ── VAPID (RFC 8292) ──────────────────────────────────────────────────────────
+
+describe('VAPID', () => {
+  test('ключи: P-256, публичный — 65 байт uncompressed (0x04)', async () => {
+    const keys = await generateVapidKeys('mailto:owner@example.com')
+    const pub = b64urlDecode(keys.publicKey)
+    expect(pub.length).toBe(65)
+    expect(pub[0]).toBe(0x04)
+  })
+
+  test('JWT: claims по требованиям Apple и ПОДПИСЬ реально верифицируется', async () => {
+    const keys = await generateVapidKeys('mailto:owner@example.com')
+    const now = 1784131200
+    const jwt = await signVapidJwt(keys, 'https://web.push.apple.com', now)
+    const [h, p, s] = jwt.split('.')
+    const header = JSON.parse(new TextDecoder().decode(b64urlDecode(h)))
+    const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(p)))
+    expect(header.alg).toBe('ES256') // единственный допустимый
+    expect(payload.aud).toBe('https://web.push.apple.com') // ORIGIN, не полный путь
+    expect(payload.sub).toBe('mailto:owner@example.com') // Apple требует
+    expect(payload.exp - now).toBeLessThanOrEqual(24 * 3600) // RFC: не дальше суток
+    expect(payload.exp).toBeGreaterThan(now)
+    // подпись — raw r‖s, 64 байта; проверяем криптографически, а не «похоже на JWT»
+    const sig = b64urlDecode(s)
+    expect(sig.length).toBe(64)
+    const pub = b64urlDecode(keys.publicKey)
+    const verifyKey = await crypto.subtle.importKey(
+      'jwk',
+      { kty: 'EC', crv: 'P-256', x: b64urlEncode(pub.slice(1, 33)), y: b64urlEncode(pub.slice(33, 65)), ext: true },
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['verify'],
+    )
+    const ok = await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      verifyKey,
+      sig as unknown as ArrayBuffer,
+      new TextEncoder().encode(`${h}.${p}`) as unknown as ArrayBuffer,
+    )
+    expect(ok).toBe(true)
+  })
+
+  test('aud берётся из ORIGIN эндпоинта подписки', () => {
+    expect(pushOrigin('https://web.push.apple.com/QA/very/long/path?x=1')).toBe('https://web.push.apple.com')
+    expect(pushOrigin('https://fcm.googleapis.com/fcm/send/abc')).toBe('https://fcm.googleapis.com')
+  })
+
+  test('заголовок Authorization и КЭШ JWT (Apple: не чаще раза в час)', async () => {
+    resetVapidJwtCache()
+    const keys = await generateVapidKeys('mailto:owner@example.com')
+    const first = await vapidAuthHeader(keys, 'https://web.push.apple.com/QA/abc')
+    const second = await vapidAuthHeader(keys, 'https://web.push.apple.com/QA/другой-путь')
+    expect(first).toMatch(/^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/)
+    expect(first).toContain(`k=${keys.publicKey}`) // Apple: k должен совпасть с applicationServerKey
+    expect(second).toBe(first) // тот же origin → тот же токен, перевыпуска нет
+  })
+})
+
+// ── отправка ──────────────────────────────────────────────────────────────────
+
+describe('sendPush — контракт с пуш-сервисом', () => {
+  const sub: PushSubscriptionJson = {
+    endpoint: 'https://web.push.apple.com/QA/abc',
+    keys: {
+      p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+      auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+    },
+  }
+  let keys: VapidKeys
+
+  test('заголовки: TTL, Urgency high, aes128gcm, VAPID; тело зашифровано', async () => {
+    keys = await generateVapidKeys('mailto:owner@example.com')
+    let seen: { url: string; init: RequestInit } | null = null
+    const fake = (async (url: string, init: RequestInit) => {
+      seen = { url, init }
+      return new Response('', { status: 201 })
+    }) as unknown as typeof fetch
+    const r = await sendPush(sub, { title: 'boris', body: 'ответил', tag: 'msg-boris' }, keys, fake)
+    expect(r.ok).toBe(true)
+    const h = seen!.init.headers as Record<string, string>
+    expect(seen!.url).toBe(sub.endpoint)
+    expect(h.TTL).toBe('600')
+    expect(h.Urgency).toBe('high') // ответ ждут; у аппрува дедлайн 300с
+    expect(h['Content-Encoding']).toBe('aes128gcm')
+    expect(h.Authorization).toContain('vapid t=')
+    expect(h.Topic).toBe('msg-boris')
+    // тело — не открытый текст
+    const body = new Uint8Array(seen!.init.body as ArrayBuffer)
+    expect(new TextDecoder().decode(body)).not.toContain('ответил')
+    expect(body.length).toBeGreaterThan(86)
+  })
+
+  test('Topic чистится под требования Apple (≤32, url-safe)', async () => {
+    let seen: Record<string, string> = {}
+    const fake = (async (_u: string, init: RequestInit) => {
+      seen = init.headers as Record<string, string>
+      return new Response('', { status: 201 })
+    }) as unknown as typeof fetch
+    await sendPush(sub, { title: 't', body: 'b', tag: 'аппрув/пира:боря!!' + 'x'.repeat(40) }, keys, fake)
+    expect(seen.Topic.length).toBeLessThanOrEqual(32)
+    expect(seen.Topic).toMatch(/^[A-Za-z0-9_-]*$/)
+  })
+
+  test('410 и 404 → подписка мертва (gone), а не «повторить»', async () => {
+    for (const status of [410, 404]) {
+      const fake = (async () => new Response('{"reason":"ExpiredToken"}', { status })) as unknown as typeof fetch
+      const r = await sendPush(sub, { title: 't', body: 'b' }, keys, fake)
+      expect(r.ok).toBe(false)
+      expect((r as { gone: boolean }).gone).toBe(true)
+    }
+  })
+
+  test('429 → не gone, отдаёт retry-after для бэкоффа', async () => {
+    const fake = (async () => new Response('{"reason":"TooManyRequests"}', { status: 429, headers: { 'retry-after': '30' } })) as unknown as typeof fetch
+    const r = await sendPush(sub, { title: 't', body: 'b' }, keys, fake)
+    expect(r.ok).toBe(false)
+    expect((r as { gone: boolean }).gone).toBe(false)
+    expect((r as { retryAfterSec?: number }).retryAfterSec).toBe(30)
+  })
+
+  test('сеть упала → честный неуспех, без исключения наружу', async () => {
+    const fake = (async () => { throw new Error('network down') }) as unknown as typeof fetch
+    const r = await sendPush(sub, { title: 't', body: 'b' }, keys, fake)
+    expect(r.ok).toBe(false)
+    expect((r as { detail: string }).detail).toContain('network down')
+  })
+})
+
+describe('previewText — секьюрити-инвариант тела пуша', () => {
+  test('режет длинное и схлопывает переводы строк', () => {
+    expect(previewText('строка\nвторая   третья')).toBe('строка вторая третья')
+    const long = previewText('я'.repeat(500))
+    expect(long.length).toBe(120)
+    expect(long.endsWith('…')).toBe(true)
+  })
+})
