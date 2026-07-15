@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="icon" href="/icons/icon-192.png">
 <!-- PWA: установка на домашний экран. crossorigin="use-credentials" — НЕ украшение:
      манифест по умолчанию тянется без cookie, а консоль за Cloudflare Access, и
@@ -107,24 +107,19 @@
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
-  /* iOS standalone: layout-вьюпорт НЕ сжимается под клавиатуру — вместо этого iOS
-     прокручивает страницу, чтобы показать поле ввода. Итог на телефоне владельца:
-     шапка уезжала за верх экрана, лента лезла под часы, а под композером зияла
-     мёртвая зона. Поэтому приложение прибито к ВИДИМОЙ области (visualViewport):
-     position:fixed + высота --vvh. Тогда прокручивать странице нечего, композер
-     сам садится на клавиатуру, а safe-area-top снова работает. */
+  /* ОТКАЧЕНО 15.07 (0.13.3). Была попытка прибить приложение к visualViewport
+     (position:fixed + --vvh), чтобы вылечить iOS-клавиатуру в standalone. На
+     телефоне владельца это сделало хуже: пропали лента, ввод и сама клавиатура —
+     консоль стала непригодна. Корень не доказан (вероятно, мой принудительный
+     scrollTo(0,0) дрался с фокус-скроллом iOS и сбивал клавиатуру), а проверить
+     нечем: устройства нет, симулятора на хосте нет. Правило: не чинить вслепую
+     второй раз на живом владельце. Вернёмся, когда появится, чем проверять. */
   body {
     background: var(--bg); color: var(--label);
     font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     display: flex; flex-direction: column; overflow: hidden;
-    position: fixed; left: 0; right: 0; top: 0;
-    height: var(--vvh, 100%);
-    /* Нижняя safe-area нужна ради home-индикатора. Но когда выехала клавиатура,
-       индикатор ею и закрыт — оставленный отступ превратился бы в щель над
-       клавиатурой. Поэтому при открытой клавиатуре обнуляем. */
     --safe-b: env(safe-area-inset-bottom);
   }
-  body.kb-open { --safe-b: 0px; }
   #peers, #log { scrollbar-width: thin; overflow-x: hidden; }
   button { font: inherit; }
   /* translucent bars (HIG materials: functional layer only) + honest fallbacks */
@@ -1642,33 +1637,6 @@ function connectFleetEvents() {
     es.addEventListener(kind, () => { scheduleSnapshotRefetch(); loadApprovals(); });
   }
 }
-
-// ── видимая область (iOS-клавиатура в standalone) ────────────────────────────
-// Держим приложение ровно в visualViewport: при открытии клавиатуры её высота
-// уменьшается → композер садится на клавиатуру сам, лента сжимается, а страница
-// не прокручивается (иначе iOS утаскивает шапку за верх и контент лезет под часы).
-(function syncVisualViewport() {
-  const vv = window.visualViewport;
-  if (!vv) return; // старый браузер — остаётся height:100%, как было
-  const apply = () => {
-    document.documentElement.style.setProperty('--vvh', vv.height + 'px');
-    // Высота клавиатуры = сколько layout-вьюпорта не видно снизу.
-    const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-    document.body.classList.toggle('kb-open', kb > 60);
-    // iOS всё равно пытается прокрутить страницу к фокусу — отменяем: размер мы
-    // держим сами, прокручивать нечего.
-    if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
-    // Клавиатура выехала — держим низ ленты в поле зрения.
-    const log = document.getElementById('log');
-    if (log && document.activeElement === document.getElementById('input')) {
-      log.scrollTop = log.scrollHeight;
-    }
-  };
-  vv.addEventListener('resize', apply);
-  vv.addEventListener('scroll', apply);
-  window.addEventListener('orientationchange', () => setTimeout(apply, 100));
-  apply();
-})();
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
