@@ -101,15 +101,16 @@
   .bar { background: var(--bar-bg); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); }
   @supports not (backdrop-filter: blur(1px)) { .bar { background: var(--bg2); } }
   @media (prefers-reduced-transparency: reduce) { .bar { background: var(--bg2); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+  /* Глобальная шапка — узкая полоса (правка владельца: «ест много места»). */
   header {
     display: flex; align-items: center; gap: 10px;
-    padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+    padding: calc(5px + env(safe-area-inset-top)) 14px 5px;
     border-bottom: 1px solid var(--separator);
     flex: none; z-index: 3;
   }
-  header .title { font-weight: 600; font-size: 15px; }
-  header .meta { color: var(--secondary-label); font-size: 12px; margin-left: auto; display: flex; gap: 12px; align-items: center; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--stopped); vertical-align: middle; margin-right: 4px; }
+  header .title { font-weight: 600; font-size: 13px; }
+  header .meta { color: var(--secondary-label); font-size: 11px; margin-left: auto; display: flex; gap: 10px; align-items: center; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--stopped); vertical-align: middle; margin-right: 4px; }
   .dot.on { background: var(--live); }
   main { flex: 1; display: flex; min-height: 0; }
   /* ── sidebar ── */
@@ -142,19 +143,34 @@
   /* ── chat: HIG 2025 under-bar layout — the log scrolls UNDER the translucent
      header/composer (the blur has real content to blur; чеклист п.21) ── */
   #chat { flex: 1; min-width: 0; min-height: 0; position: relative; --head-h: 58px; --comp-h: 70px; }
+  /* Бейдж пира по эталону владельца (telegram): компактная полупрозрачная пилюля
+     с маленьким аватаром и именем, чат течёт под ней. Никаких описаний-простыней. */
   #chatHeader {
     position: absolute; top: 0; left: 0; right: 0; z-index: 2;
-    padding: 10px 16px; border-bottom: 1px solid var(--separator);
-    display: flex; align-items: center; gap: 10px;
+    display: flex; justify-content: center; padding: 8px 12px; pointer-events: none;
   }
-  #back { display: none; background: none; border: none; color: var(--accent); font-size: 22px; cursor: pointer; padding: 0 8px; min-height: 44px; }
-  #chatPeer { font-weight: 600; }
-  #chatPeerDesc { color: var(--secondary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #peerPill {
+    pointer-events: auto; display: inline-flex; align-items: center; gap: 8px;
+    padding: 4px 14px 4px 5px; border-radius: 999px; border: 1px solid var(--separator);
+    max-width: 100%; min-width: 0; box-shadow: 0 1px 6px rgba(0,0,0,.05);
+  }
+  #peerAvatar {
+    width: 24px; height: 24px; border-radius: 50%; flex: none;
+    background: var(--chip-bg); color: var(--secondary-label);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 600; text-transform: uppercase;
+  }
+  #back { display: none; background: none; border: none; color: var(--tint); font-size: 20px; cursor: pointer; padding: 0 2px 0 6px; }
+  #chatPeer { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #log {
     position: absolute; inset: 0; overflow-y: auto;
     padding: calc(var(--head-h) + 12px) 16px calc(var(--comp-h) + 12px);
     display: flex; flex-direction: column; gap: 8px;
   }
+  /* КОРЕНЬ регресса истории: в flex-column со скроллом дети по умолчанию
+     flex-shrink:1 — при переполнении они СЖИМАЮТСЯ вместо прокрутки, ранние
+     сообщения схлопываются и до них не долистать. Дети потока не сжимаются. */
+  #log > * { flex-shrink: 0; }
   #older { align-self: center; background: var(--chip-bg); color: var(--tint); border: none; border-radius: 12px; padding: 5px 14px; cursor: pointer; font-size: 13px; display: none; min-height: 32px; }
   .msg { max-width: 72ch; width: fit-content; padding: 8px 12px; border-radius: 16px; white-space: pre-wrap; word-break: break-word; }
   @media (prefers-reduced-motion: no-preference) {
@@ -163,6 +179,7 @@
   }
   .msg.in  { align-self: flex-start; background: var(--in-bubble); color: var(--in-bubble-text); border-bottom-left-radius: 5px; }
   .msg.out { align-self: flex-end; background: var(--out-bubble); color: var(--out-bubble-text); border-bottom-right-radius: 5px; }
+  .msg.pending { opacity: .55; }
   .msg .mmeta { display: block; font-size: 11px; margin-top: 5px; opacity: .75; }
   .msg.in .mmeta { color: var(--secondary-label); opacity: 1; }
   .msg .mtopic { font-weight: 600; }
@@ -183,17 +200,28 @@
   .att a.dl { color: inherit; text-decoration: none; font-size: 15px; padding: 2px 6px; }
   .msg.in .att a.dl { color: var(--accent); }
   /* ── composer ── */
+  /* Композер-«остров» (правка владельца): компактная скруглённая полупрозрачная
+     вставка, чат течёт под ней; мягкий градиент-подложка вместо жёсткой линии. */
   #composerWrap {
     position: absolute; bottom: 0; left: 0; right: 0; z-index: 2;
-    border-top: 1px solid var(--separator);
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  }
+  #composerWrap::before {
+    content: ''; position: absolute; left: 0; right: 0; bottom: 0; top: -18px;
+    background: linear-gradient(to bottom, transparent, var(--bg) 70%);
+    pointer-events: none; z-index: -1;
+  }
+  #island {
+    border-radius: 22px; border: 1px solid var(--separator); padding: 3px 5px;
+    max-width: 76ch; margin: 0 auto; box-shadow: 0 2px 10px rgba(0,0,0,.05);
   }
   #sendError { color: var(--stopped); font-size: 12px; padding: 0 4px 6px; display: none; white-space: pre-wrap; }
   #chips { display: none; flex-wrap: wrap; gap: 6px; padding: 0 2px 8px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--chip-bg); border-radius: 12px; padding: 4px 10px; font-size: 12px; max-width: 260px; }
   .chip .cname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chip button { background: none; border: none; color: var(--secondary-label); cursor: pointer; font-size: 14px; padding: 0 2px; }
-  #composer { display: flex; gap: 8px; align-items: flex-end; }
+  /* align-items: center — стрелка и иконки ровно по оси поля (правка владельца). */
+  #composer { display: flex; gap: 4px; align-items: center; }
   /* Композер в духе ChatGPT-эталона: тонкие монохромные иконки в спокойном тоне,
      акцент — только на круглой кнопке-стрелке отправки, когда есть что слать. */
   .iconbtn {
@@ -204,8 +232,8 @@
   .iconbtn svg { width: 21px; height: 21px; display: block; }
   .iconbtn:hover { background: var(--chip-bg); color: var(--label); }
   #cmdBtn { font: 600 17px/1 ui-monospace, "SF Mono", Menlo, monospace; }
-  .themebtn { min-width: 30px; min-height: 30px; color: var(--secondary-label); }
-  .themebtn svg { width: 17px; height: 17px; }
+  .themebtn { min-width: 26px; min-height: 26px; color: var(--secondary-label); }
+  .themebtn svg { width: 15px; height: 15px; }
   .themebtn:hover { color: var(--label); }
   body.novoice #micBtn, body.novoice .spk { display: none; }
   #recBar {
@@ -230,11 +258,10 @@
   .spk:hover { opacity: 1; }
   .chip button { min-width: 28px; min-height: 24px; }
   #input {
-    flex: 1; resize: none; max-height: 160px; padding: 9px 14px; border-radius: 18px;
-    border: 1px solid var(--separator); background: var(--bg); color: var(--label);
+    flex: 1; resize: none; max-height: 160px; padding: 8px 6px;
+    border: none; background: transparent; color: var(--label);
     outline: none; font: inherit;
   }
-  #input:focus { border-color: var(--secondary-label); }
   .sendbtn {
     flex: none; width: 34px; height: 34px; border-radius: 50%; border: none; padding: 0;
     display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
@@ -337,18 +364,19 @@
     <div id="peers"></div>
   </div>
   <div id="chat">
-    <div id="chatHeader" class="bar">
-      <button id="back" title="back">‹</button>
-      <div style="min-width:0">
-        <div id="chatPeer">—</div>
-        <div id="chatPeerDesc"></div>
+    <div id="chatHeader">
+      <div id="peerPill" class="bar">
+        <button id="back" title="back">‹</button>
+        <span id="peerAvatar"></span>
+        <span id="chatPeer">—</span>
       </div>
     </div>
     <div id="log"><div id="empty">select a peer to chat</div></div>
     <div id="dropOverlay">drop files to attach</div>
-    <div id="composerWrap" class="bar">
+    <div id="composerWrap">
       <div id="slashMenu"></div>
       <div id="sendError"></div>
+      <div id="island" class="bar">
       <div id="chips"></div>
       <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>
       <div id="composer">
@@ -357,6 +385,7 @@
         <textarea id="input" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
         <button id="micBtn" class="iconbtn" title="voice message" aria-label="voice message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg></button>
         <button id="sendBtn" class="sendbtn" title="send" aria-label="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5.5"/><polyline points="6.5 11 12 5.5 17.5 11"/></svg></button>
+      </div>
       </div>
       <input id="fileInput" type="file" multiple hidden>
     </div>
@@ -381,6 +410,7 @@ const state = {
   slashIndex: 0,
   activitySummary: Object.create(null),   // peer -> {busy, tool, label, since}
   lastMsgId: 0,                           // newest message id seen (SSE replay anchor)
+  pending: [],                            // оптимистично отрисованные свои сообщения
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -594,15 +624,25 @@ function typewrite(el, text) {
   requestAnimationFrame(frame);
 }
 
+// Оптимистичный пузырь: показывается СРАЗУ по Enter, до вердикта демона; исчезает,
+// когда та же реплика прилетает записанной через SSE (reconcilePending).
+function renderPending(p) {
+  const atts = p.files ? '<span class="matt">📎 ' + p.files + ' файл(ов)</span>' : '';
+  return '<div class="msg out pending">' + esc(p.text) + atts +
+    '<span class="mmeta">отправляется…</span></div>';
+}
+
 function renderLog(keepScroll) {
   const log = $('log');
   if (!state.selected) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
   const rows = state.messages.filter(m => m.peer === state.selected);
+  const pend = state.pending.filter(p => p.peer === state.selected);
   const older = !state.noOlder[state.selected] && rows.length
     ? '<button id="older">load older</button>' : '';
   log.innerHTML = older + (rows.length
     ? rows.map(m => renderMessage(m, false)).join('')
-    : '<div class="sysnote">no messages with ' + esc(state.selected) + ' yet</div>');
+    : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(state.selected) + ' yet</div>'))
+    + pend.map(renderPending).join('');
   const olderBtn = document.getElementById('older');
   if (olderBtn) { olderBtn.style.display = 'inline-block'; olderBtn.addEventListener('click', loadOlder); }
   if (!keepScroll) log.scrollTop = log.scrollHeight;
@@ -611,10 +651,18 @@ function renderLog(keepScroll) {
 }
 
 function renderChatHeader() {
-  if (!state.selected) { $('chatPeer').textContent = '—'; $('chatPeerDesc').textContent = ''; return; }
-  const p = state.peers.find(x => x.personality === state.selected);
+  const pill = $('peerPill');
+  if (!state.selected) {
+    $('chatPeer').textContent = '—';
+    $('peerAvatar').textContent = '';
+    pill.style.visibility = 'hidden';
+    return;
+  }
+  pill.style.visibility = 'visible';
   $('chatPeer').textContent = state.selected;
-  $('chatPeerDesc').textContent = p ? (p.description || '') : '';
+  $('peerAvatar').textContent = state.selected.charAt(0);
+  const p = state.peers.find(x => x.personality === state.selected);
+  pill.title = p && p.description ? p.description : state.selected; // описание — в подсказку, не в полосу
 }
 
 async function loadPeerCommands(peer) {
@@ -636,10 +684,25 @@ function selectPeer(name) {
   $('input').focus();
 }
 
+// Своё сообщение вернулось записанным — снимаем соответствующий pending-пузырь.
+// Совпадение по тексту, иначе (алиас раскрылся на сервере / системная заметка
+// слеш-команды) — самый старый pending этого пира.
+function reconcilePending(m) {
+  if (m.dir !== 'out') return false;
+  let i = state.pending.findIndex(p => p.peer === m.peer && p.text === m.text);
+  if (i < 0) i = state.pending.findIndex(p => p.peer === m.peer);
+  if (i < 0) return false;
+  state.pending.splice(i, 1);
+  return true;
+}
+
 function appendLive(m) {
   if (state.msgIds.has(m.id)) return;
   state.msgIds.add(m.id);
   state.messages.push(m);
+  if (m.id > state.lastMsgId) state.lastMsgId = m.id; // якорь SSE-replay не отстаёт
+  const reconciled = reconcilePending(m);
+  if (reconciled && m.peer === state.selected) { renderLog(); return; }
   if (m.dir === 'in' && m.kind !== 'system' && m.peer !== state.selected) {
     state.unread[m.peer] = (state.unread[m.peer] || 0) + 1;
     renderPeers();
@@ -921,35 +984,57 @@ async function sendCurrent() {
   const input = $('input');
   const text = input.value.trim();
   if (!text && !state.pendingFiles.length) return;
+  const peer = state.selected;
+  const files = state.pendingFiles;
   state.sending = true;
   $('sendBtn').disabled = true;
   showSendError('');
+
+  // Мгновенный отклик (правка владельца): пузырь появляется СРАЗУ по Enter, не ждёт
+  // вердикта демона (~секунды). Поле чистим тут же — как в любом мессенджере.
+  const pending = { peer, text, files: files.length, at: Date.now() };
+  state.pending.push(pending);
+  input.value = '';
+  state.pendingFiles = [];
+  renderChips();
+  autosize();
+  hideSlashMenu();
+  updateSendState();
+  if (peer === state.selected) renderLog();
+
+  const dropPending = () => {
+    const i = state.pending.indexOf(pending);
+    if (i >= 0) state.pending.splice(i, 1);
+    if (peer === state.selected) renderLog();
+  };
+
   try {
     let res;
-    if (state.pendingFiles.length) {
+    if (files.length) {
       const form = new FormData();
-      form.append('peer', state.selected);
+      form.append('peer', peer);
       form.append('message', text);
-      for (const f of state.pendingFiles) form.append('files', f, f.name);
+      for (const f of files) form.append('files', f, f.name);
       res = await fetchJson('/api/send', { method: 'POST', body: form });
     } else {
       res = await fetchJson('/api/send', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ peer: state.selected, message: text }),
+        body: JSON.stringify({ peer, message: text }),
       });
     }
-    if (res.status === 200 && res.body.ok) {
-      input.value = '';
-      state.pendingFiles = [];
-      renderChips();
-      autosize();
-      hideSlashMenu();
-      // The recorded message arrives back through /api/stream — single source of truth.
-    } else {
+    if (!(res.status === 200 && res.body.ok)) {
+      // Честная неудача: фантомного сообщения не оставляем — пузырь снимаем,
+      // текст возвращаем в поле, причину показываем.
+      dropPending();
+      if (!input.value.trim()) { input.value = text; autosize(); updateSendState(); }
       showSendError(res.body.error || ('send failed (' + res.status + ')'));
     }
+    // Успех: записанное сообщение придёт через /api/stream и снимет pending
+    // (reconcilePending) — единственный источник истины остаётся серверным.
   } catch (err) {
+    dropPending();
+    if (!input.value.trim()) { input.value = text; autosize(); updateSendState(); }
     showSendError('send failed: ' + err);
   } finally {
     state.sending = false;
