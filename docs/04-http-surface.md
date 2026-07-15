@@ -19,8 +19,33 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/voice/health` | GET | voice provider discovery verdict |
 | `/api/voice/tts` | POST | `{ text, lang?, voice? }` → Ogg/Opus bytes (voice-connect `/v1/audio/speech`) |
 | `/api/voice/stt` | POST | multipart `file` → `{ ok, text }` (voice-connect `/v1/audio/transcriptions`) |
+| `/api/approvals` | GET | pending approval queue (pass-through of daemon `GET /fleet/v1/approvals`) |
+| `/api/approvals/<id>` | GET | one request incl. the full verbatim `content` |
+| `/api/approvals/<id>/(approve\|deny)` | POST | `{reason?}` → the owner's decision, stamped with the console as approver |
 | `/api/fleet/snapshot` | GET | pass-through of daemon `GET /fleet/v1/snapshot` |
 | `/api/fleet/events` | GET | SSE pass-through of daemon `GET /fleet/v1/events?replay=N` |
+
+## Approvals (docs/17-approval)
+
+The console is one more FACE of the daemon's approval broker — it does not own the
+queue and deliberately keeps no copy of it. Consequences, all inherited from the core:
+
+- **Cross-surface is free.** The broker is the single source of truth: a decision from
+  any face (Telegram buttons, tray, CLI, this console) resolves the request
+  everywhere. A double answer is therefore harmless — the second lands on a resolved
+  id, the daemon refuses it, and the console reports "decided on another surface" and
+  re-reads the queue. There is no local "double-answer lock" by design.
+- **Fail-safe is the core's.** Every failure direction is deny; the broker
+  default-denies after 300 s, so the console shows a live countdown.
+- **Audit.** Decisions carry `approver: "<owner> (web console)"` so `approvals.log`
+  attributes the source. Note: the broker's own `via` enum has no `web` value yet, so
+  a console decision is logged as `via=cli by="<owner> (web console)"` — the source is
+  recoverable from `by`, but `via` is imprecise until the core adds the face.
+- **Live**: the `approval-request` / `approval-resolved` SSE kinds already arrive on
+  `/api/fleet/events`; the client re-reads the queue on them (the event carries no
+  `content` — the full action lives in the queue).
+- Decision outcomes follow the same edge-proof rule as `/api/send`: `200 {ok:false,
+  error}` instead of a 5xx.
 
 ## Activity stream (веха 2)
 
