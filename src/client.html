@@ -422,7 +422,15 @@ async function fetchJson(path, opts) {
   const res = await fetch(path, opts);
   const text = await res.text();
   let body = null;
-  try { body = JSON.parse(text); } catch { body = { error: text }; }
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Не-JSON ответ = тело пришло НЕ от нашего сервера (страница ошибки edge'а
+    // туннеля и т.п.). Сырой HTML в интерфейс не вываливаем — короткий честный
+    // текст + статус; полное тело оставляем в консоли браузера для разбора.
+    console.warn('non-JSON response', path, res.status, text.slice(0, 500));
+    body = { error: 'сервер вернул не-JSON ответ (HTTP ' + res.status + ') — подробности в консоли браузера' };
+  }
   return { status: res.status, body };
 }
 

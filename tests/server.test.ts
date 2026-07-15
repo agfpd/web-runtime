@@ -110,7 +110,12 @@ describe('console HTTP surface', () => {
     expect(list.messages.some(m => m.text === 'привет')).toBe(true)
   })
 
-  test('POST /api/send surfaces a delivery failure as 502 and records nothing', async () => {
+  // Отказ доставки — ОЖИДАЕМЫЙ бизнес-исход, не отказ шлюза: отдаём 200 + ok:false.
+  // 5xx здесь семантически неверен И небезопасен: его тело принадлежит edge'у
+  // (Cloudflare подменяет его своей HTML-страницей — наблюдалось живьём), из-за
+  // чего честная причина от демона не долетала до владельца. Клиент ключуется на
+  // body.ok, не на статусе. Ничего не записывается — фантомов нет.
+  test('POST /api/send surfaces a delivery failure as 200+ok:false (edge-proof) and records nothing', async () => {
     const before = hub.list().length
     verdict = { ok: false, detail: 'not delivered: peer offline' }
     const res = await fetch(`${base}/api/send`, {
@@ -118,11 +123,26 @@ describe('console HTTP surface', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ peer: 'boris', message: 'потеряется?' }),
     })
-    expect(res.status).toBe(502)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('application/json')
     const body = (await res.json()) as { ok: boolean; error: string }
     expect(body.ok).toBe(false)
     expect(body.error).toContain('offline')
     expect(hub.list().length).toBe(before)
+    verdict = { ok: true }
+  })
+
+  test('no user-facing outcome of /api/send is a 5xx (edge would replace the body)', async () => {
+    verdict = { ok: false, detail: 'not delivered: "voice-notifier" (claude) is stopped' }
+    const res = await fetch(`${base}/api/send`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ peer: 'voice-notifier', message: 'тест отката' }),
+    })
+    expect(res.status).toBeLessThan(500)
+    const body = (await res.json()) as { ok: boolean; error: string }
+    expect(body.ok).toBe(false)
+    expect(body.error).toContain('stopped')
     verdict = { ok: true }
   })
 

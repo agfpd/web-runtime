@@ -110,9 +110,18 @@ ring backs SSE fan-out; queries go to the store.
 
 - `POST /api/send` → `200 { ok: true, message }` | `200 { ok, command, message }`
   (slash command; `ok` mirrors the daemon verdict) | `400` (validation) |
-  `502 { ok: false, error }` (honest delivery failure, verbatim daemon reason).
-- Fleet proxies degrade with `502 { error }` when the daemon is not discoverable or
-  unreachable — the panel shows the daemon as down rather than pretending.
+  **`200 { ok: false, error }`** (honest delivery/upload failure, verbatim daemon
+  reason). Clients MUST key on `body.ok`, never on the status code.
+- **No user-facing outcome of `/api/send` is a 5xx — deliberately.** Two reasons:
+  a stopped/unreachable peer is an *expected business outcome* of a well-formed
+  request, not a gateway failure; and the body of a 5xx belongs to the edge — a
+  fronting CDN (Cloudflare) replaces it with its own HTML error page, so the honest
+  daemon reason never reaches the owner (observed live through the tunnel). Failures
+  stay honest in the payload and are recorded in the structured log.
+- Fleet proxies pass the daemon's own status through and degrade with `502 { error }`
+  when the daemon is not discoverable — the panel shows the daemon as down rather
+  than pretending. The client tolerates a non-JSON body there (edge page) by falling
+  back to a generic message instead of rendering raw markup.
 
 ## SSE conventions
 

@@ -526,7 +526,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             try {
               setActivityEnabled(peer, command.arg === 'on', env)
             } catch (err) {
-              return json(500, { ok: false, error: `activity toggle failed: ${err instanceof Error ? err.message : String(err)}` })
+              return json(200, { ok: false, error: `activity toggle failed: ${err instanceof Error ? err.message : String(err)}` })
             }
             const recorded = recordSystem(peer, `/activity — turned ${command.arg} for ${peer}`)
             return json(200, { ok: true, command: 'activity', message: recorded })
@@ -551,7 +551,9 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             attachments.push(saved.path)
             attachmentNames.push(saved.name)
           } catch (err) {
-            return json(500, { ok: false, error: `upload failed: ${err instanceof Error ? err.message : String(err)}` })
+            // Тот же контракт, что и у отказа доставки: исход, который владелец
+            // ДОЛЖЕН прочитать, не отдаём 5xx — его тело подменит edge.
+            return json(200, { ok: false, error: `upload failed: ${err instanceof Error ? err.message : String(err)}` })
           }
         }
 
@@ -559,7 +561,14 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const verdict = await opts.send(peer, message, topic, attachments.length ? attachments : undefined)
         if (!verdict.ok) {
           log('send.failed', { peer, reason: verdict.detail ?? 'delivery failed' })
-          return json(502, { ok: false, error: verdict.detail ?? 'delivery failed' })
+          // 200 + ok:false, НЕ 5xx. Две причины, обе принципиальные:
+          //  • Семантика: «пир остановлен / не разбудился» — ОЖИДАЕМЫЙ бизнес-исход
+          //    запроса, а не отказ шлюза. Запрос обработан, вердикт отрицательный.
+          //  • Транспорт: тело 5xx принадлежит edge'у — Cloudflare подменяет его
+          //    своей HTML-страницей, и честная причина от демона до владельца НЕ
+          //    долетает (наблюдалось живьём: в UI приходила CF-страница 502).
+          // Клиент ключуется на body.ok, а не на статусе — контракт не меняется.
+          return json(200, { ok: false, error: verdict.detail ?? 'delivery failed' })
         }
         const recorded = opts.hub.record({
           ts: new Date().toISOString(),
