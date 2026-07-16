@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { MessageHub, fileExtension, mediaKind, startConsoleServer } from '../src/server.ts'
-import { HistoryStore, TurnStore, type StoredTurn } from '../src/history.ts'
+import { HistoryStore, TurnStore, type StoredTurn , type StoredToolStep} from '../src/history.ts'
 import {
   CONTROL_COMMANDS,
   expandAlias,
@@ -436,7 +436,7 @@ describe('GET /api/turns — история ходов переживает пе
       const scoped = await fetch(`http://127.0.0.1:${srv.port}/api/turns?peer=boris&scope=sessions`)
         .then(r => r.json() as Promise<{ turns: StoredTurn[] }>)
       expect(scoped.turns.map(t => t.id)).toEqual(['boris:9000']) // старый отсечён
-      expect(scoped.turns[0].steps[0].output).toBe('ok') // тела шагов доезжают
+      expect((scoped.turns[0].steps[0] as StoredToolStep).output).toBe('ok') // тела шагов доезжают
       const all = await fetch(`http://127.0.0.1:${srv.port}/api/turns?peer=boris`)
         .then(r => r.json() as Promise<{ turns: StoredTurn[] }>)
       expect(all.turns.map(t => t.id)).toEqual(['boris:1000', 'boris:9000']) // без scope — всё

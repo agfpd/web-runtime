@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { HistoryStore, TurnStore, historyFilePath, isOwnConsoleEnvelope, trimTurnBodies, turnsFilePath, type StoredTurn } from '../src/history.ts'
+import { HistoryStore, TurnStore, historyFilePath, isOwnConsoleEnvelope, trimTurnBodies, turnsFilePath, type StoredToolStep, type StoredTurn } from '../src/history.ts'
 import { MessageHub, type ConsoleMessage } from '../src/server.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-history-'))
@@ -97,7 +97,7 @@ describe('TurnStore', () => {
     const b = new TurnStore(file)
     expect(b.load()).toBe(3)
     expect(b.query({ peer: 'boris' }).map(t => t.id)).toEqual(['boris:1', 'boris:2'])
-    expect(b.query({ peer: 'boris' })[0].steps[0].output).toBe('ok') // тела шагов целы
+    expect((b.query({ peer: 'boris' })[0].steps[0] as StoredToolStep).output).toBe('ok') // тела шагов целы
     expect(statSync(file).mode & 0o777).toBe(0o600)
   })
 
@@ -125,11 +125,11 @@ describe('TurnStore', () => {
     const trimmed = trimTurnBodies(big, 1000)
     expect(trimmed.bodiesTrimmed).toBe(true)
     expect(trimmed.steps.length).toBe(4) // шаги на месте — режем только тела
-    expect(trimmed.steps.map(s => s.tool)).toEqual(['Read', 'Read', 'Read', 'Read'])
-    const total = trimmed.steps.reduce((n, s) => n + (s.input?.length ?? 0) + (s.output?.length ?? 0), 0)
+    expect(trimmed.steps.map(s => (s as StoredToolStep).tool)).toEqual(['Read', 'Read', 'Read', 'Read'])
+    const total = trimmed.steps.reduce((n, s) => n + ((s as StoredToolStep).input?.length ?? 0) + ((s as StoredToolStep).output?.length ?? 0), 0)
     expect(total).toBeLessThanOrEqual(1000)
-    expect(trimmed.steps[3].output).toBe('y'.repeat(400)) // свежие тела сохраняются
-    expect(trimmed.steps[0].input).toBeUndefined() // старые — сбрасываются первыми
+    expect((trimmed.steps[3] as StoredToolStep).output).toBe('y'.repeat(400)) // свежие тела сохраняются
+    expect((trimmed.steps[0] as StoredToolStep).input).toBeUndefined() // старые — сбрасываются первыми
   })
 
   test('ход в бюджете не трогается', () => {

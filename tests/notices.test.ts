@@ -96,12 +96,12 @@ describe('пуш о немом пире — обязанность §4.2 (не �
   const origBroadcast = dispatcher.broadcast.bind(dispatcher)
   dispatcher.broadcast = async m => { last = m as any; return origBroadcast(m) }
 
-  test('НЕТ resetsAtMs → «время сброса неизвестно», а не выдуманный срок', async () => {
+  test('НЕТ resetsAtMs → «reset time unknown», а не выдуманный срок', async () => {
     await dispatcher.onNotice(REAL_CLAUDE_NOTICE)
-    expect(last!.title).toBe('iapeer · claude онемел ×3')
+    expect(last!.title).toBe('iapeer · claude went silent ×3')
     expect(last!.body).toContain('rate_limit')
     expect(last!.body).toContain('Fable 5')
-    expect(last!.body).toContain('время сброса неизвестно')
+    expect(last!.body).toContain('reset time unknown')
     // ни одного часа/процента из статуслайна — это ДРУГОЙ лимит
     expect(last!.body).not.toMatch(/\d+\s*[чh]/)
     expect(last!.body).not.toContain('%')
@@ -110,9 +110,9 @@ describe('пуш о немом пире — обязанность §4.2 (не �
   test('ЕСТЬ resetsAtMs (codex) → показываем настоящее время', async () => {
     const at = Date.UTC(2026, 6, 15, 22, 30)
     await dispatcher.onNotice({ ...REAL_CLAUDE_NOTICE, personality: 'linus', runtime: 'codex', model: undefined, resetsAtMs: at, count: 1 })
-    expect(last!.title).toBe('linus · codex онемел') // count=1 → без ×N
-    expect(last!.body).toContain('сброс в')
-    expect(last!.body).not.toContain('неизвестно')
+    expect(last!.title).toBe('linus · codex went silent') // count=1 → без ×N
+    expect(last!.body).toContain('resets at')
+    expect(last!.body).not.toContain('unknown')
   })
 
   test('тело пуша НЕ несёт сырой отказ рантайма (инвариант контура)', async () => {

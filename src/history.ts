@@ -133,7 +133,10 @@ export class HistoryStore {
 // Тела шагов уже ограничены капом события (32КБ); дополнительно ограничиваем
 // СУММУ тел на ход, чтобы одна строка JSONL не разрослась в мегабайты.
 
-export interface StoredStep {
+/** Шаг-инструмент. `kind` отсутствует у записей ДО 0.16.0 — читаем их как 'tool'
+ *  (durable-формат обязан переживать смену схемы: на диске лежит история). */
+export interface StoredToolStep {
+  kind?: 'tool'
   tool: string
   label?: string
   input?: string
@@ -141,6 +144,21 @@ export interface StoredStep {
   output?: string
   outputTruncated?: boolean
   isError?: boolean
+}
+
+/** Реплика агента между инструментами — «комментарий» в терминах владельца.
+ *  Прежде движок их ронял (решение «только действия», 15.07), и ход без тулов
+ *  выглядел пустым блоком: работа была, а что сказано — нигде. */
+export interface StoredComment {
+  kind: 'text'
+  text: string
+  textTruncated?: boolean
+}
+
+export type StoredStep = StoredToolStep | StoredComment
+
+export function isComment(s: StoredStep): s is StoredComment {
+  return s.kind === 'text'
 }
 
 /** Входящий IAP-конверт, породивший ход — ПРИЧИНА работы (шаги показывают ЧТО пир
@@ -200,13 +218,18 @@ export const TURNS_MEMORY_MAX = 2000
 
 /** Ужать ход до бюджета: тела режем с САМЫХ СТАРЫХ шагов — свежие интереснее. */
 export function trimTurnBodies(turn: StoredTurn, budget = TURN_BODIES_BUDGET): StoredTurn {
+  const size = (s: StoredStep): number =>
+    isComment(s) ? 0 : (s.input?.length ?? 0) + (s.output?.length ?? 0)
   let total = 0
-  for (const s of turn.steps) total += (s.input?.length ?? 0) + (s.output?.length ?? 0)
+  for (const s of turn.steps) total += size(s)
   if (total <= budget) return turn
-  const steps = turn.steps.map(s => ({ ...s }))
+  const steps: StoredStep[] = turn.steps.map(s => ({ ...s }))
   for (const s of steps) {
     if (total <= budget) break
-    total -= (s.input?.length ?? 0) + (s.output?.length ?? 0)
+    // Реплики агента не режем: они малы и это ЕДИНСТВЕННОЕ место, где сказанное
+    // сохраняется — в отличие от тел тулов, восстановимых из транскрипта.
+    if (isComment(s)) continue
+    total -= size(s)
     delete s.input
     delete s.output
     delete s.inputTruncated

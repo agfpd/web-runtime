@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, utimesSy
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { ActivityEngine, backfillCurrentTurn } from '../src/activity.ts'
-import type { StoredTurn } from '../src/history.ts'
+import type { StoredToolStep, StoredTurn } from '../src/history.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-turnrec-'))
 const root = join(tmp, '.iapeer')
@@ -79,11 +79,11 @@ describe('ActivityEngine → onTurnComplete (проводка записи хо�
       expect(turn.afterId).toBe(42) // якорь в хронологии ленты
       expect(turn.id).toBe(`tester:${turn.startedAt}`)
       expect(turn.durationMs).toBeGreaterThan(0)
-      expect(turn.steps.map(s => s.tool)).toEqual(['Bash', 'Read'])
-      expect(turn.steps[0].label).toBe('Run tests')
-      expect(turn.steps[0].input).toContain('bun test') // полные аргументы
-      expect(turn.steps[0].output).toBe('93 pass 0 fail') // и результат
-      expect(turn.steps[1].label).toBe('client.html')
+      expect(turn.steps.map(s => (s as StoredToolStep).tool)).toEqual(['Bash', 'Read'])
+      expect((turn.steps[0] as StoredToolStep).label).toBe('Run tests')
+      expect((turn.steps[0] as StoredToolStep).input).toContain('bun test') // полные аргументы
+      expect((turn.steps[0] as StoredToolStep).output).toBe('93 pass 0 fail') // и результат
+      expect((turn.steps[1] as StoredToolStep).label).toBe('client.html')
     } finally {
       engine.stop()
     }
@@ -182,4 +182,75 @@ describe('backfillCurrentTurn — подключились посреди ход
   test('нет транскрипта — добор молчит, не бросает', () => {
     expect(backfillCurrentTurn(join(tmp, 'нет-такого.jsonl'), 'codex')).toEqual([])
   })
+})
+
+// ── реплики агента в ходе («комментарии» владельца) ───────────────────────────
+// Прежде движок их ронял («только действия», 15.07) — и ход без тулов выглядел
+// пустым блоком: работа была, а что сказано — нигде. Владелец 16.07 это отменил.
+describe('ActivityEngine → реплики агента', () => {
+  const textLine = (text: string) =>
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } }) + '\n'
+
+  test('реплики попадают в ход НА СВОЁ МЕСТО и не считаются шагами', async () => {
+    setup()
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({
+      env: { ...env, HOME: home } as NodeJS.ProcessEnv,
+      listPeers: () => ['tester'],
+      lastMessageId: () => 7,
+      onTurnComplete: t => recorded.push(t),
+    })
+    try {
+      touch(paneLog, 0)
+      const unsub = engine.subscribe('tester', () => {})
+      await sleep(700)
+      // порядок: сказал → сделал → сказал
+      appendFileSync(transcript, textLine('Сейчас гляну логи.'))
+      appendFileSync(transcript, toolLine('t1', 'Bash', { command: 'ls', description: 'list' }))
+      appendFileSync(transcript, resultLine('t1', 'ok'))
+      appendFileSync(transcript, textLine('Готово.'))
+      touch(paneLog, 0)
+      await sleep(700)
+      touch(paneLog, 6000)
+      await sleep(1200)
+      unsub()
+
+      expect(recorded.length).toBe(1)
+      const turn = recorded[0]
+      // последовательность СОХРАНЕНА: реплика — часть ленты хода, а не сноска
+      expect(turn.steps.map(s => (s.kind === 'text' ? `«${s.text}»` : (s as StoredToolStep).tool)))
+        .toEqual(['«Сейчас гляну логи.»', 'Bash', '«Готово.»'])
+      // «N steps» — это ДЕЙСТВИЯ: реплики в счётчик не идут
+      expect(turn.steps.filter(s => s.kind !== 'text').length).toBe(1)
+      expect((turn.steps[1] as StoredToolStep).output).toBe('ok')
+    } finally {
+      engine.stop()
+    }
+  }, 15000)
+
+  test('ход ТОЛЬКО из реплики записывается (прежде — пустой блок, ничего не видно)', async () => {
+    setup()
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({
+      env: { ...env, HOME: home } as NodeJS.ProcessEnv,
+      listPeers: () => ['tester'],
+      lastMessageId: () => 7,
+      onTurnComplete: t => recorded.push(t),
+    })
+    try {
+      touch(paneLog, 0)
+      const unsub = engine.subscribe('tester', () => {})
+      await sleep(700)
+      appendFileSync(transcript, textLine('Отвечаю без инструментов.'))
+      touch(paneLog, 0)
+      await sleep(700)
+      touch(paneLog, 6000)
+      await sleep(1200)
+      unsub()
+      expect(recorded.length).toBe(1) // ход БЕЗ тулов больше не теряется
+      expect(recorded[0].steps).toEqual([{ kind: 'text', text: 'Отвечаю без инструментов.' }])
+    } finally {
+      engine.stop()
+    }
+  }, 15000)
 })

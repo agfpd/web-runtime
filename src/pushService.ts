@@ -181,8 +181,8 @@ export class PushDispatcher {
     const body = m.text?.trim()
       ? previewText(m.text)
       : m.attachments?.length
-        ? `вложение (${m.attachments.length})`
-        : 'сообщение'
+        ? `attachment (${m.attachments.length})`
+        : 'message'
     await this.broadcast({
       title: m.peer,
       body,
@@ -210,17 +210,17 @@ export class PushDispatcher {
     const settings = readPushSettings(this.env)
     if (settings.enabled === false) return
     if (!this.opts.store.size()) return
-    const who = n.personality ?? 'пир'
+    const who = n.personality ?? 'peer'
     const rt = n.runtime ? ` · ${n.runtime}` : ''
     const times = (n.count ?? 1) > 1 ? ` ×${n.count}` : ''
     const model = n.model ? ` (${n.model})` : ''
     const reset =
       typeof n.resetsAtMs === 'number'
-        ? `сброс в ${new Date(n.resetsAtMs).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
-        : 'время сброса неизвестно'
+        ? `resets at ${new Date(n.resetsAtMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+        : 'reset time unknown'
     await this.broadcast({
-      title: `${who}${rt} онемел${times}`,
-      body: `${n.errorType ?? 'ошибка API'}${model} — ${reset}`,
+      title: `${who}${rt} went silent${times}`,
+      body: `${n.errorType ?? 'API error'}${model} — ${reset}`,
       url: '/',
       // Ключ по сути события, а не по id: id не переживает рестарт демона (док 19
       // §4, обязанность 5), а повторный баннер должен вытеснять прежний.
@@ -234,11 +234,11 @@ export class PushDispatcher {
     const settings = readPushSettings(this.env)
     if (settings.enabled === false) return // аппрувы игнорируют пер-пир мьют, но не глобальный
     if (!this.opts.store.size()) return
-    const who = a.personality ?? 'пир'
-    const what = a.tool ? `${a.kind ?? 'действие'}: ${a.tool}` : (a.kind ?? 'действие')
+    const who = a.personality ?? 'peer'
+    const what = a.tool ? `${a.kind ?? 'action'}: ${a.tool}` : (a.kind ?? 'action')
     await this.broadcast({
-      title: `${who} просит подтверждение`,
-      body: `${what} — откройте консоль, чтобы решить`,
+      title: `${who} needs approval`,
+      body: `${what} — open the console to decide`,
       url: '/',
       // Тот же tag на заявку: повторный пуш вытеснит старый баннер, а не удвоит.
       tag: `apv-${a.id}`,

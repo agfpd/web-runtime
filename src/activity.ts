@@ -27,7 +27,7 @@ import { NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { extractIapEnvelopes, parseIapEnvelope, type IapEnvelope } from './envelope.ts'
 import { isOwnConsoleEnvelope } from './history.ts'
-import type { StoredInbound, StoredStep, StoredTurn } from './history.ts'
+import type { StoredInbound, StoredStep, StoredToolStep, StoredTurn } from './history.ts'
 
 // ── tunables (env-overridable, web-namespaced) ─────────────────────────────────
 
@@ -806,7 +806,9 @@ interface Watcher {
   /** Собираемый ход (правка владельца: история ходов переживает перезагрузку) —
    *  движок на сервере единственный, кто видит ход целиком, он же его и пишет. */
   turnSteps: StoredStep[]
-  turnByCall: Map<string, StoredStep>
+  /** Только шаги-инструменты: результат прилетает по callId и дописывается в них.
+   *  Реплики агента callId не имеют и сюда не попадают. */
+  turnByCall: Map<string, StoredToolStep>
   /** Якорь хода: id сообщения консоли, на которое он отвечает. */
   turnAfterId: number
   /** Своё сообщение ещё не записано (гонка verdict/turn-start) — переякорим. */
@@ -969,9 +971,18 @@ export class ActivityEngine {
   /** Накопить событие в собираемый ход (шаги/тела/токены) — общий путь для живого
    *  тика и для добора шагов при подключении посреди хода. */
   private absorbStep(watcher: Watcher, raw: RawEvent): void {
+    // Реплика агента — часть хода наравне с тулами и встаёт на СВОЁ место в
+    // последовательности. В счётчик «N steps» не идёт: шаги — это действия.
+    if (raw.kind === 'text') {
+      watcher.turnSteps.push({
+        kind: 'text',
+        text: raw.text,
+        ...(raw.textTruncated ? { textTruncated: true } : {}),
+      })
+    }
     if (raw.kind === 'tool') {
       watcher.steps++
-      const step: StoredStep = { tool: raw.tool }
+      const step: StoredToolStep = { tool: raw.tool }
       if (raw.label !== undefined) step.label = raw.label
       if (raw.input !== undefined) {
         step.input = raw.input
@@ -1088,7 +1099,6 @@ export class ActivityEngine {
       if (watcher.attachedMidTurn && path) {
         watcher.attachedMidTurn = false
         for (const raw of backfillCurrentTurn(path, watcher.runtime)) {
-          if (raw.kind === 'text') continue
           this.absorbStep(watcher, raw)
           this.emit(watcher, raw)
         }
@@ -1097,11 +1107,9 @@ export class ActivityEngine {
     }
 
     for (const raw of events) {
-      // Only ACTIONS in the activity stream (owner's decision, 15.07): the peer's
-      // intermediate text blocks are its own narration, not work — the final answer
-      // arrives as a real chat message. Parsers still extract text (tests, future
-      // consumers); the engine just does not emit it to the console stream.
-      if (raw.kind === 'text') continue
+      // Реплики агента едут в ленту хода наравне с действиями (запрос владельца
+      // 16.07: «ход был, а что написано — нигде»). Прежнее решение «только
+      // действия» (15.07) отменено им же: без текста ход без тулов — пустой блок.
       this.absorbStep(watcher, raw)
       this.emit(watcher, raw)
       if (raw.kind === 'tool') {

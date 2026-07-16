@@ -544,6 +544,16 @@
   .inmore { margin-top: 4px; padding: 2px 0; background: none; border: 0; cursor: pointer;
     color: var(--tint); font-size: 12px; font-weight: 590; }
   .intrunc { margin-top: 4px; color: var(--tertiary-label); font-size: 11px; font-style: italic; }
+  /* ── реплика агента внутри хода («комментарий») ── */
+  .tcomment { display: flex; gap: 6px; align-items: flex-start; margin: 5px 0; font-size: 12.5px;
+    line-height: 1.42; color: var(--secondary-label); }
+  .tcomment .cglyph { flex: none; color: var(--tertiary-label); font-size: 13px; line-height: 1.3; }
+  .tcomment .ctext { white-space: pre-wrap; word-break: break-word; min-width: 0; }
+  /* Потолок: длинная реплика не растягивает блок; полный текст остаётся в DOM. */
+  .tcomment.clamp .ctext { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+    overflow: hidden; }
+  .tcomment .cmore { flex: none; background: none; border: 0; padding: 0; cursor: pointer;
+    color: var(--tint); font-size: 11.5px; font-weight: 590; }
   /* ── mobile ── */
   @media (max-width: 720px) {
     #sidebar { width: 100%; }
@@ -573,7 +583,7 @@
 <header class="bar">
   <span class="title">iapeer console</span>
   <span class="meta">
-    <button id="pushBtn" class="iconbtn themebtn" title="уведомления" aria-label="уведомления" hidden></button>
+    <button id="pushBtn" class="iconbtn themebtn" title="notifications" aria-label="notifications" hidden></button>
     <button id="themeBtn" class="iconbtn themebtn" title="theme" aria-label="theme"></button>
     <span id="ownerLabel"></span>
     <span title="chat stream"><span class="dot" id="dotStream"></span>chat</span>
@@ -752,7 +762,7 @@ async function fetchJson(path, opts) {
     // туннеля и т.п.). Сырой HTML в интерфейс не вываливаем — короткий честный
     // текст + статус; полное тело оставляем в консоли браузера для разбора.
     console.warn('non-JSON response', path, res.status, text.slice(0, 500));
-    body = { error: 'сервер вернул не-JSON ответ (HTTP ' + res.status + ') — подробности в консоли браузера' };
+    body = { error: 'server returned a non-JSON response (HTTP ' + res.status + ') — details in the browser console' };
   }
   return { status: res.status, body };
 }
@@ -788,7 +798,7 @@ const RUNTIME_COLOR = {
   web: 'rgb(191,90,242)', notifier: 'rgb(142,142,147)', voicetalk: 'rgb(48,209,88)',
 };
 function runtimeColor(rt) { return RUNTIME_COLOR[rt] || 'rgb(142,142,147)'; }
-const STATUS_WORD = { live: 'работает', asleep: 'спит', stopped: 'остановлен' };
+const STATUS_WORD = { live: 'working', asleep: 'asleep', stopped: 'stopped' };
 function glyphFor(rt) {
   const color = runtimeColor(rt.runtime);
   const cls = 'rdot ' + (rt.status === 'live' ? 'r-live' : rt.status === 'stopped' ? 'r-stopped' : 'r-asleep');
@@ -817,18 +827,32 @@ function fmtAgo(epochMs) {
 // отправители без модели), они уходят в отдельную секцию.
 function isSystemPeer(p) { return p.intelligence === 'absent'; }
 
+// Человеко-пиры (сейчас это только владелец) в панели не показываются: панель —
+// список тех, с кем владелец переписывается, и себя самого там быть не может
+// (его строка висела с прочерком вместо статуса и занимала первую позицию).
+// Критерий — intelligence из реестра, а не имя «arthur»: правило семантическое,
+// имя тут случайно. Сущность НЕ трогаем — только отображение: пир остаётся в
+// state.peers, как это уже сделано для системных (absent), так что «потом
+// подумаем куда» его не потеряет.
+function isHumanPeer(p) { return p.intelligence === 'natural'; }
+
 // Легенда (правка владельца): вместо словесных расшифровок — монохромные ОБРАЗЦЫ
 // точек в каждом состоянии; смысл несёт подсказка на каждом образце.
 function renderLegend() {
   const seen = new Set();
-  for (const p of state.peers) if (!isSystemPeer(p)) for (const r of (p.runtimes || [])) seen.add(r.runtime);
+  // Легенда объясняет точки, которые ВИДНЫ в панели: рантаймы пиров, которых там
+  // нет (человеко-пиры → telegram/web), в ключе были бы подписью к пустоте.
+  for (const p of state.peers) {
+    if (isSystemPeer(p) || isHumanPeer(p)) continue;
+    for (const r of (p.runtimes || [])) seen.add(r.runtime);
+  }
   const dots = [...seen].sort().map(rt =>
     '<span class="lrow" style="gap:4px"><span class="rdot r-live" style="--rt:' + runtimeColor(rt) + '"></span>' + esc(rt) + '</span>'
   ).join('');
   // Образцы состояний — с ВИДИМЫМИ подписями (правка владельца: «не подписано, что
   // значат кружки»); подсказки не читаются без наведения. Обе строки собраны одной
   // структурой (.lrow → .lrow), поэтому стоят ровно друг под другом.
-  const samples = [['r-live', 'работает'], ['r-asleep', 'спит'], ['r-stopped', 'остановлен']].map(
+  const samples = [['r-live', 'working'], ['r-asleep', 'asleep'], ['r-stopped', 'stopped']].map(
     ([cls, label]) =>
       '<span class="lrow" style="gap:4px"><span class="rdot mono ' + cls + '" title="' + label + '"></span>' + label + '</span>',
   ).join('');
@@ -848,7 +872,7 @@ function renderSysInd() {
     // Зелёный = работает. Иначе приглушённый — но НЕ красный: пир вроде
     // voice-notifier остановлен по замыслу, тревожить этим владельца незачем;
     // точную причину несёт подсказка.
-    const title = p.personality + ' — ' + (live ? 'работает' : stopped ? 'остановлен' : 'спит');
+    const title = p.personality + ' — ' + (live ? 'working' : stopped ? 'stopped' : 'asleep');
     return '<button class="sysind" data-peer="' + esc(p.personality) + '" title="' + esc(title) + '">' +
       '<span class="dot' + (live ? ' on' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
   }).join('');
@@ -885,7 +909,7 @@ function renderPeers() {
     .filter(p => !q || p.personality.includes(q) || (p.description || '').toLowerCase().includes(q))
     .sort((a, b) => peerSortKey(a) < peerSortKey(b) ? -1 : 1);
   // Системных в боковой панели нет вовсе — они в шапке (renderSysInd).
-  $('peers').innerHTML = all.filter(p => !isSystemPeer(p)).map(peerRowHtml).join('');
+  $('peers').innerHTML = all.filter(p => !isSystemPeer(p) && !isHumanPeer(p)).map(peerRowHtml).join('');
   for (const el of document.querySelectorAll('#peers .peer')) {
     el.addEventListener('click', () => selectPeer(el.dataset.peer));
   }
@@ -1020,7 +1044,7 @@ function renderMessage(m, fresh) {
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
   metaBits.push(esc(fmtTs(m.ts)));
   if (m.dir === 'in' && m.runtime && m.runtime !== 'web') metaBits.push('via ' + esc(m.runtime));
-  if (m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="озвучить" aria-label="озвучить">' + ICON_SPEAK + '</button>');
+  if (m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak" aria-label="speak">' + ICON_SPEAK + '</button>');
   const atts = (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
   return '<div class="msg ' + m.dir + (fresh ? ' fresh' : '') + '"><span class="mtext md">' +
     renderMarkdown(m.text) + '</span>' + atts +
@@ -1048,9 +1072,9 @@ function typewrite(el, text) {
 // Оптимистичный пузырь: показывается СРАЗУ по Enter, до вердикта демона; исчезает,
 // когда та же реплика прилетает записанной через SSE (reconcilePending).
 function renderPending(p) {
-  const atts = p.files ? '<span class="matt">' + ICON_CLIP + ' ' + p.files + ' файл(ов)</span>' : '';
+  const atts = p.files ? '<span class="matt">' + ICON_CLIP + ' ' + p.files + ' file(s)</span>' : '';
   return '<div class="msg out pending"><span class="mtext md">' + renderMarkdown(p.text) + '</span>' + atts +
-    '<span class="mmeta">отправляется…</span></div>';
+    '<span class="mmeta">sending…</span></div>';
 }
 
 function renderLog(keepScroll) {
@@ -1059,7 +1083,7 @@ function renderLog(keepScroll) {
   if (!sel) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
   // Пока границы сессии не знаем — не рисуем ничего: иначе на миг протекло бы
   // раннее из общего префетча (ровно та утечка, что чиним). Запрос локальный, мс.
-  if (!state.historyLoaded[sel]) { log.innerHTML = '<div class="sysnote">загрузка…</div>'; return; }
+  if (!state.historyLoaded[sel]) { log.innerHTML = '<div class="sysnote">loading…</div>'; return; }
   // Границу вида применяет САМ вид — ко всему, что лежит в state.messages, откуда
   // бы оно ни пришло (сессионный запрос, общий префетч loadRecent, живой SSE).
   const all = state.messages.filter(m => m.peer === sel);
@@ -1069,7 +1093,7 @@ function renderLog(keepScroll) {
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
   const older = !state.showAll[sel] && (hiddenByCutoff > 0 || !state.noOlder[sel])
-    ? '<button id="older">показать более раннее</button>' : '';
+    ? '<button id="older">show earlier</button>' : '';
   // Лента = сообщения И блоки ходов в одной хронологии (правка владельца п.4):
   // ход стоит на СВОЁМ месте — сразу за сообщением, на которое отвечает (afterId),
   // и остаётся там навсегда; завершённые ходы не исчезают и не срываются вниз.
@@ -1272,13 +1296,29 @@ function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 
 function turnInfo(t) {
   const bits = [];
   if (t.live) bits.push(fmtDur(Date.now() - t.startedAt));
-  const steps = t.steps.length;
+  // «Шаги» — это ДЕЙСТВИЯ: реплики агента в счёт не идут, иначе «2 steps» у хода
+  // без единого тула читалось бы как работа, которой не было.
+  const steps = t.steps.filter(s => s.kind !== 'text').length;
   if (!t.live && steps) bits.push(steps + (steps === 1 ? ' step' : ' steps'));
   if (t.tokens) bits.push(fmtTokens(t.tokens) + ' tokens');
   return bits.length ? ' · ' + bits.join(' · ') : '';
 }
 
+// Реплика агента внутри хода («комментарий» в терминах владельца): видно, что она
+// есть, и читается целиком. Длинная — под тем же клэмпом, что и тело конверта:
+// полный текст всегда в DOM, «…» без доступа к остальному не делаем.
+function renderCommentHtml(s, i, tkey) {
+  const long = s.text.length > 180 || s.text.split('\n').length > 4;
+  const cls = 'tcomment' + (s.open ? ' open' : (long ? ' clamp' : ''));
+  return '<div class="' + cls + '" data-turn="' + tkey + '" data-step="' + i + '">' +
+    '<span class="cglyph">‟</span>' +
+    '<span class="ctext">' + esc(s.text) + (s.textTruncated ? ' …' : '') + '</span>' +
+    (long ? '<button class="cmore" type="button">' + (s.open ? 'less' : 'more') + '</button>' : '') +
+    '</div>';
+}
+
 function renderStepHtml(s, i, tkey) {
+  if (s.kind === 'text') return renderCommentHtml(s, i, tkey);
   const done = s.output !== undefined;
   const glyph = s.isError ? '✗' : done ? '✓' : '▸';
   const cls = 'tcard' + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
@@ -1312,9 +1352,9 @@ function renderInboundHtml(t) {
   const longBody = inb.body.length > 180 || inb.body.split('\n').length > 4;
   const bodyCls = 'inbody' + (t.inboundOpen ? ' open' : (longBody ? ' clamp' : ''));
   const more = longBody
-    ? '<button class="inmore" type="button">' + (t.inboundOpen ? 'свернуть' : 'развернуть') + '</button>' : '';
+    ? '<button class="inmore" type="button">' + (t.inboundOpen ? 'less' : 'more') + '</button>' : '';
   const trunc = inb.bodyTruncated
-    ? '<div class="intrunc">тело обрезано движком (защитный кап 32КБ)</div>' : '';
+    ? '<div class="intrunc">body truncated by the engine (32KB safety cap)</div>' : '';
   return '<div class="inbound">' +
     '<div class="inmeta"><span class="incaret">◂</span>' +
     '<span class="infrom">' + esc(inb.from) + '</span>' +
@@ -1328,7 +1368,7 @@ function renderTurnHtml(t) {
                         : '<span class="tstate">Worked ' + fmtDur(t.durationMs || 0) + '</span>';
   // Шапка-причина: кто дёрнул пира — видно даже у свёрнутого блока (◂ from). Полный
   // конверт (рантайм/ts/topic/тело) — в раскрытом блоке карточкой.
-  const cause = t.inbound ? '<span class="tcause" title="входящий IAP">◂ ' + esc(t.inbound.from) + '</span>' : '';
+  const cause = t.inbound ? '<span class="tcause" title="incoming IAP">◂ ' + esc(t.inbound.from) + '</span>' : '';
   // Пустой блок (нет ни шагов, ни причины) не притворяется раскрывающимся: шеврон
   // только когда есть что показать (баг владельца — «шеврон есть, а не раскрывается»).
   const empty = !t.steps.length && !t.thinking && !t.inbound;
@@ -1336,7 +1376,7 @@ function renderTurnHtml(t) {
   const stepsInner = hasSteps
     ? t.steps.map((s, i) => renderStepHtml(s, i, t.key)).join('') +
       (t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '')
-    : '<div class="thinkrow">' + (t.live ? 'шагов пока нет' : 'без инструментов') + '</div>';
+    : '<div class="thinkrow">' + (t.live ? 'no steps yet' : 'no tool calls') + '</div>';
   const inner = empty ? stepsInner : renderInboundHtml(t) + stepsInner;
   return '<div class="turn' + (t.live ? ' live' : '') + (t.collapsed ? ' collapsed' : '') +
     (empty ? ' empty' : '') + '" data-turn="' + t.key + '">' +
@@ -1358,7 +1398,6 @@ function patchTurn(t) {
 }
 
 function handleActivity(e) {
-  if (e.kind === 'text') return; // только тулы (правка владельца)
   const peer = e.peer;
   const arr = turnsFor(peer);
   if (e.kind === 'turn-start') {
@@ -1390,6 +1429,13 @@ function handleActivity(e) {
       sentAt: e.sentAt, topic: e.topic, body: e.body,
       bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [],
     };
+    patchTurn(t);
+    return;
+  }
+  if (e.kind === 'text') {
+    // Реплика агента встаёт в ленту хода на своё место, рядом с действиями.
+    t.steps.push({ kind: 'text', text: e.text, textTruncated: !!e.textTruncated, open: false });
+    t.thinking = false;
     patchTurn(t);
     return;
   }
@@ -1703,7 +1749,7 @@ async function sttAndSend(blob) {
       if (!(res.status === 200 && res.body.ok)) showSendError(res.body.error || 'send failed');
     } else {
       // graceful degrade (telegram parity): STT недоступен → предложить файл вложением
-      showSendError('распознавание недоступно (' + (body.error || status) + ') — голос приложен файлом, отправь вручную');
+      showSendError('transcription unavailable (' + (body.error || status) + ') — voice attached as a file, send it manually');
       addFiles([file]);
     }
   } catch (err) {
@@ -1813,6 +1859,16 @@ $('log').addEventListener('click', e => {
     const block = more.closest('.turn');
     const t = block && (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
     if (t) { t.inboundOpen = !t.inboundOpen; patchTurn(t); }
+    return;
+  }
+  const cmore = e.target.closest('.cmore');
+  if (cmore) {
+    // Разворот реплики — в состоянии хода, а не в DOM: patchTurn перерисовывает
+    // блок на каждом шаге и схлопнул бы его обратно.
+    const card = cmore.closest('.tcomment');
+    const t = (state.turns[state.selected] || []).find(x => x.key === card.dataset.turn);
+    const s = t && t.steps[Number(card.dataset.step)];
+    if (s) { s.open = !s.open; patchTurn(t); }
     return;
   }
   const stepHdr = e.target.closest('.tcard > .thdr');
@@ -1949,10 +2005,10 @@ function renderNotices(fresh) {
   document.body.classList.toggle('has-notices', visible.length > 0);
   if (!visible.length) { box.classList.remove('open', 'fresh'); return; }
 
-  const plural = visible.length === 1 ? 'пир онемел'
-    : visible.length < 5 ? 'пира онемели' : 'пиров онемели';
+  const plural = visible.length === 1 ? 'peer went silent'
+    : 'peers went silent';
   const title = visible.length === 1
-    ? `${visible[0].personality || 'пир'} онемел — ${visible[0].errorType || 'ошибка API'}`
+    ? `${visible[0].personality || 'peer'} went silent — ${visible[0].errorType || 'API error'}`
     : `${visible.length} ${plural}`;
   box.querySelector('.ntc-title').textContent = title;
   if (fresh) {
@@ -1964,16 +2020,16 @@ function renderNotices(fresh) {
     const times = (n.count || 1) > 1 ? '<span class="ntc-count">×' + n.count + '</span>' : '';
     // Обязанность §4.2 — здесь и живёт честность про время сброса.
     const reset = typeof n.resetsAtMs === 'number'
-      ? 'сброс в ' + esc(fmtTs(new Date(n.resetsAtMs).toISOString()))
-      : 'время сброса неизвестно';
+      ? 'resets at ' + esc(fmtTs(new Date(n.resetsAtMs).toISOString()))
+      : 'reset time unknown';
     // summary ядра уже несёт «пир · рантайм — ошибка (модель)» — не дублируем.
-    const sum = n.summary || [n.personality, n.runtime].filter(Boolean).join(' · ') + ' — ' + (n.errorType || 'ошибка API');
+    const sum = n.summary || [n.personality, n.runtime].filter(Boolean).join(' · ') + ' — ' + (n.errorType || 'API error');
     return '<div class="ntc' + (state.ntcOpen[n.id] ? ' open' : '') + '" data-key="' + esc(noticeKey(n)) + '">' +
       '<div class="ntc-row"><span class="ntc-sum">' + esc(sum) + '</span>' + times +
-      '<button class="ntc-x" data-dismiss="' + esc(n.id) + '" title="скрыть — это не решение, просто «видел»">✕</button></div>' +
+      '<button class="ntc-x" data-dismiss="' + esc(n.id) + '" title="dismiss — not a fix, just ‘seen’">✕</button></div>' +
       '<div class="ntc-reset">' + esc(reset) +
       (n.content ? ' · <button class="ntc-more" data-more="' + esc(n.id) + '">' +
-        (state.ntcOpen[n.id] ? 'скрыть текст' : 'показать целиком') + '</button>' : '') + '</div>' +
+        (state.ntcOpen[n.id] ? 'hide text' : 'show full') + '</button>' : '') + '</div>' +
       (n.content ? '<div class="ntc-body"><pre class="io">' + esc(n.content) + '</pre></div>' : '') +
       '</div>';
   }).join('');
@@ -2030,7 +2086,7 @@ function renderApprovals() {
   if (!list.length) { box.innerHTML = ''; return; }
   box.innerHTML = list.map(a => {
     const left = apvLeftMs(a);
-    const leftTxt = left > 0 ? fmtDur(left) + ' до авто-отказа' : 'истекает';
+    const leftTxt = left > 0 ? fmtDur(left) + ' until auto-deny' : 'expiring';
     const content = a.content || '';
     const note = state.apvNote[a.id];
     return '<div class="apv' + (state.apvOpen[a.id] ? ' open' : '') + '" data-id="' + esc(a.id) + '">' +
@@ -2040,13 +2096,13 @@ function renderApprovals() {
       '<span class="apv-left' + (left > 0 && left < 60000 ? ' soon' : '') + '">' + esc(leftTxt) + '</span></div>' +
       '<div class="apv-sum">' + esc(a.summary || '') + '</div>' +
       (content ? '<button class="apv-more" data-more="' + esc(a.id) + '">' +
-        (state.apvOpen[a.id] ? 'скрыть действие' : 'показать действие целиком') + '</button>' +
+        (state.apvOpen[a.id] ? 'hide action' : 'show full action') + '</button>' +
         '<div class="apv-body"><pre class="io">' + esc(content) + '</pre></div>' : '') +
       (note ? '<div class="apv-note">' + esc(note) + '</div>' : '') +
       '<div class="apv-acts">' +
-      '<button class="apv-btn apv-allow" data-decide="approve" data-id="' + esc(a.id) + '">разрешить</button>' +
-      '<button class="apv-btn apv-deny" data-decide="deny" data-id="' + esc(a.id) + '">отклонить</button>' +
-      '<input class="apv-reason" data-reason="' + esc(a.id) + '" placeholder="причина отказа (уйдёт агенту)" ' +
+      '<button class="apv-btn apv-allow" data-decide="approve" data-id="' + esc(a.id) + '">allow</button>' +
+      '<button class="apv-btn apv-deny" data-decide="deny" data-id="' + esc(a.id) + '">deny</button>' +
+      '<input class="apv-reason" data-reason="' + esc(a.id) + '" placeholder="deny reason (sent to the agent)" ' +
       'value="' + esc(state.apvReason[a.id] || '') + '">' +
       '</div></div>';
   }).join('');
@@ -2071,8 +2127,8 @@ async function decideApproval(id, decision) {
     return;
   }
   // Честно: скорее всего решено на другой поверхности (TG/tray/CLI) или истекло.
-  state.apvNote[id] = 'не применилось: ' + (body.error || ('HTTP ' + status)) +
-    ' — возможно, решение уже принято на другой поверхности; обновляю очередь';
+  state.apvNote[id] = 'not applied: ' + (body.error || ('HTTP ' + status)) +
+    ' — the decision may already have been made on another surface; refreshing the queue';
   renderApprovals();
   setTimeout(() => { delete state.apvNote[id]; loadApprovals(); }, 2500);
 }
@@ -2129,10 +2185,10 @@ async function initPush() {
 function renderPushBtn(state) {
   const b = $('pushBtn');
   b.innerHTML = state === 'on' ? ICON_BELL : ICON_BELL_OFF;
-  b.title = state === 'on' ? 'уведомления включены — нажмите, чтобы выключить'
-    : state === 'denied' ? 'уведомления запрещены в настройках устройства'
-    : state === 'error' ? 'уведомления недоступны (см. консоль браузера)'
-    : 'включить уведомления';
+  b.title = state === 'on' ? 'notifications on — tap to turn off'
+    : state === 'denied' ? 'notifications blocked in device settings'
+    : state === 'error' ? 'notifications unavailable (see browser console)'
+    : 'enable notifications';
   b.dataset.state = state;
 }
 
@@ -2154,7 +2210,7 @@ async function subscribePush(silent) {
     body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
   });
   renderPushBtn(res.status === 200 && res.body.ok ? 'on' : 'error');
-  if (!silent && !(res.status === 200 && res.body.ok)) showSendError(res.body.error || 'не удалось включить уведомления');
+  if (!silent && !(res.status === 200 && res.body.ok)) showSendError(res.body.error || 'could not enable notifications');
 }
 
 async function togglePush() {
@@ -2173,7 +2229,7 @@ async function togglePush() {
     return;
   }
   if (Notification.permission === 'denied') {
-    showSendError('уведомления запрещены — включите их для этого приложения в настройках устройства');
+    showSendError('notifications blocked — enable them for this app in device settings');
     return;
   }
   // КРИТИЧНО: запрос разрешения — синхронно из обработчика тапа. Apple дословно:
