@@ -43,7 +43,12 @@ const LIVE_RUNTIME_NEG_TTL_MS = 60_000
 // ── event vocabulary ───────────────────────────────────────────────────────────
 
 export type ActivityEvent =
-  | { kind: 'turn-start'; peer: string; runtime: string; ts: string; seq: number }
+  /** `afterId` — ЯКОРЬ хода в хронологии ленты: id сообщения, на которое ход
+   *  отвечает. Едет в событии, потому что источник истины тут ОДИН — сервер: он
+   *  читает durable-стор целиком, а клиент видит лишь то, что успел загрузить.
+   *  Клиент, считавший якорь сам, промахивался мимо непрогруженной истории и
+   *  ставил живой ход в НАЧАЛО ленты (регресс порядка, 16.07). */
+  | { kind: 'turn-start'; peer: string; runtime: string; ts: string; seq: number; afterId: number }
   | {
       kind: 'inbound'
       peer: string
@@ -1054,7 +1059,10 @@ export class ActivityEngine {
       if (path && watcher.reader?.path !== path) {
         watcher.reader = createRichReader(path, watcher.runtime)
       }
-      this.emit(watcher, { kind: 'turn-start', runtime: watcher.runtime })
+      // Якорь едет ВМЕСТЕ со стартом: только сервер знает его достоверно (стор
+      // целиком). Клиент раньше вычислял его сам и при непрогруженной истории
+      // получал 0 → живой ход всплывал в НАЧАЛО ленты.
+      this.emit(watcher, { kind: 'turn-start', runtime: watcher.runtime, afterId: watcher.turnAfterId })
       // Конверт-причина: почему пир вообще пошёл в ход. Пробуем сразу — при добавлении
       // посреди хода он уже дописан; на живом старте транскрипт может отстать от
       // pane-busy на пару тиков, тогда доберём ниже (captureInbound с ретраями).

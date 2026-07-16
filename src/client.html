@@ -1075,26 +1075,25 @@ function renderLog(keepScroll) {
   // и остаётся там навсегда; завершённые ходы не исчезают и не срываются вниз.
   const starts = (state.sessionStarts[sel] || []).slice().sort((a, b) => a - b);
   const marked = new Set();
-  const items = [];
+  const msgHtml = new Map();
   for (const m of rows) {
     let divider = '';
     const at = Date.parse(m.ts);
     for (const st of starts) {
       if (!marked.has(st) && at >= st) {
         marked.add(st);
-        divider = '<div class="sdiv"><span>сессия · ' + fmtTs(new Date(st).toISOString()) + '</span></div>';
+        divider = '<div class="sdiv"><span>session · ' + fmtTs(new Date(st).toISOString()) + '</span></div>';
       }
     }
-    items.push({ a: m.id, b: 0, s: 0, t: 0, html: divider + renderMessage(m, false) });
+    msgHtml.set(m.id, divider + renderMessage(m, false));
   }
-  for (const t of (state.turns[sel] || [])) {
-    if (typeof cutoff === 'number' && t.startedAt < cutoff) continue; // сессионный вид
-    items.push({ a: t.afterId, b: 1, s: t.seq, t: t.startedAt, html: renderTurnHtml(t) });
-  }
-  // Восстановленные с сервера ходы имеют seq=0 — при равном якоре упорядочиваем
-  // их по времени старта, чтобы порядок был тот же, что был живьём.
-  items.sort((x, y) => x.a - y.a || x.b - y.b || x.s - y.s || x.t - y.t);
-  const body = items.map(i => i.html).join('');
+  const turnsShown = (state.turns[sel] || []).filter(
+    t => !(typeof cutoff === 'number' && t.startedAt < cutoff), // сессионный вид
+  );
+  const turnHtml = new Map(turnsShown.map(t => [t.key, renderTurnHtml(t)]));
+  // Порядок — единым чистым правилом (ledgerOrder), запиненным тестом.
+  const items = ledgerOrder(rows, turnsShown);
+  const body = items.map(i => (i.kind === 'msg' ? msgHtml.get(i.ref) : turnHtml.get(i.ref))).join('');
   log.innerHTML = older + (items.length
     ? body
     : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>'))
@@ -1218,6 +1217,28 @@ function maxMsgIdFor(peer) {
   let max = 0;
   for (const m of state.messages) if (m.peer === peer && m.id > max) max = m.id;
   return max;
+}
+
+// Якорь хода — ИЗ СЕРВЕРА. Он единственный видит durable-стор целиком; наш
+// локальный расчёт (maxMsgIdFor) знает лишь загруженное и в гонке «SSE-replay
+// обогнал загрузку истории» даёт 0 → ход всплывает в НАЧАЛО ленты (регресс
+// порядка 16.07: сервер писал afterId=116, клиент рисовал ход выше сообщений
+// 115 и 116). Локальный расчёт остаётся ТОЛЬКО запасным — на события без якоря.
+function turnAnchorFrom(e, fallback) {
+  return typeof e.afterId === 'number' ? e.afterId : fallback;
+}
+
+// Порядок ленты — ЧИСТОЕ правило, вынесенное из рендера, чтобы его можно было
+// запинить тестом: регресс порядка возвращался дважды, и «зелёный тест, который
+// проходит и при сломанном порядке» — не защита (требование boris).
+// Ключ: (a) якорь — id сообщения, за которым стоим; (b) при равном якоре
+// сообщение раньше хода; (s)/(t) — стабильность среди ходов одного якоря
+// (живые по seq, восстановленные с сервера имеют seq=0 → по времени старта).
+function ledgerOrder(msgs, turns) {
+  const items = [];
+  for (const m of msgs) items.push({ kind: 'msg', ref: m.id, a: m.id, b: 0, s: 0, t: 0 });
+  for (const t of turns) items.push({ kind: 'turn', ref: t.key, a: t.afterId, b: 1, s: t.seq || 0, t: t.startedAt });
+  return items.sort((x, y) => x.a - y.a || x.b - y.b || x.s - y.s || x.t - y.t);
 }
 
 function disconnectActivity() {
@@ -1347,7 +1368,7 @@ function handleActivity(e) {
       // Место хода в хронологии: сразу за последним сообщением пира. Если своё
       // сообщение ещё не подтверждено (гонка verdict/turn-start) — привяжемся к
       // нему, как только оно запишется: ход отвечает именно на него.
-      afterId: maxMsgIdFor(peer),
+      afterId: turnAnchorFrom(e, maxMsgIdFor(peer)),
       awaitingOwnMsg: state.pending.some(p => p.peer === peer),
       inbound: null, inboundOpen: false,
       steps: [], byCall: Object.create(null), thinking: false, tokens: null,
