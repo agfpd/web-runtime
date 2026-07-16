@@ -161,6 +161,19 @@ export interface StoredInbound {
   attachments?: string[]
 }
 
+/** Конверт-причина, дублирующий то, что консоль УЖЕ показывает первоклассным
+ *  сообщением: владелец написал пиру ЧЕРЕЗ ЭТУ консоль (`from` = владелец И
+ *  `fromRuntime` = наш рантайм). Тело такого конверта — второй экземпляр текста,
+ *  стоящего абзацем выше; владелец: «когда я пишу, вижу своё же сообщение — два раза».
+ *
+ *  Ключевая тонкость — сверять НЕ ТОЛЬКО `from`: то же сообщение из telegram в
+ *  web-ленте отсутствует вовсе, и там конверт несёт смысл. На живом хосте у boris'а
+ *  в транскриптах 57 конвертов от arthur/telegram против 29 от arthur/web — фильтр
+ *  по одному `from` погасил бы первые 57 вместе со вторыми. */
+export function isOwnConsoleEnvelope(inbound: StoredInbound | undefined, owner: string): boolean {
+  return !!inbound && !!owner && inbound.from === owner && inbound.fromRuntime === RUNTIME
+}
+
 export interface StoredTurn {
   /** Стабильный id хода: `<peer>:<startedAt>` — переживает перезагрузку. */
   id: string

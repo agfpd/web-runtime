@@ -26,6 +26,7 @@ import { spawnSync } from 'child_process'
 import { NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { extractIapEnvelopes, parseIapEnvelope, type IapEnvelope } from './envelope.ts'
+import { isOwnConsoleEnvelope } from './history.ts'
 import type { StoredInbound, StoredStep, StoredTurn } from './history.ts'
 
 // ── tunables (env-overridable, web-namespaced) ─────────────────────────────────
@@ -843,6 +844,9 @@ export interface ActivityEngineOptions {
   lastMessageId?: (peer: string) => number
   /** Завершённый ход — сюда; консоль пишет его в durable-стор. */
   onTurnComplete?: (turn: StoredTurn) => void
+  /** Личность владельца — чтобы не дублировать конвертом его же сообщение,
+   *  отправленное через эту консоль (оно уже стоит в ленте сообщением). */
+  ownerPersonality?: string
 }
 
 export class ActivityEngine {
@@ -852,6 +856,7 @@ export class ActivityEngine {
   private listPeers: () => string[]
   private lastMessageId: (peer: string) => number
   private onTurnComplete: ((turn: StoredTurn) => void) | null
+  private ownerPersonality: string
   private watchers = new Map<string, Watcher>()
   private summary = new Map<string, PeerActivitySummary>()
   private summarySubscribers = new Set<() => void>()
@@ -864,6 +869,7 @@ export class ActivityEngine {
     this.listPeers = opts.listPeers ?? (() => [])
     this.lastMessageId = opts.lastMessageId ?? (() => 0)
     this.onTurnComplete = opts.onTurnComplete ?? null
+    this.ownerPersonality = opts.ownerPersonality ?? ''
   }
 
   /** Консоль записала сообщение ВЛАДЕЛЬЦА пиру — если ход уже стартовал (гонка
@@ -995,6 +1001,14 @@ export class ActivityEngine {
     if (!path) return
     const inbound = inboundForCurrentTurn(path, watcher.runtime)
     if (!inbound) return
+    // Своё же сообщение владельца, ушедшее ЧЕРЕЗ ЭТУ консоль, уже стоит в ленте
+    // сообщением — конверт показал бы его текст вторым экраном. Подавляем у
+    // ИСТОЧНИКА: не в durable-ход, не в SSE, не в вид. Конверты от остальных пиров
+    // (и его же из telegram, которых в web-ленте нет) остаются нетронутыми.
+    if (isOwnConsoleEnvelope(inbound, this.ownerPersonality)) {
+      watcher.inboundTries = INBOUND_MAX_TRIES // нашли и осознанно подавили — не искать заново
+      return
+    }
     watcher.inbound = inbound
     this.emit(watcher, { kind: 'inbound', ...inbound })
   }

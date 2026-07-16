@@ -49,6 +49,7 @@ import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voic
 import { recentSessionStarts } from './activity.ts'
 import { ICON_APPLE180, ICON_I192, ICON_I512, ICON_MASKABLE512, iconBytes } from './icons.ts'
 import type { ActivityEngine } from './activity.ts'
+import { isOwnConsoleEnvelope } from './history.ts'
 import type { HistoryStore, TurnStore } from './history.ts'
 import type { SubscriptionStore } from './pushService.ts'
 import type { IapEnvelope } from './envelope.ts'
@@ -560,7 +561,14 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           const starts = (opts.sessionStarts ?? recentSessionStarts)(peer, 2, env)
           if (starts.length) since = starts[starts.length - 1]
         }
-        return json(200, { turns: opts.turns.query({ peer, ...(since !== undefined ? { since } : {}) }) })
+        // Ходы, записанные ДО подавления своего конверта (0.15.0–0.15.2), несут на
+        // диске конверт с текстом самого владельца. Движок их больше не пишет, но
+        // лежащие никуда не делись и попадают в сессионный вид — чистим на чтении,
+        // чтобы владелец не видел своё сообщение дважды и в истории.
+        const turns = opts.turns
+          .query({ peer, ...(since !== undefined ? { since } : {}) })
+          .map(t => (isOwnConsoleEnvelope(t.inbound, opts.owner) ? { ...t, inbound: undefined } : t))
+        return json(200, { turns })
       }
 
       // ── activity: per-peer live stream + panel summary (веха 2) ─────────────

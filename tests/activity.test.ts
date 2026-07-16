@@ -334,14 +334,18 @@ describe('ActivityEngine — конверт долетает до подписч
 
     const events: string[] = []
     let inboundEvt: any = null
+    let startEvt: any = null
     let stored: any = null
     const engine = new ActivityEngine({
       env: eenv, listPeers: () => ['sim'],
+      // Якорь ленты: сервер — единственный, кто знает его достоверно (стор целиком).
+      lastMessageId: () => 116,
       onTurnComplete: (t) => { stored = t },
     })
     const unsub = engine.subscribe('sim', (e) => {
       events.push(e.kind)
       if (e.kind === 'inbound') inboundEvt = e
+      if (e.kind === 'turn-start') startEvt = e
     })
     const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
     // дать нескольким тикам открыть ход и достать конверт
@@ -352,6 +356,9 @@ describe('ActivityEngine — конверт долетает до подписч
     expect(inboundEvt.topic).toBe('live')
     expect(inboundEvt.body).toBe('причина живого хода')
     expect(events.includes('turn-start')).toBe(true)
+    // Регресс порядка 16.07: turn-start ОБЯЗАН нести якорь сервера — клиент,
+    // считавший его сам, при непрогруженной истории ставил ход в начало ленты.
+    expect(startEvt.afterId).toBe(116)
 
     // состарить pane-log → ход завершается → durable-ход с inbound
     const old = Date.now() / 1000 - 3600

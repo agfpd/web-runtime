@@ -393,6 +393,7 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     log: logEvt,
     enabled: peer => activityEnabled(peer, process.env),
     listPeers: () => listRegistryPeers(process.env).filter(p => p !== owner.personality),
+    ownerPersonality: owner.personality,
     lastMessageId: peer => {
       const last = store.query({ peer, limit: 1 })
       return last.length ? last[0].id : 0

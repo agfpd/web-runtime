@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { HistoryStore, TurnStore, historyFilePath, trimTurnBodies, turnsFilePath, type StoredTurn } from '../src/history.ts'
+import { HistoryStore, TurnStore, historyFilePath, isOwnConsoleEnvelope, trimTurnBodies, turnsFilePath, type StoredTurn } from '../src/history.ts'
 import { MessageHub, type ConsoleMessage } from '../src/server.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-history-'))
@@ -135,5 +135,35 @@ describe('TurnStore', () => {
   test('ход в бюджете не трогается', () => {
     const small = turn('boris:small', 1000)
     expect(trimTurnBodies(small, 1000)).toBe(small)
+  })
+})
+
+// ── свой конверт не дублирует ленту ───────────────────────────────────────────
+// Владелец: «когда я пишу, вижу своё же сообщение — два раза». Ход, порождённый
+// его сообщением ЧЕРЕЗ КОНСОЛЬ, показывал конвертом тот же текст, что уже стоит
+// сообщением абзацем выше.
+describe('isOwnConsoleEnvelope — гасим только НАСТОЯЩИЙ дубль', () => {
+  const inb = (from: string, fromRuntime: string) => ({ from, fromRuntime, body: 'текст' })
+
+  test('владелец через ЭТУ консоль (web) — дубль, гасим', () => {
+    expect(isOwnConsoleEnvelope(inb('arthur', 'web'), 'arthur')).toBe(true)
+  })
+
+  test('владелец из telegram — НЕ дубль: в web-ленте этого сообщения нет', () => {
+    // Ключевая тонкость: фильтр по одному `from` погасил бы и эти. На живом хосте
+    // у boris'а 57 конвертов arthur/telegram против 29 arthur/web.
+    expect(isOwnConsoleEnvelope(inb('arthur', 'telegram'), 'arthur')).toBe(false)
+    expect(isOwnConsoleEnvelope(inb('arthur', 'voicetalk'), 'arthur')).toBe(false)
+  })
+
+  test('конверты других пиров не трогаем — в них весь смысл фичи', () => {
+    expect(isOwnConsoleEnvelope(inb('boris', 'claude'), 'arthur')).toBe(false)
+    expect(isOwnConsoleEnvelope(inb('watcher', 'notifier'), 'arthur')).toBe(false)
+    expect(isOwnConsoleEnvelope(inb('boris', 'web'), 'arthur')).toBe(false) // web, но не владелец
+  })
+
+  test('краевые: нет конверта / нет владельца', () => {
+    expect(isOwnConsoleEnvelope(undefined, 'arthur')).toBe(false)
+    expect(isOwnConsoleEnvelope(inb('arthur', 'web'), '')).toBe(false)
   })
 })
