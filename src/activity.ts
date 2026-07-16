@@ -872,6 +872,12 @@ export interface ActivityEngineOptions {
   /** Личность владельца — чтобы не дублировать конвертом его же сообщение,
    *  отправленное через эту консоль (оно уже стоит в ленте сообщением). */
   ownerPersonality?: string
+  /** Конец последнего УЖЕ ЗАПИСАННОГО хода пира (мс). Добор хвоста не имеет права
+   *  затаскивать работу, которая давно записана: после рестарта консоли наблюдатель
+   *  создаётся заново, видит занятого пира и дочитывает от последней границы — а она
+   *  может быть часовой давности. Живой замер 16.07: рестарт в 09:19:45 → ход
+   *  09:19:47 затащил шаг от 08:28:21, уже лежавший в ходе 08:27:51→08:28:31. */
+  lastRecordedTurnEnd?: (peer: string) => number
 }
 
 export class ActivityEngine {
@@ -882,6 +888,7 @@ export class ActivityEngine {
   private lastMessageId: (peer: string) => number
   private onTurnComplete: ((turn: StoredTurn) => void) | null
   private ownerPersonality: string
+  private lastRecordedTurnEnd: (peer: string) => number
   private watchers = new Map<string, Watcher>()
   private summary = new Map<string, PeerActivitySummary>()
   private summarySubscribers = new Set<() => void>()
@@ -895,6 +902,7 @@ export class ActivityEngine {
     this.lastMessageId = opts.lastMessageId ?? (() => 0)
     this.onTurnComplete = opts.onTurnComplete ?? null
     this.ownerPersonality = opts.ownerPersonality ?? ''
+    this.lastRecordedTurnEnd = opts.lastRecordedTurnEnd ?? (() => 0)
   }
 
   /** Консоль записала сообщение ВЛАДЕЛЬЦА пиру — если ход уже стартовал (гонка
@@ -1122,7 +1130,12 @@ export class ActivityEngine {
       // видно (так и выглядел баг у codex-пира: раскрывать нечего).
       if (watcher.attachedMidTurn && path) {
         watcher.attachedMidTurn = false
+        // Не затаскиваем работу, которая УЖЕ записана: у шага есть истинное время,
+        // и всё, что не новее конца последнего записанного хода, — не текущий ход,
+        // а прошлый (граница в транскрипте может быть часовой давности).
+        const recordedUpTo = this.lastRecordedTurnEnd(watcher.peer)
         for (const raw of backfillCurrentTurn(path, watcher.runtime)) {
+          if (raw.at !== undefined && recordedUpTo > 0 && raw.at <= recordedUpTo) continue
           this.absorbStep(watcher, raw)
           this.emit(watcher, raw)
         }

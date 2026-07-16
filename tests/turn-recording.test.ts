@@ -254,3 +254,51 @@ describe('ActivityEngine → реплики агента', () => {
     }
   }, 15000)
 })
+
+// ── добор хвоста не переписывает уже записанное ───────────────────────────────
+// Рестарт консоли создаёт наблюдателя заново; он видит занятого пира и дочитывает
+// от последней ГРАНИЦЫ в транскрипте — а она может быть часовой давности. Живой
+// замер 16.07: рестарт 09:19:45 → ход 09:19:47 затащил шаг от 08:28:21, уже
+// лежавший в записанном ходе 08:27:51→08:28:31. Истинное время шага это доказало
+// и оно же чинит: всё, что не новее конца последнего записанного хода, — прошлое.
+describe('ActivityEngine → добор хвоста после рестарта', () => {
+  const atLine = (name: string, iso: string) =>
+    JSON.stringify({
+      type: 'assistant', timestamp: iso,
+      message: { content: [{ type: 'tool_use', id: name, name, input: { command: 'x' } }] },
+    }) + '\n'
+
+  test('шаги старше последнего записанного хода НЕ затаскиваются заново', async () => {
+    setup()
+    const recorded: StoredTurn[] = []
+    // граница хода + СТАРЫЕ шаги (уже записаны ранее) + СВЕЖИЙ шаг
+    writeFileSync(transcript,
+      JSON.stringify({ type: 'user', timestamp: '2026-07-16T08:00:00Z', message: { role: 'user', content: 'старая граница' } }) + '\n' +
+      atLine('OldA', '2026-07-16T08:28:21Z') +
+      atLine('OldB', '2026-07-16T08:28:24Z'))
+    touch(paneLog, 0) // пир «занят» ДО создания наблюдателя → attachedMidTurn → добор
+    const engine = new ActivityEngine({
+      env: { ...env, HOME: home } as NodeJS.ProcessEnv,
+      listPeers: () => ['tester'],
+      lastMessageId: () => 1,
+      // последний записанный ход закончился в 08:28:31 — всё до него уже в истории
+      lastRecordedTurnEnd: () => Date.parse('2026-07-16T08:28:31Z'),
+      onTurnComplete: t => recorded.push(t),
+    })
+    try {
+      const unsub = engine.subscribe('tester', () => {})
+      await sleep(700)
+      appendFileSync(transcript, atLine('FreshOne', '2026-07-16T09:19:48Z')) // новая работа
+      touch(paneLog, 0)
+      await sleep(700)
+      touch(paneLog, 6000)
+      await sleep(1200)
+      unsub()
+      expect(recorded.length).toBe(1)
+      // старые шаги не вернулись; записан только свежий
+      expect(recorded[0].steps.map(s => (s as StoredToolStep).tool)).toEqual(['FreshOne'])
+    } finally {
+      engine.stop()
+    }
+  }, 15000)
+})
