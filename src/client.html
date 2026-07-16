@@ -1094,7 +1094,7 @@ function renderLog(keepScroll) {
   // бы оно ни пришло (сессионный запрос, общий префетч loadRecent, живой SSE).
   const all = state.messages.filter(m => m.peer === sel);
   const cutoff = state.showAll[sel] ? null : state.cutoff[sel];
-  const rows = typeof cutoff === 'number' ? all.filter(m => Date.parse(m.ts) >= cutoff) : all;
+  const rows = ledgerMessages(sel); // тот же источник, что у точечного патча
   const hiddenByCutoff = all.length - rows.length;
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
@@ -1294,6 +1294,27 @@ function ledgerEvents(msgs, turns) {
   return ev.sort((x, y) => x.t - y.t || (x.kind === 'msg' ? 0 : 1) - (y.kind === 'msg' ? 0 : 1) || x.seq - y.seq || x.idx - y.idx);
 }
 
+/** События ленты для пира — ЕДИНСТВЕННЫЙ источник для ВСЕХ, кто считает порядок:
+ *  и полная отрисовка, и точечный патч живого хода обязаны видеть одни и те же
+ *  сообщения. Функция берёт их САМА — передать «ничего» больше нельзя.
+ *
+ *  Здесь жил живой регресс 16.07: `patchTurn` и тикер звали ledgerOrder с ПУСТЫМ
+ *  списком сообщений. Без сообщений разрыв не вычисляется по построению → живой ход
+ *  слипался в один блок и новые шаги дописывались ВЫШЕ пузыря. Чинилось следующим
+ *  событием: оно звало renderLog, а тот сообщения видел. Владелец описал это точнее
+ *  нас: «история сверху опять» + «после отправки второго сообщения встала на место».
+ *  Durable и hard-refresh при этом были зелёными — они смотрят ПОСЛЕ оседания. */
+function ledgerMessages(peer) {
+  const all = state.messages.filter(m => m.peer === peer);
+  const cutoff = state.showAll[peer] ? null : state.cutoff[peer];
+  return typeof cutoff === 'number' ? all.filter(m => Date.parse(m.ts) >= cutoff) : all;
+}
+
+/** Куски ОДНОГО хода — по тем же событиям, что и вся лента. */
+function blocksForTurn(t) {
+  return ledgerOrder(ledgerMessages(t.peer), [t]).filter(i => i.kind === 'turn');
+}
+
 /** Хронология → элементы ленты: подряд идущие шаги ОДНОГО хода склеиваются в блок.
  *  Сообщение (или шаг другого хода) блок закрывает. */
 function ledgerOrder(msgs, turns) {
@@ -1449,7 +1470,7 @@ function renderTurnHtml(block) {
 function patchTurn(t) {
   if (t.peer !== state.selected) return;
   const log = $('log');
-  const blocks = ledgerOrder([], [t]).filter(i => i.kind === 'turn');
+  const blocks = blocksForTurn(t);
   const nodes = blocks.map(b => log.querySelector('.turn[data-block="' + b.ref + '"]'));
   if (nodes.some(n => !n) || nodes.length !== log.querySelectorAll('.turn[data-turn="' + t.key + '"]').length) {
     renderLog(true);
@@ -1540,7 +1561,7 @@ setInterval(() => {
   if (!state.selected) return;
   const t = liveTurn(state.selected);
   if (!t) return;
-  const blocks = ledgerOrder([], [t]).filter(i => i.kind === 'turn');
+  const blocks = blocksForTurn(t);
   const last = blocks[blocks.length - 1];
   if (!last) return;
   const node = document.querySelector('#log .turn[data-block="' + last.ref + '"] .tinfo');

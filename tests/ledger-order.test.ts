@@ -146,3 +146,73 @@ describe('turnAnchorFrom — якорь старта берётся у серв�
     expect(turnAnchorFrom({}, 42)).toBe(42)
   })
 })
+
+// ── ЖИВОЙ путь: порядок обязан быть верным В МОМЕНТ вставки события ────────────
+// Регресс 16.07, найден владельцем: «история сверху опять» + «а после отправки
+// второго сообщения выше встала на место история». Вторая фраза — готовый диагноз:
+// СЛЕДУЮЩЕЕ СОБЫТИЕ ЧИНИЛО ПОРЯДОК, потому что звало полную отрисовку.
+//
+// Причина: точечный патч живого хода звал ledgerOrder с ПУСТЫМ списком сообщений
+// (`ledgerOrder([], [t])`). Без сообщений разрыв не вычисляется ПО ПОСТРОЕНИЮ →
+// живой ход слипался в один блок, и шаги, сделанные после сообщения, дописывались
+// ВЫШЕ пузыря. Сама ledgerOrder при этом была верна и зелена — дефект жил в
+// call-site, а не в правиле.
+//
+// Почему прошлые проверки этого не видели: durable-стор и hard-refresh смотрят на
+// ленту ПОСЛЕ оседания, когда полная отрисовка уже прошла. Замер, систематически
+// смотрящий постфактум, зелёный по построению (формулировка boris).
+//
+// Поэтому тест бьёт по ТОМУ ЖЕ источнику событий, которым пользуется живой патч.
+describe('живой рендер — блоки считаются по ТЕМ ЖЕ событиям, что и лента', () => {
+  const live = (() => {
+    const harness = [
+      'const state = { messages: [], showAll: {}, cutoff: {} };',
+      extract('stepTime'), extract('ledgerEvents'), extract('ledgerOrder'),
+      extract('ledgerMessages'), extract('blocksForTurn'),
+      'return { state, blocksForTurn, ledgerMessages }',
+    ].join('\n')
+    return new Function(harness)() as {
+      state: { messages: any[]; showAll: Record<string, boolean>; cutoff: Record<string, number> }
+      blocksForTurn: (t: any) => any[]
+      ledgerMessages: (peer: string) => any[]
+    }
+  })()
+
+  const turn = () => ({
+    key: 'k', peer: 'boris', seq: 1, startedAt: T('2026-07-16T12:48:00Z'), afterId: 1, steps: [
+      { tool: 'send_to_peer', at: T('2026-07-16T12:48:02Z') }, // ДО сообщения владельца
+      { kind: 'text', text: 'Артур прислал финальный вид', at: T('2026-07-16T12:48:06Z') }, // ПОСЛЕ
+      { tool: 'Bash', at: T('2026-07-16T12:48:07Z') }, // ПОСЛЕ
+    ],
+  })
+
+  test('СЦЕНА ВЛАДЕЛЬЦА 12:48: шаги после его сообщения — в ОТДЕЛЬНОМ блоке', () => {
+    live.state.messages = [{ id: 140, peer: 'boris', ts: '2026-07-16T12:48:04Z', dir: 'in', text: 'вот теперь объективно хорошо' }]
+    const blocks = live.blocksForTurn(turn())
+    // ДВА блока: до пузыря и после. Один блок = тот самый симптом.
+    expect(blocks.length).toBe(2)
+    expect(blocks[0].steps.map((x: any) => x.step.tool)).toEqual(['send_to_peer'])
+    expect(blocks[1].steps.map((x: any) => x.step.tool ?? '«текст»')).toEqual(['«текст»', 'Bash'])
+  })
+
+  test('ЛОВИТ регресс: без сообщений разрыв не вычисляется — один блок', () => {
+    // Ровно то, что делал живой патч: считать куски, не видя сообщений.
+    live.state.messages = []
+    expect(live.blocksForTurn(turn()).length).toBe(1) // слипся — симптом владельца
+    // и с сообщением — распался: значит тест различает состояния, а не всегда зелен
+    live.state.messages = [{ id: 140, peer: 'boris', ts: '2026-07-16T12:48:04Z', dir: 'in', text: 'x' }]
+    expect(live.blocksForTurn(turn()).length).toBe(2)
+  })
+
+  test('источник событий видит сообщения ПИРА и уважает границу вида', () => {
+    live.state.messages = [
+      { id: 1, peer: 'boris', ts: '2026-07-16T12:48:04Z', dir: 'in', text: 'a' },
+      { id: 2, peer: 'doc', ts: '2026-07-16T12:48:05Z', dir: 'in', text: 'чужой чат' },
+    ]
+    live.state.showAll = {}; live.state.cutoff = {}
+    expect(live.ledgerMessages('boris').map((m: any) => m.id)).toEqual([1]) // чужие не лезут
+    // граница вида (сессионный вид) — те же правила, что у полной отрисовки
+    live.state.cutoff = { boris: T('2026-07-16T12:49:00Z') }
+    expect(live.ledgerMessages('boris')).toEqual([])
+  })
+})
