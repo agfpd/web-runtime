@@ -64,10 +64,10 @@ export type ActivityEvent =
       bodyTruncated?: boolean
       attachments?: string[]
     }
-  | { kind: 'tool'; peer: string; ts: string; seq: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | { kind: 'tool'; peer: string; ts: string; seq: number; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
   | { kind: 'tool-result'; peer: string; ts: string; seq: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; peer: string; ts: string; seq: number; chars?: number }
-  | { kind: 'text'; peer: string; ts: string; seq: number; text: string; textTruncated?: boolean }
+  | { kind: 'text'; peer: string; ts: string; seq: number; at?: number; text: string; textTruncated?: boolean }
   | { kind: 'tokens'; peer: string; ts: string; seq: number; tokens: number }
   | { kind: 'turn-end'; peer: string; ts: string; seq: number; durationMs: number; tokens: number | null; steps: number }
 
@@ -194,11 +194,23 @@ export function flattenResultContent(content: unknown): string {
 // ── rich line parsers (the telegram parsers EXTENDED — full bodies kept) ───────
 
 type RawEvent =
-  | { kind: 'tool'; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
-  | { kind: 'tool-result'; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
-  | { kind: 'thinking'; chars?: number }
-  | { kind: 'text'; text: string; textTruncated?: boolean }
-  | { kind: 'tokens'; tokens: number }
+  | { kind: 'tool'; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | { kind: 'tool-result'; at?: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
+  | { kind: 'thinking'; at?: number; chars?: number }
+  | { kind: 'text'; at?: number; text: string; textTruncated?: boolean }
+  | { kind: 'tokens'; at?: number; tokens: number }
+
+/** Реальное время строки транскрипта. Оба рантайма пишут ISO-`timestamp` (claude —
+ *  верхним полем, codex — тоже; проверено на живых файлах). Это ИСТИННОЕ время
+ *  события, в отличие от момента, когда его увидел наш опрос (шаг может пролежать
+ *  в файле до 500мс). Лента строится по нему — «вся история последовательна». */
+export function lineTime(obj: unknown): number | undefined {
+  const o = obj as Record<string, any> | null
+  const ts = o?.timestamp ?? o?.payload?.timestamp
+  if (typeof ts !== 'string') return undefined
+  const at = Date.parse(ts)
+  return Number.isFinite(at) ? at : undefined
+}
 
 export function claudeRichEvents(obj: unknown): RawEvent[] {
   const o = obj as Record<string, any> | null
@@ -257,10 +269,17 @@ export function claudeRichEvents(obj: unknown): RawEvent[] {
       }
     }
   }
-  return out
+  return stampTime(out, lineTime(obj))
 }
 
-export function codexRichEvents(obj: unknown): RawEvent[] {
+/** Проставить время строки всем её событиям (одна строка = один момент). */
+function stampTime(events: RawEvent[], at: number | undefined): RawEvent[] {
+  if (at === undefined) return events
+  for (const e of events) e.at = at
+  return events
+}
+
+function codexRichEventsRaw(obj: unknown): RawEvent[] {
   const o = obj as Record<string, any> | null
   const p = o?.payload
   if (!p || typeof p !== 'object') return []
@@ -312,6 +331,10 @@ export function codexRichEvents(obj: unknown): RawEvent[] {
     if (typeof v === 'number' && v > 0) return [{ kind: 'tokens', tokens: v }]
   }
   return []
+}
+
+export function codexRichEvents(obj: unknown): RawEvent[] {
+  return stampTime(codexRichEventsRaw(obj), lineTime(obj))
 }
 
 // ── transcript location (telegram port) ────────────────────────────────────────
@@ -976,13 +999,14 @@ export class ActivityEngine {
     if (raw.kind === 'text') {
       watcher.turnSteps.push({
         kind: 'text',
+        ...(raw.at !== undefined ? { at: raw.at } : {}),
         text: raw.text,
         ...(raw.textTruncated ? { textTruncated: true } : {}),
       })
     }
     if (raw.kind === 'tool') {
       watcher.steps++
-      const step: StoredToolStep = { tool: raw.tool }
+      const step: StoredToolStep = { ...(raw.at !== undefined ? { at: raw.at } : {}), tool: raw.tool }
       if (raw.label !== undefined) step.label = raw.label
       if (raw.input !== undefined) {
         step.input = raw.input

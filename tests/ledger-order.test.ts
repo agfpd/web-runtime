@@ -1,18 +1,14 @@
-// ПОРЯДОК ЛЕНТЫ — регресс, вернувшийся дважды (15.07 и 16.07), поэтому запинен.
-// Требование boris: тест обязан ловить ИМЕННО перестановку — зелёный тест, который
-// проходит и при сломанном порядке, защитой не является.
+// ПОРЯДОК ЛЕНТЫ — инвариант владельца: «просто буквально вся история должна быть
+// последовательная». Лента есть хронология СОБЫТИЙ по времени: входящие сообщения,
+// исходящие сообщения, действия, реплики. Не список случаев — правило.
 //
-// Правило: лента строго хронологична — блок хода стоит НИЖЕ породившего его
-// сообщения и ВЫШЕ следующего. Якорь хода (afterId) — id того сообщения.
+// Регресс возвращался ТРИЖДЫ, и первые две попытки закрывали по одному наблюдённому
+// случаю: «блок хода после породившего сообщения», затем «исходящее — тоже якорь».
+// Оба раза заказ выполнялся точно и дефект оставался: перечисление всегда неполно.
+// Здесь проверяется ПРАВИЛО, а сцены со скринов владельца — лишь его проверки.
 //
-// Корень регресса 16.07: якорь считал КЛИЕНТ (maxMsgIdFor по загруженным
-// сообщениям), а сервер знал верный (лог: turn.recorded afterId=116). Когда
-// SSE-replay обгонял загрузку истории, клиент получал 0 и ставил живой ход в
-// НАЧАЛО ленты — выше сообщений 115 и 116. Источник истины должен быть ОДИН:
-// сервер шлёт afterId в turn-start, клиент его берёт.
-//
-// Функции живут в client.html; тест вытаскивает их из бандла и гоняет как чистый
-// JS (DOM не нужен — это чистые данные).
+// Требование boris: тест обязан ловить перестановку. Зелёный тест, проходящий и при
+// сломанном порядке, — не защита (см. историю с Topic у Apple тем же утром).
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'fs'
@@ -35,73 +31,117 @@ function extract(name: string): string {
   throw new Error(`unbalanced ${name}`)
 }
 
-const harness = `${extract('ledgerOrder')}\n${extract('turnAnchorFrom')}\nreturn { ledgerOrder, turnAnchorFrom }`
-// eslint-disable-next-line no-new-func
+const harness = [extract('stepTime'), extract('ledgerEvents'), extract('ledgerOrder'), extract('turnAnchorFrom')].join('\n') +
+  '\nreturn { ledgerOrder, turnAnchorFrom }'
 const { ledgerOrder, turnAnchorFrom } = new Function(harness)() as {
-  ledgerOrder: (msgs: Array<{ id: number }>, turns: Array<{ key: string; afterId: number; seq?: number; startedAt: number }>) => Array<{ kind: string; ref: unknown }>
+  ledgerOrder: (msgs: any[], turns: any[]) => any[]
   turnAnchorFrom: (e: { afterId?: number }, fallback: number) => number
 }
 
-/** Лента как читает её владелец: сверху вниз. */
+const T = (iso: string) => Date.parse(iso)
+const msg = (id: number, iso: string) => ({ id, ts: iso })
+/** Лента так, как читает её владелец сверху вниз. */
 const seq = (msgs: any[], turns: any[]): string[] =>
-  ledgerOrder(msgs, turns).map(i => (i.kind === 'msg' ? `msg${i.ref}` : `turn:${i.ref}`))
+  ledgerOrder(msgs, turns).map(i =>
+    i.kind === 'msg' ? `msg${i.ref}` : `[${i.steps.map((x: any) => x.step.tool ?? '«текст»').join(',')}]`,
+  )
 
-describe('ledgerOrder — ход стоит НИЖЕ своего сообщения и ВЫШЕ следующего', () => {
-  test('сцена со скрина владельца 11:40: ход по сообщению 116 не всплывает наверх', () => {
-    // 115 — сообщение boris'а, 116 — сообщение владельца, породившее ход, 117 — ответ.
-    const msgs = [{ id: 115 }, { id: 116 }, { id: 117 }]
-    const live = [{ key: 'live', afterId: 116, seq: 1, startedAt: 5000 }]
-    expect(seq(msgs, live)).toEqual(['msg115', 'msg116', 'turn:live', 'msg117'])
+describe('лента — хронология событий (инвариант, не список случаев)', () => {
+  test('СЦЕНА ВЛАДЕЛЬЦА 12:08: send_to_peer посреди хода РАЗРЫВАЕТ блок', () => {
+    // boris: send_to_peer web-runtime, send_to_peer arthur → ПУЗЫРЬ → Edit хендоффа.
+    // Правил хендофф ПОСЛЕ отправки ⇒ Edit обязан быть НИЖЕ пузыря.
+    const turn = {
+      key: 'k', seq: 1, startedAt: T('2026-07-16T12:00:00Z'), afterId: 100, steps: [
+        { tool: 'send_to_peer', at: T('2026-07-16T12:00:01Z') },
+        { tool: 'send_to_peer', at: T('2026-07-16T12:00:02Z') },
+        { tool: 'Edit', at: T('2026-07-16T12:00:09Z') }, // ПОСЛЕ отправки
+      ],
+    }
+    const msgs = [msg(101, '2026-07-16T12:00:03Z')] // пузырь от send_to_peer arthur
+    expect(seq(msgs, [turn])).toEqual(['[send_to_peer,send_to_peer]', 'msg101', '[Edit]'])
   })
 
-  test('ЛОВИТ перестановку: ход с потерянным якорем (0) уезжает в начало', () => {
-    // Ровно то, что видел владелец: клиент не знал якоря → 0 → ход выше всего.
-    // Тест обязан отличать это от здорового порядка, иначе он бесполезен.
-    const msgs = [{ id: 115 }, { id: 116 }]
-    const broken = seq(msgs, [{ key: 'live', afterId: 0, seq: 1, startedAt: 5000 }])
-    const healthy = seq(msgs, [{ key: 'live', afterId: 116, seq: 1, startedAt: 5000 }])
-    expect(broken).toEqual(['turn:live', 'msg115', 'msg116']) // сломанная лента
-    expect(healthy).toEqual(['msg115', 'msg116', 'turn:live']) // здоровая
-    expect(broken).not.toEqual(healthy) // порядок различим — тест не «всегда зелёный»
-  })
-
-  test('несколько ходов и сообщений вперемешку — каждый под своим сообщением', () => {
-    const msgs = [{ id: 10 }, { id: 20 }, { id: 30 }]
-    const turns = [
-      { key: 'b', afterId: 20, seq: 2, startedAt: 200 },
-      { key: 'a', afterId: 10, seq: 1, startedAt: 100 },
-      { key: 'c', afterId: 30, seq: 3, startedAt: 300 },
+  test('ЛОВИТ перестановку: Edit после отправки НЕ смеет стоять выше пузыря', () => {
+    const steps = [
+      { tool: 'send_to_peer', at: T('2026-07-16T12:00:02Z') },
+      { tool: 'Edit', at: T('2026-07-16T12:00:09Z') },
     ]
-    expect(seq(msgs, turns)).toEqual(['msg10', 'turn:a', 'msg20', 'turn:b', 'msg30', 'turn:c'])
+    const msgs = [msg(101, '2026-07-16T12:00:03Z')]
+    const healthy = seq(msgs, [{ key: 'k', seq: 1, startedAt: T('2026-07-16T12:00:00Z'), afterId: 100, steps }])
+    // сломанная лента (то, что видел владелец): всё выше пузыря
+    const broken = ['[send_to_peer,Edit]', 'msg101']
+    expect(healthy).toEqual(['[send_to_peer]', 'msg101', '[Edit]'])
+    expect(healthy).not.toEqual(broken) // порядок различим — тест не «всегда зелёный»
   })
 
-  test('при равном якоре: сообщение раньше хода, ходы — стабильно между собой', () => {
-    const msgs = [{ id: 10 }]
-    // Восстановленные с сервера имеют seq=0 → упорядочиваются по startedAt,
-    // чтобы после рефреша порядок был тот же, что был живьём.
-    const turns = [
-      { key: 'late', afterId: 10, seq: 0, startedAt: 900 },
-      { key: 'early', afterId: 10, seq: 0, startedAt: 100 },
-    ]
-    expect(seq(msgs, turns)).toEqual(['msg10', 'turn:early', 'turn:late'])
+  test('ход БЕЗ исходящих не разрывается — один блок, как и был', () => {
+    const turn = {
+      key: 'k', seq: 1, startedAt: T('2026-07-16T12:00:00Z'), afterId: 100, steps: [
+        { tool: 'Read', at: T('2026-07-16T12:00:01Z') },
+        { tool: 'Edit', at: T('2026-07-16T12:00:02Z') },
+      ],
+    }
+    expect(seq([msg(100, '2026-07-16T11:59:00Z')], [turn])).toEqual(['msg100', '[Read,Edit]'])
   })
 
-  test('ход у пира без сообщений (afterId=0) — законный верх пустой ленты', () => {
-    expect(seq([], [{ key: 't', afterId: 0, seq: 1, startedAt: 1 }])).toEqual(['turn:t'])
+  test('ход, порождённый входящим, стоит НИЖЕ него (регресс 11:40)', () => {
+    const turn = { key: 'k', seq: 1, startedAt: T('2026-07-16T12:00:05Z'), afterId: 116, steps: [
+      { tool: 'Bash', at: T('2026-07-16T12:00:06Z') },
+    ] }
+    const msgs = [msg(115, '2026-07-16T12:00:00Z'), msg(116, '2026-07-16T12:00:04Z')]
+    expect(seq(msgs, [turn])).toEqual(['msg115', 'msg116', '[Bash]'])
+  })
+
+  test('многократный разрыв: сказал → ответил → поработал → ответил → поработал', () => {
+    const turn = { key: 'k', seq: 1, startedAt: T('2026-07-16T12:00:00Z'), afterId: 1, steps: [
+      { tool: 'Read', at: T('2026-07-16T12:00:01Z') },
+      { tool: 'send_to_peer', at: T('2026-07-16T12:00:02Z') },
+      { tool: 'Bash', at: T('2026-07-16T12:00:05Z') },
+      { tool: 'send_to_peer', at: T('2026-07-16T12:00:06Z') },
+      { tool: 'Edit', at: T('2026-07-16T12:00:09Z') },
+    ] }
+    const msgs = [msg(2, '2026-07-16T12:00:03Z'), msg(3, '2026-07-16T12:00:07Z')]
+    expect(seq(msgs, [turn])).toEqual(['[Read,send_to_peer]', 'msg2', '[Bash,send_to_peer]', 'msg3', '[Edit]'])
+  })
+
+  test('реплики агента — такие же события: встают по времени рядом с действиями', () => {
+    const turn = { key: 'k', seq: 1, startedAt: T('2026-07-16T12:00:00Z'), afterId: 1, steps: [
+      { kind: 'text', text: 'Сейчас гляну', at: T('2026-07-16T12:00:01Z') },
+      { tool: 'send_to_peer', at: T('2026-07-16T12:00:02Z') },
+      { kind: 'text', text: 'Готово', at: T('2026-07-16T12:00:08Z') },
+    ] }
+    expect(seq([msg(2, '2026-07-16T12:00:03Z')], [turn]))
+      .toEqual(['[«текст»,send_to_peer]', 'msg2', '[«текст»]'])
+  })
+
+  test('легаси-записи без времени: порядок ВНУТРИ хода цел (откат на startedAt)', () => {
+    // Записи до 0.17.0 времени шагов не несут — они обязаны читаться, а не рассыпаться.
+    const turn = { key: 'k', seq: 1, startedAt: T('2026-07-16T12:00:05Z'), afterId: 1, steps: [
+      { tool: 'Read' }, { tool: 'Edit' }, { tool: 'Bash' },
+    ] }
+    const msgs = [msg(1, '2026-07-16T12:00:00Z'), msg(2, '2026-07-16T12:00:09Z')]
+    expect(seq(msgs, [turn])).toEqual(['msg1', '[Read,Edit,Bash]', 'msg2'])
+  })
+
+  test('живой ход без шагов не исчезает и стоит по времени старта', () => {
+    const turn = { key: 'k', seq: 1, startedAt: T('2026-07-16T12:00:05Z'), afterId: 1, steps: [] }
+    expect(seq([msg(1, '2026-07-16T12:00:00Z')], [turn])).toEqual(['msg1', '[]'])
+  })
+
+  test('два хода подряд не сливаются в один блок', () => {
+    const a = { key: 'a', seq: 1, startedAt: T('2026-07-16T12:00:00Z'), afterId: 1, steps: [{ tool: 'Read', at: T('2026-07-16T12:00:01Z') }] }
+    const b = { key: 'b', seq: 2, startedAt: T('2026-07-16T12:00:02Z'), afterId: 1, steps: [{ tool: 'Bash', at: T('2026-07-16T12:00:03Z') }] }
+    expect(seq([], [a, b])).toEqual(['[Read]', '[Bash]'])
   })
 })
 
-describe('turnAnchorFrom — якорь берётся у СЕРВЕРА, а не у гонки загрузки', () => {
-  test('серверный якорь бьёт локальный расчёт — корень регресса 16.07', () => {
-    // История ещё не загружена → локально 0; сервер знает 116. Побеждает сервер.
+describe('turnAnchorFrom — якорь старта берётся у сервера (регресс 16.07)', () => {
+  test('серверный якорь бьёт локальный расчёт', () => {
     expect(turnAnchorFrom({ afterId: 116 }, 0)).toBe(116)
   })
-
   test('afterId=0 от сервера — валидный якорь, а не «нет значения»', () => {
-    // Пир без сообщений: 0 осмыслен. Подмена его локальным fallback вернула бы баг.
     expect(turnAnchorFrom({ afterId: 0 }, 42)).toBe(0)
   })
-
   test('без якоря в событии — запасной локальный расчёт', () => {
     expect(turnAnchorFrom({}, 42)).toBe(42)
   })

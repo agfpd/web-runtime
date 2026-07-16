@@ -137,6 +137,10 @@ export class HistoryStore {
  *  (durable-формат обязан переживать смену схемы: на диске лежит история). */
 export interface StoredToolStep {
   kind?: 'tool'
+  /** ИСТИННОЕ время шага (мс) из строки транскрипта. Лента строится по времени:
+   *  «вся история последовательна» — инвариант владельца. Отсутствует у записей до
+   *  0.17.0 → читатель откатывается на startedAt хода (порядок внутри хода цел). */
+  at?: number
   tool: string
   label?: string
   input?: string
@@ -151,6 +155,8 @@ export interface StoredToolStep {
  *  выглядел пустым блоком: работа была, а что сказано — нигде. */
 export interface StoredComment {
   kind: 'text'
+  /** Истинное время реплики — см. StoredToolStep.at. */
+  at?: number
   text: string
   textTruncated?: boolean
 }

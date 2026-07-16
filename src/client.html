@@ -1114,10 +1114,9 @@ function renderLog(keepScroll) {
   const turnsShown = (state.turns[sel] || []).filter(
     t => !(typeof cutoff === 'number' && t.startedAt < cutoff), // сессионный вид
   );
-  const turnHtml = new Map(turnsShown.map(t => [t.key, renderTurnHtml(t)]));
-  // Порядок — единым чистым правилом (ledgerOrder), запиненным тестом.
+  // Порядок — единым чистым правилом (ledgerOrder: хронология событий), запиненным тестом.
   const items = ledgerOrder(rows, turnsShown);
-  const body = items.map(i => (i.kind === 'msg' ? msgHtml.get(i.ref) : turnHtml.get(i.ref))).join('');
+  const body = items.map(i => (i.kind === 'msg' ? msgHtml.get(i.ref) : renderTurnHtml(i))).join('');
   log.innerHTML = older + (items.length
     ? body
     : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>'))
@@ -1252,17 +1251,61 @@ function turnAnchorFrom(e, fallback) {
   return typeof e.afterId === 'number' ? e.afterId : fallback;
 }
 
-// Порядок ленты — ЧИСТОЕ правило, вынесенное из рендера, чтобы его можно было
-// запинить тестом: регресс порядка возвращался дважды, и «зелёный тест, который
-// проходит и при сломанном порядке» — не защита (требование boris).
-// Ключ: (a) якорь — id сообщения, за которым стоим; (b) при равном якоре
-// сообщение раньше хода; (s)/(t) — стабильность среди ходов одного якоря
-// (живые по seq, восстановленные с сервера имеют seq=0 → по времени старта).
+// ПОРЯДОК ЛЕНТЫ — один инвариант владельца: «вся история должна быть
+// последовательная». Лента есть хронология СОБЫТИЙ по времени: входящие сообщения,
+// исходящие сообщения, действия, реплики. Не список случаев — правило.
+//
+// Ход НЕ атомарен и единицей сортировки НЕ является. Пир отправил ответ и продолжил
+// работать → шаги до отправки стоят выше пузыря, после — ниже, потому что так было
+// во времени. Разрыв блока не запрограммирован отдельно — он ВЫТЕКАЕТ из сортировки
+// по времени; ход без исходящих не разрывается ровно по той же причине.
+//
+// Прежние две попытки (якорь-ход, якорь-шаг) закрывали по одному наблюдённому
+// случаю и оба раза оставляли дефект: перечисление всегда неполно.
+
+/** Истинное время шага. Записи до 0.17.0 времени не несут — откатываемся на старт
+ *  хода + индекс, чтобы порядок ВНУТРИ хода остался тем же, что был. */
+function stepTime(t, s, i) {
+  return typeof s.at === 'number' ? s.at : (t.startedAt || 0) + i;
+}
+
+/** Все события ленты, строго по времени. Шаги — самостоятельные события, а не
+ *  содержимое блока: блоки собираются ПОСЛЕ сортировки, из подряд идущих шагов. */
+function ledgerEvents(msgs, turns) {
+  const ev = [];
+  for (const m of msgs) ev.push({ kind: 'msg', ref: m.id, t: Date.parse(m.ts) || 0, seq: 0 });
+  for (const t of turns) {
+    if (!t.steps.length) {
+      // Ход без шагов (только начался / без инструментов) — тоже событие: у него
+      // есть время начала, и он обязан встать на своё место, а не исчезнуть.
+      ev.push({ kind: 'step', turn: t, step: null, idx: -1, t: t.startedAt || 0, seq: t.seq || 0 });
+      continue;
+    }
+    t.steps.forEach((s, i) => ev.push({ kind: 'step', turn: t, step: s, idx: i, t: stepTime(t, s, i), seq: t.seq || 0 }));
+  }
+  // При равном времени: сообщение раньше шага (пузырь появляется от send_to_peer —
+  // шаг его породил, но встык читается «отправил → дальше»), затем по seq/idx.
+  return ev.sort((x, y) => x.t - y.t || (x.kind === 'msg' ? 0 : 1) - (y.kind === 'msg' ? 0 : 1) || x.seq - y.seq || x.idx - y.idx);
+}
+
+/** Хронология → элементы ленты: подряд идущие шаги ОДНОГО хода склеиваются в блок.
+ *  Сообщение (или шаг другого хода) блок закрывает. */
 function ledgerOrder(msgs, turns) {
   const items = [];
-  for (const m of msgs) items.push({ kind: 'msg', ref: m.id, a: m.id, b: 0, s: 0, t: 0 });
-  for (const t of turns) items.push({ kind: 'turn', ref: t.key, a: t.afterId, b: 1, s: t.seq || 0, t: t.startedAt });
-  return items.sort((x, y) => x.a - y.a || x.b - y.b || x.s - y.s || x.t - y.t);
+  let block = null;
+  for (const e of ledgerEvents(msgs, turns)) {
+    if (e.kind === 'msg') {
+      block = null;
+      items.push({ kind: 'msg', ref: e.ref });
+      continue;
+    }
+    if (!block || block.turn !== e.turn) {
+      block = { kind: 'turn', turn: e.turn, ref: e.turn.key + '#' + e.idx, steps: [], first: e.idx };
+      items.push(block);
+    }
+    if (e.step) block.steps.push({ step: e.step, idx: e.idx });
+  }
+  return items;
 }
 
 function disconnectActivity() {
@@ -1293,14 +1336,16 @@ function fmtDur(ms) {
 }
 function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + 'k' : String(n); }
 
-function turnInfo(t) {
+// Счётчики блока: шаги — СВОИ (кусок показывает свою работу), длительность и токены —
+// хода целиком, поэтому только у последнего куска: они не делятся между кусками.
+function turnInfo(t, block, isLast) {
   const bits = [];
-  if (t.live) bits.push(fmtDur(Date.now() - t.startedAt));
+  if (t.live && isLast) bits.push(fmtDur(Date.now() - t.startedAt));
   // «Шаги» — это ДЕЙСТВИЯ: реплики агента в счёт не идут, иначе «2 steps» у хода
   // без единого тула читалось бы как работа, которой не было.
-  const steps = t.steps.filter(s => s.kind !== 'text').length;
-  if (!t.live && steps) bits.push(steps + (steps === 1 ? ' step' : ' steps'));
-  if (t.tokens) bits.push(fmtTokens(t.tokens) + ' tokens');
+  const steps = block.steps.filter(x => x.step.kind !== 'text').length;
+  if (!(t.live && isLast) && steps) bits.push(steps + (steps === 1 ? ' step' : ' steps'));
+  if (isLast && t.tokens) bits.push(fmtTokens(t.tokens) + ' tokens');
   return bits.length ? ' · ' + bits.join(' · ') : '';
 }
 
@@ -1363,37 +1408,49 @@ function renderInboundHtml(t) {
     '<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more + '</div>';
 }
 
-function renderTurnHtml(t) {
-  const state_ = t.live ? '<span class="pulse"></span><span class="tstate">Working</span>'
-                        : '<span class="tstate">Worked ' + fmtDur(t.durationMs || 0) + '</span>';
-  // Шапка-причина: кто дёрнул пира — видно даже у свёрнутого блока (◂ from). Полный
-  // конверт (рантайм/ts/topic/тело) — в раскрытом блоке карточкой.
-  const cause = t.inbound ? '<span class="tcause" title="incoming IAP">◂ ' + esc(t.inbound.from) + '</span>' : '';
-  // Пустой блок (нет ни шагов, ни причины) не притворяется раскрывающимся: шеврон
-  // только когда есть что показать (баг владельца — «шеврон есть, а не раскрывается»).
-  const empty = !t.steps.length && !t.thinking && !t.inbound;
-  const hasSteps = t.steps.length || t.thinking;
+// Блок = подряд идущий во ВРЕМЕНИ кусок хода (между сообщениями). Ход, разорванный
+// отправкой ответа, даёт два блока; ход без отправок — один, как и раньше.
+function renderTurnHtml(block) {
+  const t = block.turn;
+  const isFirst = block.first <= 0;
+  const isLast = !t.steps.length || block.steps.length === 0
+    ? true
+    : block.steps[block.steps.length - 1].idx === t.steps.length - 1;
+  const live = t.live && isLast; // пульс — только у куска, который идёт прямо сейчас
+  const state_ = live ? '<span class="pulse"></span><span class="tstate">Working</span>'
+                      : '<span class="tstate">Worked' + (isLast && !t.live ? ' ' + fmtDur(t.durationMs || 0) : '') + '</span>';
+  // Шапка-причина: кто дёрнул пира — видна и у свёрнутого блока. Только у ПЕРВОГО
+  // куска: причина породила ход целиком, а не каждый его кусок.
+  const cause = isFirst && t.inbound ? '<span class="tcause" title="incoming IAP">◂ ' + esc(t.inbound.from) + '</span>' : '';
+  const empty = !block.steps.length && !(isLast && t.thinking) && !(isFirst && t.inbound);
+  const hasSteps = block.steps.length || (isLast && t.thinking);
   const stepsInner = hasSteps
-    ? t.steps.map((s, i) => renderStepHtml(s, i, t.key)).join('') +
-      (t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '')
+    ? block.steps.map(({ step, idx }) => renderStepHtml(step, idx, t.key)).join('') +
+      (isLast && t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '')
     : '<div class="thinkrow">' + (t.live ? 'no steps yet' : 'no tool calls') + '</div>';
-  const inner = empty ? stepsInner : renderInboundHtml(t) + stepsInner;
-  return '<div class="turn' + (t.live ? ' live' : '') + (t.collapsed ? ' collapsed' : '') +
-    (empty ? ' empty' : '') + '" data-turn="' + t.key + '">' +
+  const inner = (isFirst ? renderInboundHtml(t) : '') + stepsInner;
+  return '<div class="turn' + (live ? ' live' : '') + (t.collapsed ? ' collapsed' : '') +
+    (empty ? ' empty' : '') + '" data-turn="' + t.key + '" data-block="' + esc(block.ref) + '">' +
     '<div class="thead" title="' + esc(t.runtime || '') + '">' + state_ +
-    '<span class="tinfo">' + turnInfo(t) + '</span>' + cause +
+    '<span class="tinfo">' + turnInfo(t, block, isLast) + '</span>' + cause +
     (empty ? '' : '<span class="chev">⌄</span>') + '</div>' +
     '<div class="tlist">' + inner + '</div></div>';
 }
 
-// Точечный патч одного блока — лента вокруг не трогается (никаких дёрганий).
+// Точечный патч кусков ОДНОГО хода — лента вокруг не трогается (никаких дёрганий).
+// Если состав кусков изменился (пир отправил ответ → ход разорвался, появился новый
+// кусок), точечным патчем не обойтись: пересобираем ленту целиком.
 function patchTurn(t) {
   if (t.peer !== state.selected) return;
   const log = $('log');
-  const node = log.querySelector('.turn[data-turn="' + t.key + '"]');
-  if (!node) { renderLog(true); return; }
+  const blocks = ledgerOrder([], [t]).filter(i => i.kind === 'turn');
+  const nodes = blocks.map(b => log.querySelector('.turn[data-block="' + b.ref + '"]'));
+  if (nodes.some(n => !n) || nodes.length !== log.querySelectorAll('.turn[data-turn="' + t.key + '"]').length) {
+    renderLog(true);
+    return;
+  }
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
-  node.outerHTML = renderTurnHtml(t);
+  blocks.forEach((b, i) => { nodes[i].outerHTML = renderTurnHtml(b); });
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
@@ -1434,13 +1491,13 @@ function handleActivity(e) {
   }
   if (e.kind === 'text') {
     // Реплика агента встаёт в ленту хода на своё место, рядом с действиями.
-    t.steps.push({ kind: 'text', text: e.text, textTruncated: !!e.textTruncated, open: false });
+    t.steps.push({ kind: 'text', at: e.at, text: e.text, textTruncated: !!e.textTruncated, open: false });
     t.thinking = false;
     patchTurn(t);
     return;
   }
   if (e.kind === 'tool') {
-    const s = { tool: e.tool, open: false };
+    const s = { tool: e.tool, at: e.at, open: false };
     if (e.label !== undefined) s.label = e.label;
     if (e.input !== undefined) { s.input = e.input; s.inputTruncated = !!e.inputTruncated; }
     if (e.callId) { s.callId = e.callId; t.byCall[e.callId] = s; }
@@ -1471,13 +1528,17 @@ function handleActivity(e) {
   }
 }
 
-// Тикер живого хода правит только счётчик в шапке блока — не перерисовывает ленту.
+// Тикер живого хода правит только счётчик в шапке ПОСЛЕДНЕГО куска (идущего прямо
+// сейчас) — не перерисовывает ленту.
 setInterval(() => {
   if (!state.selected) return;
   const t = liveTurn(state.selected);
   if (!t) return;
-  const node = document.querySelector('#log .turn[data-turn="' + t.key + '"] .tinfo');
-  if (node) node.textContent = turnInfo(t);
+  const blocks = ledgerOrder([], [t]).filter(i => i.kind === 'turn');
+  const last = blocks[blocks.length - 1];
+  if (!last) return;
+  const node = document.querySelector('#log .turn[data-block="' + last.ref + '"] .tinfo');
+  if (node) node.textContent = turnInfo(t, last, true);
 }, 1000);
 
 // ── activity summary (панель: «чем занят») ─────────────────────────────────────
