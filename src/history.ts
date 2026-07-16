@@ -143,6 +143,24 @@ export interface StoredStep {
   isError?: boolean
 }
 
+/** Входящий IAP-конверт, породивший ход — ПРИЧИНА работы (шаги показывают ЧТО пир
+ *  делал, конверт — почему он вообще пошёл в ход). Поля лежат ВЕРБАТИМ, как в
+ *  транскрипте: `sentAt` — это атрибут `ts` конверта как есть (компактное локальное
+ *  время ядра: «10:41:19» в тот же день, «2026-07-13 01:23:45» иначе). Переформатировать
+ *  его НЕЛЬЗЯ — префикс даты ядро ставит ровно затем, чтобы залежавшееся в очереди
+ *  сообщение не притворилось свежим (доки 10); свой парс/рендер этот сигнал бы стёр. */
+export interface StoredInbound {
+  from: string
+  fromRuntime: string
+  fromIntelligence?: string
+  /** Атрибут `ts` конверта, вербатим. Отсутствует у легаси-конвертов без `ts`. */
+  sentAt?: string
+  topic?: string
+  body: string
+  bodyTruncated?: boolean
+  attachments?: string[]
+}
+
 export interface StoredTurn {
   /** Стабильный id хода: `<peer>:<startedAt>` — переживает перезагрузку. */
   id: string
@@ -154,6 +172,9 @@ export interface StoredTurn {
   tokens: number | null
   /** id сообщения консоли, на которое отвечает ход — его якорь в хронологии. */
   afterId: number
+  /** Входящий конверт, породивший ход — от кого/рантайм/ts/topic/тело. Отсутствует,
+   *  когда ход начат не по IAP (владелец написал сам, /new, добор посреди хода). */
+  inbound?: StoredInbound
   steps: StoredStep[]
   /** Тела шагов подрезаны ради размера записи (сами шаги сохранены). */
   bodiesTrimmed?: boolean

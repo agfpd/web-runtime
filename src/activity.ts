@@ -25,7 +25,8 @@ import { basename, join } from 'path'
 import { spawnSync } from 'child_process'
 import { NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
-import type { StoredStep, StoredTurn } from './history.ts'
+import { extractIapEnvelopes, parseIapEnvelope, type IapEnvelope } from './envelope.ts'
+import type { StoredInbound, StoredStep, StoredTurn } from './history.ts'
 
 // ── tunables (env-overridable, web-namespaced) ─────────────────────────────────
 
@@ -43,6 +44,20 @@ const LIVE_RUNTIME_NEG_TTL_MS = 60_000
 
 export type ActivityEvent =
   | { kind: 'turn-start'; peer: string; runtime: string; ts: string; seq: number }
+  | {
+      kind: 'inbound'
+      peer: string
+      ts: string
+      seq: number
+      from: string
+      fromRuntime: string
+      fromIntelligence?: string
+      sentAt?: string
+      topic?: string
+      body: string
+      bodyTruncated?: boolean
+      attachments?: string[]
+    }
   | { kind: 'tool'; peer: string; ts: string; seq: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
   | { kind: 'tool-result'; peer: string; ts: string; seq: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; peer: string; ts: string; seq: number; chars?: number }
@@ -565,6 +580,10 @@ export interface RichReader {
 
 /** Сколько хвоста транскрипта дочитывать, подключившись ПОСРЕДИ хода. */
 const BACKFILL_BYTES = Number(process.env.WEB_RUNTIME_ACTIVITY_BACKFILL_BYTES ?? '') || 512 * 1024
+/** Окно поиска конверта-причины. Шире, чем добор шагов: причина ценнее ранних шагов,
+ *  а скан редкий (старт хода + считанные ретраи, не каждый poll), так что цена окна
+ *  приемлема. Покрывает и подключение ПОСРЕДИ уже наработавшего >512КБ хода. */
+const INBOUND_SCAN_BYTES = Number(process.env.WEB_RUNTIME_INBOUND_SCAN_BYTES ?? '') || 4 * 1024 * 1024
 
 /** Начало хода в транскрипте: у codex — явный маркер task_started; у claude —
  *  строка реального входящего сообщения (user-строка БЕЗ tool_result: у результатов
@@ -580,11 +599,11 @@ function isTurnBoundary(obj: unknown, runtime: string): boolean {
   return !content.some((c: any) => c && typeof c === 'object' && c.type === 'tool_result')
 }
 
-/** Дочитать хвост и вернуть события ТЕКУЩЕГО хода (после последней его границы).
- *  Нужно, когда наблюдатель появился, пока пир уже работал: иначе шаги, сделанные
- *  до подключения, не видны — блок «Working» стоит пустым и раскрывать нечего. */
-export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BACKFILL_BYTES): RawEvent[] {
-  const parse = runtime === 'codex' ? codexRichEvents : claudeRichEvents
+/** Прочитать хвост транскрипта (окном maxBytes от конца) и разобрать в объекты строк.
+ *  Общий примитив для добора шагов и для поиска конверта-причины: оба смотрят один и
+ *  тот же хвост текущего хода. Обрезанная границей окна первая строка отбрасывается;
+ *  недописанная прямо сейчас последняя строка молча пропускается. */
+function readTailObjects(path: string, maxBytes: number): unknown[] {
   let text: string
   try {
     const size = statSync(path).size
@@ -605,25 +624,117 @@ export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BA
   } catch {
     return []
   }
-  const lines = text.split('\n').filter(l => l.trim())
   const parsed: unknown[] = []
-  for (const line of lines) {
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
     try {
       parsed.push(JSON.parse(line))
     } catch {
       // хвост может быть дописан прямо сейчас — неполная строка не страшна
     }
   }
-  let start = 0
-  for (let i = parsed.length - 1; i >= 0; i--) {
-    if (isTurnBoundary(parsed[i], runtime)) {
-      start = i + 1
-      break
-    }
-  }
+  return parsed
+}
+
+/** Индекс последней границы хода в разобранном хвосте (−1 — границы нет в окне). */
+function lastBoundaryIndex(parsed: unknown[], runtime: string): number {
+  for (let i = parsed.length - 1; i >= 0; i--) if (isTurnBoundary(parsed[i], runtime)) return i
+  return -1
+}
+
+/** Дочитать хвост и вернуть события ТЕКУЩЕГО хода (после последней его границы).
+ *  Нужно, когда наблюдатель появился, пока пир уже работал: иначе шаги, сделанные
+ *  до подключения, не видны — блок «Working» стоит пустым и раскрывать нечего. */
+export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BACKFILL_BYTES): RawEvent[] {
+  const parse = runtime === 'codex' ? codexRichEvents : claudeRichEvents
+  const parsed = readTailObjects(path, maxBytes)
+  const bi = lastBoundaryIndex(parsed, runtime)
+  const start = bi < 0 ? 0 : bi + 1
   const events: RawEvent[] = []
   for (const obj of parsed.slice(start)) for (const e of parse(obj)) events.push(e)
   return events
+}
+
+// ── inbound envelope: the CAUSE of the turn (не что делал, а почему пошёл) ───────
+//
+// The triggering IAP envelope lives in the transcript at the turn boundary. Its
+// position differs by runtime and this is load-bearing:
+//   • claude — the boundary line IS a `type:'user'` message whose content carries
+//     the envelope (string, or an [image,text] array). Read it directly.
+//   • codex  — the boundary is `event_msg/task_started`; the envelope arrives a few
+//     lines LATER as `event_msg/user_message` (payload.message). We key on THAT type
+//     alone: it fires exactly once per real user input and is never a developer /
+//     doctrine line (which may QUOTE an <iap> example — e.g. the peer's own system
+//     prompt), never the `environment_context` bootstrap, and never the duplicate
+//     `response_item/message` carrier. Choosing the wrong line would mint a phantom
+//     cause from a quoted example.
+// Envelope decoding reuses the hardened codec (envelope.ts, В37/В38): prose around
+// the envelope (a "Новая сессия…" preamble) is skipped, quoted <iap> in a body never
+// truncates, structurally-invalid false starts resync.
+
+/** Плоский текст носителя-строки для поиска конверта. claude: message.content —
+ *  строка или массив блоков (берём text-блоки); codex: только payload.message. */
+function inboundCarrierText(obj: unknown, runtime: string): string {
+  const o = obj as Record<string, any> | null
+  if (!o) return ''
+  if (runtime === 'codex') {
+    const p = o.payload
+    return p && p.type === 'user_message' && typeof p.message === 'string' ? p.message : ''
+  }
+  if (o.type !== 'user') return ''
+  const content = o.message?.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content
+      .map(c => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : ''))
+      .filter(Boolean)
+      .join('\n')
+  }
+  return ''
+}
+
+/** Последний валидный IAP-конверт в тексте → StoredInbound, поля ВЕРБАТИМ. Тело
+ *  капается по EVENT_BODY_CAP (защитно: реальные тела ≤16КБ по MESSAGE_LIMIT ядра, но
+ *  многомегабайтная строка не должна стать SSE-кадром/строкой JSONL). `sentAt` — атрибут
+ *  `ts` как есть, без переформатирования: префикс даты у залежавшегося сообщения —
+ *  сигнал ядра «не свежее», свой рендер его бы стёр (доки 10). */
+export function inboundFromText(text: string): StoredInbound | undefined {
+  if (!text.includes('<iap ')) return undefined
+  const { envelopes } = extractIapEnvelopes(text)
+  if (!envelopes.length) return undefined
+  let env: IapEnvelope
+  try {
+    env = parseIapEnvelope(envelopes[envelopes.length - 1])
+  } catch {
+    return undefined
+  }
+  const capped = capBody(env.message)
+  const inbound: StoredInbound = { from: env.fromPersonality, fromRuntime: env.fromRuntime, body: capped.text }
+  if (env.fromIntelligence) inbound.fromIntelligence = env.fromIntelligence
+  if (env.sentAt) inbound.sentAt = env.sentAt
+  if (env.topic) inbound.topic = env.topic
+  if (capped.truncated) inbound.bodyTruncated = true
+  if (env.attachments.length) inbound.attachments = env.attachments
+  return inbound
+}
+
+/** Конверт-причина ТЕКУЩЕГО хода из хвоста транскрипта (undefined — ход начат не по
+ *  IAP: владелец написал в pane сам, /new без обёртки, либо конверт ещё не дописан). */
+export function inboundForCurrentTurn(path: string, runtime: string, maxBytes = INBOUND_SCAN_BYTES): StoredInbound | undefined {
+  const parsed = readTailObjects(path, maxBytes)
+  const bi = lastBoundaryIndex(parsed, runtime)
+  if (bi < 0) return undefined
+  if (runtime === 'codex') {
+    // Конверт — на первой user_message-строке ОТ границы и дальше (task_started идёт
+    // до неё). Пропускаем bootstrap/developer-строки, у которых конверта нет.
+    for (let i = bi; i < parsed.length; i++) {
+      const got = inboundFromText(inboundCarrierText(parsed[i], 'codex'))
+      if (got) return got
+    }
+    return undefined
+  }
+  // claude: конверт на самой строке-границе.
+  return inboundFromText(inboundCarrierText(parsed[bi], 'claude'))
 }
 
 export function createRichReader(path: string, runtime: string, startAtEof = true): RichReader | null {
@@ -694,6 +805,10 @@ interface Watcher {
   turnAfterId: number
   /** Своё сообщение ещё не записано (гонка verdict/turn-start) — переякорим. */
   awaitingOwnMsg: boolean
+  /** Конверт-причина хода (входящий IAP). null — ещё не найден или хода без IAP. */
+  inbound: StoredInbound | null
+  /** Сколько раз пытались достать конверт (транскрипт мог отстать от pane-busy). */
+  inboundTries: number
   /** Наблюдатель создан, когда пир УЖЕ работал → добрать шаги хода из хвоста. */
   attachedMidTurn: boolean
   /** Current-turn replay ring so a chat opened mid-turn sees the turn so far. */
@@ -704,6 +819,10 @@ interface Watcher {
 }
 
 const TURN_RING_CAP = 400
+/** Сколько тиков подряд пытаться достать конверт-причину, пока он не появится в
+ *  транскрипте. POLL_MS=500 → ~4с окна; дальше считаем, что хода без IAP (владелец
+ *  написал в pane напрямую) — молча прекращаем, блок останется без шапки-причины. */
+const INBOUND_MAX_TRIES = 8
 
 /** Omit distributed over a union (plain Omit collapses union members). */
 type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never
@@ -820,6 +939,8 @@ export class ActivityEngine {
       turnByCall: new Map(),
       turnAfterId: 0,
       awaitingOwnMsg: false,
+      inbound: null,
+      inboundTries: 0,
       // Пир уже занят в момент создания наблюдателя? Тогда первый же тик откроет
       // ход, которого мы не видели с начала — пометим для добора шагов.
       attachedMidTurn: (paneLogAgeMs(peer, runtime, this.env) ?? Infinity) < PANELOG_BUSY_MS,
@@ -857,6 +978,20 @@ export class ActivityEngine {
       }
     }
     if (raw.kind === 'tokens') watcher.tokens = raw.tokens
+  }
+
+  /** Достать конверт-причину текущего хода из хвоста транскрипта и, найдя, эмитнуть
+   *  событие `inbound` (оно же уедет в replay-кольцо и в durable-ход). Идемпотентно и
+   *  ограничено по попыткам: транскрипт может отстать от pane-busy на пару тиков. */
+  private captureInbound(watcher: Watcher): void {
+    if (watcher.inbound || watcher.inboundTries >= INBOUND_MAX_TRIES) return
+    watcher.inboundTries++
+    const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime, this.env)
+    if (!path) return
+    const inbound = inboundForCurrentTurn(path, watcher.runtime)
+    if (!inbound) return
+    watcher.inbound = inbound
+    this.emit(watcher, { kind: 'inbound', ...inbound })
   }
 
   private emit(watcher: Watcher, e: DistributiveOmit<ActivityEvent, 'ts' | 'seq' | 'peer'>): void {
@@ -912,12 +1047,18 @@ export class ActivityEngine {
       watcher.turnByCall = new Map()
       watcher.turnAfterId = this.lastMessageId(watcher.peer)
       watcher.awaitingOwnMsg = true
+      watcher.inbound = null
+      watcher.inboundTries = 0
       // /new rotates the transcript — re-locate at each turn start.
       const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime, this.env)
       if (path && watcher.reader?.path !== path) {
         watcher.reader = createRichReader(path, watcher.runtime)
       }
       this.emit(watcher, { kind: 'turn-start', runtime: watcher.runtime })
+      // Конверт-причина: почему пир вообще пошёл в ход. Пробуем сразу — при добавлении
+      // посреди хода он уже дописан; на живом старте транскрипт может отстать от
+      // pane-busy на пару тиков, тогда доберём ниже (captureInbound с ретраями).
+      this.captureInbound(watcher)
       // Подключились ПОСРЕДИ хода (пир уже работал, когда появился наблюдатель) —
       // дочитываем шаги этого хода из хвоста транскрипта. Без этого блок «Working»
       // стоял бы пустым: ридер начинает с конца файла и всё, что было до нас, не
@@ -952,6 +1093,10 @@ export class ActivityEngine {
       }
     }
 
+    // Конверт мог не успеть попасть в транскрипт к моменту turn-start (pane-busy
+    // опережает запись на пару тиков) — добираем, пока ход жив и попытки не исчерпаны.
+    if (watcher.turnActive && !watcher.inbound) this.captureInbound(watcher)
+
     // age === null = the pane-log vanished (rotation edge / session teardown) — that
     // is definitively NOT busy; without this branch a vanished log wedges the turn open.
     if (watcher.turnActive && !busy && !events.length && (age === null || age >= PANELOG_BUSY_MS)) {
@@ -978,6 +1123,7 @@ export class ActivityEngine {
             durationMs,
             tokens: watcher.tokens,
             afterId: watcher.turnAfterId,
+            ...(watcher.inbound ? { inbound: watcher.inbound } : {}),
             steps: watcher.turnSteps,
           })
         } catch {

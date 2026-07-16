@@ -517,6 +517,33 @@
   pre.io .iolabel { display: block; color: var(--tertiary-label); font-size: 11px; margin-bottom: 3px; }
   .ttext { margin-top: 7px; white-space: pre-wrap; word-break: break-word; }
   .thinkrow { margin-top: 7px; color: var(--tertiary-label); font-style: italic; font-size: 12px; }
+  /* ── входящий конверт (причина хода) ── */
+  .turn .thead .chev { margin-left: auto; }
+  /* Шапка-причина у свёрнутого блока: кто дёрнул пира — виден всегда. */
+  .tcause { color: var(--secondary-label); font-size: 12px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; max-width: 22ch; flex: none; }
+  .tcause::first-letter { color: var(--tint); }
+  .inbound { margin: 2px 0 6px; padding: 7px 9px; background: var(--bg2);
+    border-left: 2px solid var(--tint); border-radius: 6px; }
+  .inmeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
+    font-size: 12px; color: var(--secondary-label); }
+  .inmeta .incaret { color: var(--tint); font-weight: 700; }
+  .inmeta .infrom { font-weight: 620; color: var(--label); }
+  .inmeta .inrt { font-weight: 590; }
+  .inmeta .ints { color: var(--tertiary-label); font-variant-numeric: tabular-nums; }
+  .inmeta .intopic { color: var(--secondary-label); }
+  .inmeta .intopic::before { content: "· "; color: var(--tertiary-label); }
+  .inmeta .inatt { color: var(--tertiary-label); }
+  .inbody { margin-top: 5px; white-space: pre-wrap; word-break: break-word;
+    font-size: 12.5px; line-height: 1.42; color: var(--label); }
+  /* Потолок тела: клэмп по высоте, полный текст остаётся в DOM (разворот кнопкой). */
+  .inbody.clamp { max-height: 7.4em; overflow: hidden;
+    -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent);
+    mask-image: linear-gradient(180deg, #000 72%, transparent); }
+  .inbody.open { max-height: none; }
+  .inmore { margin-top: 4px; padding: 2px 0; background: none; border: 0; cursor: pointer;
+    color: var(--tint); font-size: 12px; font-weight: 590; }
+  .intrunc { margin-top: 4px; color: var(--tertiary-label); font-size: 11px; font-style: italic; }
   /* ── mobile ── */
   @media (max-width: 720px) {
     #sidebar { width: 100%; }
@@ -924,6 +951,7 @@ async function loadPeerTurns(peer) {
   const restored = body.turns.map(t => ({
     key: t.id, seq: 0, peer: t.peer, runtime: t.runtime || '',
     startedAt: t.startedAt, afterId: t.afterId, awaitingOwnMsg: false,
+    inbound: t.inbound || null, inboundOpen: false,
     steps: (t.steps || []).map(s => ({ ...s, open: false })),
     byCall: Object.create(null), thinking: false, tokens: t.tokens,
     live: false, durationMs: t.durationMs, collapsed: true, bodiesTrimmed: !!t.bodiesTrimmed,
@@ -1248,21 +1276,51 @@ function renderStepHtml(s, i, tkey) {
     '<div class="tbody">' + body + '</div></div>';
 }
 
+// Карточка входящего IAP-конверта — ПРИЧИНА хода (кто дёрнул пира и о чём). Тело
+// вербатим (esc, не markdown), длинное — под клэмпом с «развернуть» (полный текст
+// всегда в DOM: никаких «…» без доступа к остальному). Свёртка и потолок — здесь, в
+// самом юните, чтобы плотный трафик флота не вытеснял чат (п.3 постановки).
+function renderInboundHtml(t) {
+  const inb = t.inbound;
+  if (!inb) return '';
+  const rt = inb.fromRuntime || '';
+  const meta = [];
+  if (inb.sentAt) meta.push('<span class="ints">' + esc(inb.sentAt) + '</span>');
+  if (inb.topic) meta.push('<span class="intopic">' + esc(inb.topic) + '</span>');
+  if (inb.attachments && inb.attachments.length) meta.push('<span class="inatt">📎 ' + inb.attachments.length + '</span>');
+  const longBody = inb.body.length > 180 || inb.body.split('\n').length > 4;
+  const bodyCls = 'inbody' + (t.inboundOpen ? ' open' : (longBody ? ' clamp' : ''));
+  const more = longBody
+    ? '<button class="inmore" type="button">' + (t.inboundOpen ? 'свернуть' : 'развернуть') + '</button>' : '';
+  const trunc = inb.bodyTruncated
+    ? '<div class="intrunc">тело обрезано движком (защитный кап 32КБ)</div>' : '';
+  return '<div class="inbound">' +
+    '<div class="inmeta"><span class="incaret">◂</span>' +
+    '<span class="infrom">' + esc(inb.from) + '</span>' +
+    (rt ? '<span class="inrt" style="color:' + runtimeColor(rt) + '">' + esc(rt) + '</span>' : '') +
+    meta.join('') + '</div>' +
+    '<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more + '</div>';
+}
+
 function renderTurnHtml(t) {
   const state_ = t.live ? '<span class="pulse"></span><span class="tstate">Working</span>'
                         : '<span class="tstate">Worked ' + fmtDur(t.durationMs || 0) + '</span>';
-  // Пустой блок не притворяется раскрывающимся: шеврон только когда есть что
-  // показать (баг владельца — «шеврон есть, а не раскрывается»); вместо пустоты
-  // честная строка о том, что шагов пока нет.
-  const empty = !t.steps.length && !t.thinking;
-  const inner = empty
-    ? '<div class="thinkrow">' + (t.live ? 'шагов пока нет' : 'без инструментов') + '</div>'
-    : t.steps.map((s, i) => renderStepHtml(s, i, t.key)).join('') +
-      (t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '');
+  // Шапка-причина: кто дёрнул пира — видно даже у свёрнутого блока (◂ from). Полный
+  // конверт (рантайм/ts/topic/тело) — в раскрытом блоке карточкой.
+  const cause = t.inbound ? '<span class="tcause" title="входящий IAP">◂ ' + esc(t.inbound.from) + '</span>' : '';
+  // Пустой блок (нет ни шагов, ни причины) не притворяется раскрывающимся: шеврон
+  // только когда есть что показать (баг владельца — «шеврон есть, а не раскрывается»).
+  const empty = !t.steps.length && !t.thinking && !t.inbound;
+  const hasSteps = t.steps.length || t.thinking;
+  const stepsInner = hasSteps
+    ? t.steps.map((s, i) => renderStepHtml(s, i, t.key)).join('') +
+      (t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '')
+    : '<div class="thinkrow">' + (t.live ? 'шагов пока нет' : 'без инструментов') + '</div>';
+  const inner = empty ? stepsInner : renderInboundHtml(t) + stepsInner;
   return '<div class="turn' + (t.live ? ' live' : '') + (t.collapsed ? ' collapsed' : '') +
     (empty ? ' empty' : '') + '" data-turn="' + t.key + '">' +
     '<div class="thead" title="' + esc(t.runtime || '') + '">' + state_ +
-    '<span class="tinfo">' + turnInfo(t) + '</span>' +
+    '<span class="tinfo">' + turnInfo(t) + '</span>' + cause +
     (empty ? '' : '<span class="chev">⌄</span>') + '</div>' +
     '<div class="tlist">' + inner + '</div></div>';
 }
@@ -1291,6 +1349,7 @@ function handleActivity(e) {
       // нему, как только оно запишется: ход отвечает именно на него.
       afterId: maxMsgIdFor(peer),
       awaitingOwnMsg: state.pending.some(p => p.peer === peer),
+      inbound: null, inboundOpen: false,
       steps: [], byCall: Object.create(null), thinking: false, tokens: null,
       live: true, durationMs: 0, collapsed: false,
     });
@@ -1301,6 +1360,17 @@ function handleActivity(e) {
   if (!t || !t.live) { // события без своего turn-start (подключились посреди хода)
     handleActivity({ kind: 'turn-start', peer, ts: e.ts, runtime: '' });
     t = arr[arr.length - 1];
+  }
+  if (e.kind === 'inbound') {
+    // Конверт-причина хода: кто дёрнул пира и о чём. Кладём на ход целиком —
+    // рендерится шапкой-причиной (◂ from) + разворачиваемой карточкой конверта.
+    t.inbound = {
+      from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence,
+      sentAt: e.sentAt, topic: e.topic, body: e.body,
+      bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [],
+    };
+    patchTurn(t);
+    return;
   }
   if (e.kind === 'tool') {
     const s = { tool: e.tool, open: false };
@@ -1715,6 +1785,15 @@ $('log').addEventListener('click', e => {
   if (!e.target.closest) return;
   const btn = e.target.closest('.spk');
   if (btn) { speakMessage(btn, Number(btn.dataset.mid)); return; }
+  const more = e.target.closest('.inmore');
+  if (more) {
+    // Разворот тела конверта. Держим в состоянии хода (t.inboundOpen), а не в DOM:
+    // patchTurn перерисовывает блок на каждом шаге — иначе разворот схлопывался бы.
+    const block = more.closest('.turn');
+    const t = block && (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
+    if (t) { t.inboundOpen = !t.inboundOpen; patchTurn(t); }
+    return;
+  }
   const stepHdr = e.target.closest('.tcard > .thdr');
   if (stepHdr) {
     const card = stepHdr.parentElement;
