@@ -85,3 +85,51 @@ describe('UI консоли англоязычен — оба способа з�
       .toEqual(['подсказка'])
   })
 })
+
+// ── ОДИН размер: кружки и мелкий шрифт панели ─────────────────────────────────
+// Владелец (12:26): «надписи сделать одного размера как снизу. Круги и маленький
+// шрифт должен быть одного размера». Замер mrbrowser показал ФАКТИЧЕСКИЙ
+// рассинхрон, которого в коде не видно (каждое место по отдельности осмысленно):
+// кружки 7px (шапка) / 8px (легенда) / 9px (строка пира); мелкий шрифт 10.5px
+// (легенда) против 12px (статус пира). Строки легенды при этом СОВПАДАЛИ — то
+// есть исходное чтение задачи было неверным, а глаз владельца — верным.
+// Пинним, потому что дрейф размеров возвращается молча и ловится только глазом.
+describe('панель — один масштаб', () => {
+  const css = (): string => {
+    const html = readFileSync(join(import.meta.dir, '..', 'src', 'client.html'), 'utf8')
+    return [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m => m[1]).join('\n')
+  }
+  /** Размеры круглых индикаторов: правило → width. */
+  const circleSizes = (): string[] => {
+    const out: string[] = []
+    for (const m of css().matchAll(/(^|\s)\.(dot|rdot)\s*\{([^}]*)\}/g)) {
+      const w = /width:\s*([\d.]+px)/.exec(m[3])
+      if (w) out.push(w[1])
+    }
+    return out
+  }
+
+  test('кружок ровно одного размера во всём интерфейсе', () => {
+    const sizes = circleSizes()
+    expect(sizes.length).toBeGreaterThan(0)
+    expect([...new Set(sizes)]).toEqual(['8px']) // было ['7px','8px','9px']
+  })
+
+  test('нет переопределений размера кружка под конкретное место', () => {
+    // `#legend .rdot { width: … }` — ровно так и разъезжается «один размер».
+    expect(/#legend\s+\.rdot\s*\{[^}]*width:/.test(css())).toBe(false)
+  })
+
+  test('мелкий шрифт панели — один: статус пира = легенда', () => {
+    const grab = (sel: string): string | undefined => {
+      const m = new RegExp(`${sel}\\s*\\{([^}]*)\\}`).exec(css())
+      return m ? /font-size:\s*([\d.]+px)/.exec(m[1])?.[1] : undefined
+    }
+    const legend = grab('#legend')
+    const last = grab('\\.peer \\.last')
+    const act = grab('\\.peer \\.act')
+    expect(legend).toBeDefined()
+    expect(last).toBe(legend!) // «как снизу» — по легенде
+    expect(act).toBe(legend!)
+  })
+})

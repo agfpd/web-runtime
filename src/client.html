@@ -136,7 +136,7 @@
   /* Шрифт как раньше, но в новых (узких) границах — правка владельца. */
   header .title { font-weight: 600; font-size: 15px; }
   header .meta { color: var(--secondary-label); font-size: 12px; margin-left: auto; display: flex; gap: 11px; align-items: center; }
-  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--stopped); vertical-align: middle; margin-right: 4px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--stopped); vertical-align: middle; margin-right: 4px; }
   .dot.on { background: var(--live); }
   main { flex: 1; display: flex; min-height: 0; }
   /* ── sidebar ── */
@@ -162,8 +162,14 @@
   }
   .peer:hover { background: var(--bg3); }
   .peer.sel { background: var(--bg3); box-shadow: inset 3px 0 0 var(--accent); }
-  .peer .glyphs { flex: none; width: 34px; display: inline-flex; gap: 4px; align-items: center; }
-  .rdot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--rt); flex: none; }
+  /* Кружки — часть строки статуса, а не колонка слева: фиксированной ширины больше
+     нет, они прижаты к «last active» и с ним же выровнены по базовой линии текста. */
+  .peer .subrow { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .peer .glyphs { flex: none; display: inline-flex; gap: 4px; align-items: center; }
+  /* ОДИН размер кружка на весь интерфейс. Было три (7px в шапке, 8px в легенде,
+     9px у пира) — глаз владельца поймал рассинхрон, которого в коде «не видно»:
+     каждое место по отдельности выглядит осмысленно. Замер mrbrowser это и показал. */
+  .rdot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--rt); flex: none; }
   .rdot.r-live { background: var(--rt); }
   .rdot.r-asleep { background: transparent; }
   .rdot.r-stopped { background: transparent; opacity: .35; }
@@ -173,7 +179,6 @@
   }
   #legend .lrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   #legend .lrow2 { margin-top: 4px; }
-  #legend .rdot { width: 8px; height: 8px; }
   .rdot.mono { --rt: var(--secondary-label); }
   /* Системные пиры — индикаторами в шапке, рядом с chat/fleet (правка владельца) */
   #sysInd { display: inline-flex; gap: 2px; align-items: center; }
@@ -186,7 +191,7 @@
   .dot.idle { background: var(--asleep); opacity: .5; }
   .peer .name { font-weight: 590; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .peer .desc { color: var(--secondary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .peer .last { color: var(--tertiary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .peer .last { color: var(--tertiary-label); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
   .peer .col { min-width: 0; flex: 1; }
   .badge {
     flex: none; background: var(--tint); color: #fff; font-size: 12px; font-weight: 600;
@@ -473,7 +478,7 @@
   }
   .apv-note { font-size: 12px; color: var(--secondary-label); margin-top: 6px; }
   /* ── activity turn block (веха 2) ── */
-  .peer .act { color: var(--tint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .peer .act { color: var(--tint); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
   /* GPT-эталон: работа — тонкие сворачиваемые строки, без рамок и панелей */
   .turn { align-self: stretch; max-width: 72ch; font-size: 13px; padding: 2px 0; }
   .turn .thead {
@@ -895,10 +900,11 @@ function peerRowHtml(p) {
   } else {
     sub = '<span class="last">—</span>';
   }
+  // Кружки рантаймов стоят ПЕРЕД статусом, в одной строке с ним (правка владельца):
+  // они и есть часть статуса пира, а не отдельная колонка слева от имени.
   return '<div class="peer' + (state.selected === p.personality ? ' sel' : '') + '" data-peer="' + esc(p.personality) + '" title="' + esc(p.description || p.personality) + '">' +
-    '<span class="glyphs">' + glyphs + '</span>' +
     '<span class="col"><span class="name">' + esc(p.personality) + '</span><br>' +
-    sub + '</span>' +
+    '<span class="subrow"><span class="glyphs">' + glyphs + '</span>' + sub + '</span></span>' +
     (unread ? '<span class="badge">' + unread + '</span>' : '') +
     '</div>';
 }
