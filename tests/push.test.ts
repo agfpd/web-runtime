@@ -15,6 +15,7 @@ import {
   resetVapidJwtCache,
   sendPush,
   signVapidJwt,
+  topicFor,
   vapidAuthHeader,
   type PushSubscriptionJson,
   type VapidKeys,
@@ -246,22 +247,34 @@ describe('sendPush — контракт с пуш-сервисом', () => {
     expect(h.Urgency).toBe('high') // ответ ждут; у аппрува дедлайн 300с
     expect(h['Content-Encoding']).toBe('aes128gcm')
     expect(h.Authorization).toContain('vapid t=')
-    expect(h.Topic).toBe('msg-boris')
+    // ЖИЛ БАГ: здесь стояло `toBe('msg-boris')` — тест закреплял НАШЕ допущение
+    // (Topic = очищенный тег), а не контракт Apple. Он был зелёным, пока пуши
+    // владельцу молча не доходили: Apple декодирует Topic как base64url, а длина
+    // 9 (≡1 mod 4) для base64 невозможна → 400 BadWebPushTopic.
+    expect(h.Topic).toBe(await topicFor('msg-boris'))
     // тело — не открытый текст
     const body = new Uint8Array(seen!.init.body as ArrayBuffer)
     expect(new TextDecoder().decode(body)).not.toContain('ответил')
     expect(body.length).toBeGreaterThan(86)
   })
 
-  test('Topic чистится под требования Apple (≤32, url-safe)', async () => {
+  test('Topic валиден для Apple при ЛЮБОМ теге: ≤32, url-safe, НЕ пуст, декодируем', async () => {
     let seen: Record<string, string> = {}
     const fake = (async (_u: string, init: RequestInit) => {
       seen = init.headers as Record<string, string>
       return new Response('', { status: 201 })
     }) as unknown as typeof fetch
-    await sendPush(sub, { title: 't', body: 'b', tag: 'аппрув/пира:боря!!' + 'x'.repeat(40) }, keys, fake)
-    expect(seen.Topic.length).toBeLessThanOrEqual(32)
-    expect(seen.Topic).toMatch(/^[A-Za-z0-9_-]*$/)
+    // Тег-людоед: кириллица, спецсимволы, длина за пределом. Прежняя чистка на
+    // «чисто кириллическом» теге давала ПУСТОЙ Topic — и `*` в старом regexp это
+    // пропускал. Теперь топик строится хешом и валиден по построению.
+    for (const tag of ['аппрув/пира:боря!!' + 'x'.repeat(40), 'онемел', 'msg-boris']) {
+      await sendPush(sub, { title: 't', body: 'b', tag }, keys, fake)
+      expect(seen.Topic.length).toBeLessThanOrEqual(32) // предел RFC 8030
+      expect(seen.Topic.length).toBeGreaterThan(0) // пустой Topic = BadWebPushTopic
+      expect(seen.Topic).toMatch(/^[A-Za-z0-9_-]+$/) // + а не *: пустое недопустимо
+      expect(seen.Topic.length % 4).not.toBe(1) // невозможная для base64 длина
+      expect(() => b64urlDecode(seen.Topic)).not.toThrow()
+    }
   })
 
   test('410 и 404 → подписка мертва (gone), а не «повторить»', async () => {
@@ -318,5 +331,70 @@ describe('VAPID subject — регресс BadJwtToken', () => {
     expect(payload.sub).toBe('https://github.com/agfpd/web-runtime')
     expect(/^(https?:|mailto:)/.test(payload.sub)).toBe(true)
     expect(() => new URL(payload.sub)).not.toThrow()
+  })
+})
+
+// ── Topic (RFC 8030) — регресс «пуши владельцу молчали» ────────────────────────
+// Apple декодирует Topic как base64url: длина ≡1 (mod 4) невозможна для base64 и
+// даёт 400 BadWebPushTopic. Живой замер 16.07: 6/6 тегов длины ≡1 mod 4 с разным
+// содержимым отвергнуты, длины ≡0 mod 4 в тот же endpoint доставлялись.
+// `msg-boris` (9 символов) ⇒ владелец не видел баннеров о сообщениях НИ РАЗУ.
+describe('topicFor — Topic валиден ПО ПОСТРОЕНИЮ, а не после чистки', () => {
+  const B64URL = /^[A-Za-z0-9_-]+$/
+
+  test('боевые теги, включая молча падавшие, дают валидный Topic', async () => {
+    const tags = [
+      'msg-boris',          // 9 ≡1 mod 4 — ровно тот, что убивал пуши владельцу
+      'notice-iapeer-429',  // 17 ≡1 mod 4 — отказ 16.07 10:21
+      'msg-doc',
+      'apv-og-5a52fced',
+      'notice-mergemind-429',
+    ]
+    for (const tag of tags) {
+      const topic = await topicFor(tag)
+      expect(topic.length).toBe(24)
+      expect(topic.length % 4).not.toBe(1) // невозможная для base64 длина
+      expect(topic.length).toBeLessThanOrEqual(32) // предел RFC 8030
+      expect(B64URL.test(topic)).toBe(true)
+      expect(() => b64urlDecode(topic)).not.toThrow() // Apple ДЕКОДИРУЕТ — обязано
+    }
+  })
+
+  test('теги, на которых прежняя чистка давала пустой/битый Topic', async () => {
+    // Кириллица/эмодзи прежде вычищались в '' → пустой заголовок → BadWebPushTopic.
+    for (const tag of ['онемел', '📎', '', 'a', '—·—']) {
+      const topic = await topicFor(tag)
+      expect(topic.length).toBe(24)
+      expect(B64URL.test(topic)).toBe(true)
+    }
+  })
+
+  test('детерминирован (коалесцирование живо) и различает теги', async () => {
+    expect(await topicFor('msg-boris')).toBe(await topicFor('msg-boris'))
+    expect(await topicFor('msg-boris')).not.toBe(await topicFor('msg-doc'))
+  })
+
+  test('sendPush ставит валидный Topic в заголовок; без тега заголовка нет', async () => {
+    const keys = await generateVapidKeys('https://example.com')
+    // ключи получателя — из вектора RFC 8291 §5 (заведомо валидные)
+    const sub: PushSubscriptionJson = {
+      endpoint: 'https://web.push.apple.com/abc',
+      keys: {
+        p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',
+        auth: 'BTBZMqHH6r4Tts7J_aSIgg',
+      },
+    }
+    let seen: Record<string, string> = {}
+    const fakeFetch = (async (_u: unknown, init: { headers: Record<string, string> }) => {
+      seen = init.headers
+      return new Response('', { status: 201 })
+    }) as unknown as typeof fetch
+    const r = await sendPush(sub, { title: 't', body: 'b', url: '/', tag: 'msg-boris' }, keys, fakeFetch)
+    expect(r.ok).toBe(true)
+    expect(seen.Topic).toBe(await topicFor('msg-boris'))
+    expect(seen.Topic.length % 4).not.toBe(1)
+
+    await sendPush(sub, { title: 't', body: 'b', url: '/' }, keys, fakeFetch)
+    expect(seen.Topic).toBeUndefined() // нет тега — нет заголовка (а не пустой)
   })
 })

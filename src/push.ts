@@ -229,6 +229,31 @@ export async function encryptPushPayload(
 
 // ── отправка ──────────────────────────────────────────────────────────────────
 
+/** Длина base64-строки, которую Apple ПРИНИМАЕТ. 24 — не «на глаз»: ровно такой
+ *  топик (`notice-iapeer-memory-<err>`) живьём доставлялся 15.07, то есть длина
+ *  доказана продом; 32 — предел RFC 8030, к границе не жмёмся. 24 символа base64 =
+ *  18 байт хеша = 144 бита против коллизий, чего с запасом хватает. */
+const TOPIC_LEN = 24
+
+/** Topic для RFC 8030 из нашего тега коалесцирования.
+ *
+ *  Apple ДЕКОДИРУЕТ Topic как base64url и отвергает недекодируемое — `400
+ *  BadWebPushTopic`. Длина ≡1 (mod 4) — ЕДИНСТВЕННАЯ невозможная для base64, и она
+ *  била нас молча: `msg-boris` = 9 символов ⇒ пуш владельцу о сообщении от boris
+ *  не доходил НИ РАЗУ (проверено живьём: 6/6 тегов длины ≡1 mod 4 с разным
+ *  содержимым → BadWebPushTopic; топики длины ≡0 mod 4 в тот же endpoint
+ *  доставлялись). Прежний код «санитайзил» алфавит и резал до 32 — обе проверки
+ *  проходили, а длина оставалась невалидной: тихий отказ на четверти всех тегов.
+ *
+ *  Поэтому топик не САНИТАЙЗИМ, а СТРОИМ валидным по построению: base64url от
+ *  SHA-256 тега. Алфавит и длина корректны всегда, каким бы тег ни был (кириллица,
+ *  эмодзи, пусто после чистки — прежде это давало пустой заголовок). Детерминирован:
+ *  один тег → один топик, коалесцирование очереди живо. */
+export async function topicFor(tag: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', utf8(tag) as unknown as ArrayBuffer)
+  return b64urlEncode(new Uint8Array(digest)).slice(0, TOPIC_LEN)
+}
+
 export type PushSendResult =
   | { ok: true; status: number }
   /** Подписка мертва (410, у Apple также 404) — вычистить из стора. */
@@ -264,8 +289,7 @@ export async function sendPush(
     'Content-Type': 'application/octet-stream',
     Authorization: await vapidAuthHeader(keys, sub.endpoint),
   }
-  // Topic ≤32 символа, алфавит URL-safe base64 (Apple: BadWebPushTopic иначе).
-  if (message.tag) headers.Topic = message.tag.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32)
+  if (message.tag) headers.Topic = await topicFor(message.tag)
   try {
     const res = await fetchImpl(sub.endpoint, {
       method: 'POST',
