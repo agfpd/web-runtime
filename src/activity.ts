@@ -756,8 +756,18 @@ export function inboundFromText(text: string): StoredInbound | undefined {
 }
 
 /** Конверт-причина ТЕКУЩЕГО хода из хвоста транскрипта (undefined — ход начат не по
- *  IAP: владелец написал в pane сам, /new без обёртки, либо конверт ещё не дописан). */
-export function inboundForCurrentTurn(path: string, runtime: string, maxBytes = INBOUND_SCAN_BYTES): StoredInbound | undefined {
+ *  IAP: владелец написал в pane сам, /new без обёртки, либо конверт ещё не дописан).
+ *
+ *  `sinceMs` — нижняя граница ДОВЕРИЯ (движок знает её из контекста хода: старт хода
+ *  − фора, конец последнего записанного хода, начало живого файла). С ней конверт
+ *  ищется ХОДОМ ВПЕРЁД от границы доверия: первая граница с валидным конвертом и
+ *  временем ≥ sinceMs — причина хода. Это закрывает ходы, где ПОСЛЕ конверта-причины
+ *  легли user-строки БЕЗ конверта (mid-turn инъекции: "Tool loaded.", хук-заметки,
+ *  события мониторов) — последняя граница конверта не несёт, хотя причина лежит
+ *  границей раньше (замер 17.07: живой блок web-runtime «без конверта вообще»).
+ *  Без `sinceMs` (нет доверенной опоры) — прежнее консервативное правило «только
+ *  последняя граница»: честная омиссия лучше правдоподобно-чужого конверта. */
+export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: number, maxBytes = INBOUND_SCAN_BYTES): StoredInbound | undefined {
   const parsed = readTailObjects(path, maxBytes)
   const bi = lastBoundaryIndex(parsed, runtime)
   if (bi < 0) return undefined
@@ -770,7 +780,17 @@ export function inboundForCurrentTurn(path: string, runtime: string, maxBytes = 
     }
     return undefined
   }
-  // claude: конверт на самой строке-границе.
+  if (sinceMs !== undefined && sinceMs > 0) {
+    for (let i = 0; i < parsed.length; i++) {
+      if (!isTurnBoundary(parsed[i], 'claude')) continue
+      const at = lineTime(parsed[i])
+      if (at === undefined || at < sinceMs) continue
+      const got = inboundFromText(inboundCarrierText(parsed[i], 'claude'))
+      if (got) return got
+    }
+    return undefined
+  }
+  // claude без опоры: конверт на самой строке-границе.
   return inboundFromText(inboundCarrierText(parsed[bi], 'claude'))
 }
 
@@ -848,6 +868,9 @@ interface Watcher {
   inbound: StoredInbound | null
   /** Сколько раз пытались достать конверт (транскрипт мог отстать от pane-busy). */
   inboundTries: number
+  /** Нижняя граница доверия для поиска конверта-причины (мс; 0 — опоры нет →
+   *  консервативный поиск только по последней границе). См. inboundForCurrentTurn. */
+  causeFloor: number
   /** Наблюдатель создан, когда пир УЖЕ работал → добрать шаги хода из хвоста. */
   attachedMidTurn: boolean
   /** Current-turn replay ring so a chat opened mid-turn sees the turn so far. */
@@ -993,6 +1016,7 @@ export class ActivityEngine {
       awaitingOwnMsg: false,
       inbound: null,
       inboundTries: 0,
+      causeFloor: 0,
       // Пир уже занят в момент создания наблюдателя? Тогда первый же тик откроет
       // ход, которого мы не видели с начала — пометим для добора шагов.
       attachedMidTurn: (paneLogAgeMs(peer, runtime, this.env) ?? Infinity) < PANELOG_BUSY_MS,
@@ -1078,6 +1102,9 @@ export class ActivityEngine {
     watcher.turnRing = []
     watcher.inbound = null
     watcher.inboundTries = 0
+    // Живой файл начинается со своей сессии — его первая строка и есть граница
+    // доверия: конверт старше начала файла принадлежать этому ходу не может.
+    watcher.causeFloor = Math.max(transcriptStartedAt(path), this.lastRecordedTurnEnd(watcher.peer))
     this.log('activity.rebind', { peer: watcher.peer, transcript: path })
     // Повторный turn-start того же хода: клиент ПЕРЕСОБИРАЕТ живой блок, а не плодит
     // второй (обработчик turn-start замещает висящий live-блок).
@@ -1100,7 +1127,7 @@ export class ActivityEngine {
     const path = watcher.reader?.path
     if (!path || !this.transcriptIsLive(path, watcher)) return
     watcher.inboundTries++
-    const inbound = inboundForCurrentTurn(path, watcher.runtime)
+    const inbound = inboundForCurrentTurn(path, watcher.runtime, watcher.causeFloor > 0 ? watcher.causeFloor : undefined)
     if (!inbound) return
     // Своё же сообщение владельца, ушедшее ЧЕРЕЗ ЭТУ консоль, уже стоит в ленте
     // сообщением — конверт показал бы его текст вторым экраном. Подавляем у
@@ -1185,6 +1212,14 @@ export class ActivityEngine {
       watcher.awaitingOwnMsg = true
       watcher.inbound = null
       watcher.inboundTries = 0
+      // Опора поиска конверта-причины: живой старт хода ограничен точно (конверт
+      // ложится за секунды до pane-busy) + конец последнего записанного хода
+      // отсекает причину ПРЕДЫДУЩЕГО хода при быстрой смене ходов. Подключение
+      // ПОСРЕДИ хода (рестарт консоли) старта не знает — там только запись; у пира
+      // без записей опоры нет вовсе (0 → консервативный поиск по последней границе).
+      watcher.causeFloor = watcher.attachedMidTurn
+        ? this.lastRecordedTurnEnd(watcher.peer)
+        : Math.max(watcher.turnStartedAt - TRANSCRIPT_LIVE_SLACK_MS, this.lastRecordedTurnEnd(watcher.peer))
       // /new rotates the transcript — re-locate at each turn start.
       const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime, this.env)
       if (path && watcher.reader?.path !== path) {

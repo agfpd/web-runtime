@@ -323,6 +323,63 @@ describe('ActivityEngine → свежая сессия (файл транскр�
   }, 15000)
 })
 
+// ── конверт-причина переживает mid-turn инъекции без конверта ──────────────────
+// Замер 17.07 (смоук mrbrowser, чат web-runtime): живой блок «Working» с десятками
+// шагов — и БЕЗ конверта вообще. Причина: ход живого агента содержит user-строки
+// БЕЗ <iap> ПОСЛЕ конверта-причины (mid-turn инъекции: "Tool loaded.", хук-заметки,
+// события мониторов) — каждая формально граница хода, и правило «конверт на
+// последней границе» честно сдавалось. Теперь движок ищет ходом вперёд от границы
+// доверия (старт хода − фора / конец последней записи): первая граница с валидным
+// конвертом — причина.
+describe('ActivityEngine → конверт-причина при mid-turn инъекциях', () => {
+  test('user-строки без конверта после причины не гасят шапку хода', async () => {
+    setup()
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({
+      env: { ...env, HOME: home } as NodeJS.ProcessEnv,
+      listPeers: () => ['tester'],
+      lastMessageId: () => 1,
+      onTurnComplete: t => recorded.push(t),
+    })
+    try {
+      touch(paneLog, 60_000) // пир спит: наблюдатель рождается ВНЕ хода
+      const unsub = engine.subscribe('tester', () => {})
+      await sleep(700)
+      touch(paneLog, 0) // ход начинается ЖИВЫМ стартом → опора: старт хода − фора
+      await sleep(700)
+      const now = () => new Date().toISOString()
+      // конверт-причина, затем работа, затем ИНЪЕКЦИЯ без конверта, затем ещё работа
+      appendFileSync(transcript, JSON.stringify({
+        type: 'user', timestamp: now(),
+        message: { role: 'user', content: '<iap from="boris" runtime="claude" intelligence="artificial" ts="12:15:00">\n<msg>задача</msg>\n</iap>' },
+      }) + '\n')
+      appendFileSync(transcript, JSON.stringify({
+        type: 'assistant', timestamp: now(),
+        message: { content: [{ type: 'tool_use', id: 'w1', name: 'Bash', input: { command: 'x' } }] },
+      }) + '\n')
+      appendFileSync(transcript, JSON.stringify({
+        type: 'user', timestamp: now(),
+        message: { role: 'user', content: 'Tool loaded.' }, // инъекция: граница БЕЗ конверта
+      }) + '\n')
+      appendFileSync(transcript, JSON.stringify({
+        type: 'assistant', timestamp: now(),
+        message: { content: [{ type: 'tool_use', id: 'w2', name: 'Read', input: { file_path: '/x' } }] },
+      }) + '\n')
+      touch(paneLog, 0)
+      await sleep(1200) // ретраи captureInbound идут, пока ход жив
+      touch(paneLog, 6000)
+      await sleep(1200)
+      unsub()
+      expect(recorded.length).toBe(1)
+      // конверт-причина найден, хотя ПОСЛЕДНЯЯ граница ("Tool loaded.") его не несёт
+      expect(recorded[0].inbound?.from).toBe('boris')
+      expect(recorded[0].inbound?.body).toBe('задача')
+    } finally {
+      engine.stop()
+    }
+  }, 15000)
+})
+
 // ── добор хвоста не переписывает уже записанное ───────────────────────────────
 // Рестарт консоли создаёт наблюдателя заново; он видит занятого пира и дочитывает
 // от последней ГРАНИЦЫ в транскрипте — а она может быть часовой давности. Живой
