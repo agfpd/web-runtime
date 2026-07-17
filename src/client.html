@@ -1485,7 +1485,7 @@ function handleActivity(e) {
   const peer = e.peer;
   const arr = turnsFor(peer);
   if (e.kind === 'turn-start') {
-    arr.push({
+    const fresh = {
       key: 't' + (++turnSeq), seq: turnSeq, peer, runtime: e.runtime || '',
       startedAt: Date.parse(e.ts) || Date.now(),
       // Место хода в хронологии: сразу за последним сообщением пира. Если своё
@@ -1496,7 +1496,18 @@ function handleActivity(e) {
       inbound: null, inboundOpen: false,
       steps: [], byCall: Object.create(null), thinking: false, tokens: null,
       live: true, durationMs: 0, collapsed: false,
-    });
+    };
+    const prev = arr.length ? arr[arr.length - 1] : null;
+    if (prev && prev.live) {
+      // Повторный turn-start ТОГО ЖЕ живого хода: сервер перепривязался к живому
+      // транскрипту (свежая сессия рождает файл позже pane-busy — накопленное со
+      // стало-файла пересобирается) либо SSE-реплей после реконнекта. Замещаем
+      // висящий live-блок, второй живой не плодим; начало хода — истинное, прежнее.
+      fresh.startedAt = prev.startedAt;
+      arr[arr.length - 1] = fresh;
+    } else {
+      arr.push(fresh);
+    }
     if (peer === state.selected) renderLog();
     return;
   }

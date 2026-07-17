@@ -40,6 +40,14 @@ const CODEX_SESSION_WINDOW_MS = Number(process.env.WEB_RUNTIME_CODEX_WINDOW_MS ?
 export const EVENT_BODY_CAP = Number(process.env.WEB_RUNTIME_ACTIVITY_BODY_CAP ?? '') || 32_768
 const LIVE_RUNTIME_TTL_MS = 5_000
 const LIVE_RUNTIME_NEG_TTL_MS = 60_000
+/** Транскрипт — источник конверта и добора шагов ТОЛЬКО если он живой: файл менялся
+ *  не раньше, чем (старт хода − эта фора). Свежая сессия рождает НОВЫЙ файл на
+ *  секунды ПОЗЖЕ pane-busy (замер 17.07: старт хода 11:29:21, файл born 11:29:22) —
+ *  привязка на старте хода цепляла мёртвый файл прошлой сессии, и весь ход показывал
+ *  и ЗАПИСЫВАЛ работу двухдневной давности (mrmechanic: конверт и шаги от 14.07 в
+ *  ходе 17.07). Фора покрывает конверт, дописанный чуть раньше pane-busy, и лаг
+ *  детекции (скан 2с + тик 0.5с). */
+const TRANSCRIPT_LIVE_SLACK_MS = Number(process.env.WEB_RUNTIME_TRANSCRIPT_LIVE_SLACK_MS ?? '') || 15_000
 
 // ── event vocabulary ───────────────────────────────────────────────────────────
 
@@ -1034,14 +1042,64 @@ export class ActivityEngine {
     if (raw.kind === 'tokens') watcher.tokens = raw.tokens
   }
 
+  /** Живой ли транскрипт ДЛЯ ЭТОГО хода: файл менялся не раньше (старт хода − фора).
+   *  Мёртвый файл прошлой сессии — не источник ни конверта, ни шагов. */
+  private transcriptIsLive(path: string, watcher: Watcher): boolean {
+    try {
+      return statSync(path).mtimeMs >= watcher.turnStartedAt - TRANSCRIPT_LIVE_SLACK_MS
+    } catch {
+      return false
+    }
+  }
+
+  /** Добрать шаги ТЕКУЩЕГО хода из хвоста транскрипта (подключились посреди хода
+   *  или перепривязались к живому файлу). Всё, что не новее конца последнего
+   *  ЗАПИСАННОГО хода, — прошлое, не текущий ход (замер 16.07, фикс 0.17.1). */
+  private catchUp(watcher: Watcher, path: string): void {
+    const recordedUpTo = this.lastRecordedTurnEnd(watcher.peer)
+    for (const raw of backfillCurrentTurn(path, watcher.runtime)) {
+      if (raw.at !== undefined && recordedUpTo > 0 && raw.at <= recordedUpTo) continue
+      this.absorbStep(watcher, raw)
+      this.emit(watcher, raw)
+    }
+  }
+
+  /** ПЕРЕПРИВЯЗКА посреди хода: появился более свежий транскрипт (свежая сессия
+   *  рождает файл на секунды позже pane-busy — привязка на старте хода цепляла
+   *  мёртвый файл прошлой сессии). Ход пересобирается с нуля по живому файлу:
+   *  накопленное со стало-файла — не этот ход, а прошлый, ему в ходе не место. */
+  private rebindMidTurn(watcher: Watcher, path: string): void {
+    watcher.reader = createRichReader(path, watcher.runtime)
+    watcher.attachedMidTurn = false
+    watcher.steps = 0
+    watcher.tokens = null
+    watcher.turnSteps = []
+    watcher.turnByCall = new Map()
+    watcher.turnRing = []
+    watcher.inbound = null
+    watcher.inboundTries = 0
+    this.log('activity.rebind', { peer: watcher.peer, transcript: path })
+    // Повторный turn-start того же хода: клиент ПЕРЕСОБИРАЕТ живой блок, а не плодит
+    // второй (обработчик turn-start замещает висящий live-блок).
+    this.emit(watcher, { kind: 'turn-start', runtime: watcher.runtime, afterId: watcher.turnAfterId })
+    this.captureInbound(watcher)
+    this.catchUp(watcher, path)
+    this.updateSummary(watcher, true)
+  }
+
   /** Достать конверт-причину текущего хода из хвоста транскрипта и, найдя, эмитнуть
    *  событие `inbound` (оно же уедет в replay-кольцо и в durable-ход). Идемпотентно и
    *  ограничено по попыткам: транскрипт может отстать от pane-busy на пару тиков. */
   private captureInbound(watcher: Watcher): void {
     if (watcher.inbound || watcher.inboundTries >= INBOUND_MAX_TRIES) return
+    // Конверт читаем из файла, за которым СЛЕДИМ (ридер), и только если файл живой:
+    // у мёртвого файла прошлой сессии на последней границе лежит ПРОШЛЫЙ конверт —
+    // так владельцу утёк конверт от 14.07 в сегодняшнем ходе (17.07). Попытки при
+    // неживом файле не жжём: гонка «pane busy раньше первого write» разрешается за
+    // секунды перепривязкой (tick), и бюджет ретраев должен достаться живому файлу.
+    const path = watcher.reader?.path
+    if (!path || !this.transcriptIsLive(path, watcher)) return
     watcher.inboundTries++
-    const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime, this.env)
-    if (!path) return
     const inbound = inboundForCurrentTurn(path, watcher.runtime)
     if (!inbound) return
     // Своё же сообщение владельца, ушедшее ЧЕРЕЗ ЭТУ консоль, уже стоит в ленте
@@ -1095,6 +1153,22 @@ export class ActivityEngine {
       }
     }
 
+    // Живой ход обязан смотреть в ЖИВОЙ транскрипт. Свежая сессия рождает новый файл
+    // ПОЗЖЕ pane-busy (замер 17.07: старт хода 11:29:21, файл born 11:29:22) — привязка
+    // на старте хода цепляла мёртвый файл прошлой сессии и весь ход показывала и
+    // записывала вчерашнюю работу. Поэтому каждый тик активного хода: появился более
+    // свежий файл → перепривязка с пересборкой хода; файл тот же, но добор был отложен
+    // (файл был неживой) → добираем, как только файл ожил.
+    if (watcher.turnActive) {
+      const livePath = transcriptPathFor(watcher.loc.cwd, watcher.runtime, this.env)
+      if (livePath && watcher.reader?.path !== livePath) {
+        this.rebindMidTurn(watcher, livePath)
+      } else if (watcher.attachedMidTurn && livePath && this.transcriptIsLive(livePath, watcher)) {
+        watcher.attachedMidTurn = false
+        this.catchUp(watcher, livePath)
+      }
+    }
+
     const events = watcher.reader?.poll() ?? []
 
     if ((busy || events.length) && !watcher.turnActive) {
@@ -1127,18 +1201,13 @@ export class ActivityEngine {
       // Подключились ПОСРЕДИ хода (пир уже работал, когда появился наблюдатель) —
       // дочитываем шаги этого хода из хвоста транскрипта. Без этого блок «Working»
       // стоял бы пустым: ридер начинает с конца файла и всё, что было до нас, не
-      // видно (так и выглядел баг у codex-пира: раскрывать нечего).
-      if (watcher.attachedMidTurn && path) {
+      // видно (так и выглядел баг у codex-пира: раскрывать нечего). Добор — только
+      // из ЖИВОГО файла: у мёртвого файла прошлой сессии после последней границы
+      // лежит ПРОШЛЫЙ ход (mrmechanic 17.07). Файл ещё не ожил — флаг остаётся,
+      // тик добирёт позже (или перепривяжется к новому файлу и добирёт из него).
+      if (watcher.attachedMidTurn && path && this.transcriptIsLive(path, watcher)) {
         watcher.attachedMidTurn = false
-        // Не затаскиваем работу, которая УЖЕ записана: у шага есть истинное время,
-        // и всё, что не новее конца последнего записанного хода, — не текущий ход,
-        // а прошлый (граница в транскрипте может быть часовой давности).
-        const recordedUpTo = this.lastRecordedTurnEnd(watcher.peer)
-        for (const raw of backfillCurrentTurn(path, watcher.runtime)) {
-          if (raw.at !== undefined && recordedUpTo > 0 && raw.at <= recordedUpTo) continue
-          this.absorbStep(watcher, raw)
-          this.emit(watcher, raw)
-        }
+        this.catchUp(watcher, path)
       }
       this.updateSummary(watcher, true)
     }

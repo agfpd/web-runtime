@@ -255,6 +255,74 @@ describe('ActivityEngine → реплики агента', () => {
   }, 15000)
 })
 
+// ── свежая сессия: новый файл транскрипта рождается ПОЗЖЕ pane-busy ───────────
+// Живой замер 17.07 (mrmechanic): старт хода зафиксирован 11:29:21, новый файл
+// сессии born 11:29:22 — привязка на старте хода цепляла МЁРТВЫЙ файл прошлой
+// сессии, и весь ход показывал и записывал работу от 14.07: конверт с последней
+// границы старого файла + добор его шагов (у пира без единой записи фильтр
+// lastRecordedTurnEnd не имел опоры). Живых шагов не было вовсе: ридер стоял на
+// EOF мёртвого файла. Фикс — два слоя: (1) мёртвый файл (mtime старше старта
+// хода) не источник ни конверта, ни добора; (2) каждый тик активного хода
+// перепроверяется «новейший транскрипт» — появился более свежий файл →
+// перепривязка с пересборкой хода по живому файлу.
+describe('ActivityEngine → свежая сессия (файл транскрипта рождается позже pane-busy)', () => {
+  test('конверт и шаги берутся из НОВОГО файла; старьё не показывается и не записывается', async () => {
+    setup()
+    rmSync(transcript) // единственный файл на старте хода — МЁРТВЫЙ, прошлой сессии
+    const oldFile = join(projectDir, 'old-session.jsonl')
+    const newFile = join(projectDir, 'new-session.jsonl')
+    const boundary = (from: string, iso: string, body: string) =>
+      JSON.stringify({
+        type: 'user', timestamp: iso,
+        message: { role: 'user', content: `<iap from="${from}" runtime="claude" intelligence="artificial" ts="11:29:19">\n<msg>${body}</msg>\n</iap>` },
+      }) + '\n'
+    const atLine = (name: string, iso: string) =>
+      JSON.stringify({
+        type: 'assistant', timestamp: iso,
+        message: { content: [{ type: 'tool_use', id: name, name, input: { command: 'x' } }] },
+      }) + '\n'
+    writeFileSync(oldFile, boundary('oldpeer', '2026-07-14T23:17:49Z', 'позавчерашняя задача') + atLine('StaleTool', '2026-07-14T23:18:28Z'))
+    touch(oldFile, 2 * 24 * 3600_000) // файл мёртв двое суток
+
+    const recorded: StoredTurn[] = []
+    const events: Array<{ kind: string; from?: string }> = []
+    const engine = new ActivityEngine({
+      env: { ...env, HOME: home } as NodeJS.ProcessEnv,
+      listPeers: () => ['tester'],
+      lastMessageId: () => 1,
+      // Пир без ЕДИНОГО записанного хода (mrmechanic): опоры для фильтра добора нет.
+      lastRecordedTurnEnd: () => 0,
+      onTurnComplete: t => recorded.push(t),
+    })
+    try {
+      touch(paneLog, 0) // свежая сессия УЖЕ работает, а её файла ещё нет
+      const unsub = engine.subscribe('tester', e => events.push(e as { kind: string; from?: string }))
+      await sleep(700) // ход открыт; мёртвый файл — не источник: ни конверта, ни шагов
+      // рождается файл НОВОЙ сессии — с сегодняшним конвертом и живым шагом
+      writeFileSync(newFile, boundary('newpeer', '2026-07-17T11:29:22Z', 'сегодняшняя задача') + atLine('FreshTool', '2026-07-17T11:29:25Z'))
+      touch(paneLog, 0)
+      await sleep(700) // тик перепривязался к живому файлу и пересобрал ход
+      touch(paneLog, 6000)
+      await sleep(1200)
+      unsub()
+
+      expect(recorded.length).toBe(1)
+      const turn = recorded[0]
+      // конверт — сегодняшний, из нового файла; позавчерашний не утёк
+      expect(turn.inbound?.from).toBe('newpeer')
+      expect(turn.inbound?.body).toBe('сегодняшняя задача')
+      // шаги — только живые; StaleTool из мёртвого файла не затащен
+      expect(turn.steps.map(s => (s as StoredToolStep).tool)).toEqual(['FreshTool'])
+      // и в живую ленту (SSE) старый конверт не уезжал даже мимолётно
+      expect(events.filter(e => e.kind === 'inbound').map(e => e.from)).toEqual(['newpeer'])
+      // перепривязка пересобирает ход повторным turn-start (клиент замещает блок)
+      expect(events.filter(e => e.kind === 'turn-start').length).toBe(2)
+    } finally {
+      engine.stop()
+    }
+  }, 15000)
+})
+
 // ── добор хвоста не переписывает уже записанное ───────────────────────────────
 // Рестарт консоли создаёт наблюдателя заново; он видит занятого пира и дочитывает
 // от последней ГРАНИЦЫ в транскрипте — а она может быть часовой давности. Живой
