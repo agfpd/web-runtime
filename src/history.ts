@@ -161,10 +161,25 @@ export interface StoredComment {
   textTruncated?: boolean
 }
 
-export type StoredStep = StoredToolStep | StoredComment
+/** Входящий IAP, прилетевший ПОСРЕДИ хода (не породивший его — та причина лежит в
+ *  `StoredTurn.inbound`): ответ другого пира на send_to_peer, доставленный mid-turn.
+ *  Без этого шага владелец видел ПОЛОВИНУ переписки: «вижу что ты написал доку, но
+ *  не вижу что он тебе написал — должно быть всё видно в истории» (17.07). Поля —
+ *  те же и так же вербатим, что у конверта-причины (см. StoredInbound). */
+export interface StoredInboundStep extends StoredInbound {
+  kind: 'inbound'
+  /** Истинное время прибытия (мс) из строки-носителя транскрипта. */
+  at?: number
+}
+
+export type StoredStep = StoredToolStep | StoredComment | StoredInboundStep
 
 export function isComment(s: StoredStep): s is StoredComment {
   return s.kind === 'text'
+}
+
+export function isInboundStep(s: StoredStep): s is StoredInboundStep {
+  return s.kind === 'inbound'
 }
 
 /** Входящий IAP-конверт, породивший ход — ПРИЧИНА работы (шаги показывают ЧТО пир
@@ -225,16 +240,16 @@ export const TURNS_MEMORY_MAX = 2000
 /** Ужать ход до бюджета: тела режем с САМЫХ СТАРЫХ шагов — свежие интереснее. */
 export function trimTurnBodies(turn: StoredTurn, budget = TURN_BODIES_BUDGET): StoredTurn {
   const size = (s: StoredStep): number =>
-    isComment(s) ? 0 : (s.input?.length ?? 0) + (s.output?.length ?? 0)
+    isComment(s) || isInboundStep(s) ? 0 : (s.input?.length ?? 0) + (s.output?.length ?? 0)
   let total = 0
   for (const s of turn.steps) total += size(s)
   if (total <= budget) return turn
   const steps: StoredStep[] = turn.steps.map(s => ({ ...s }))
   for (const s of steps) {
     if (total <= budget) break
-    // Реплики агента не режем: они малы и это ЕДИНСТВЕННОЕ место, где сказанное
-    // сохраняется — в отличие от тел тулов, восстановимых из транскрипта.
-    if (isComment(s)) continue
+    // Реплики агента и mid-turn конверты не режем: они малы (тело конверта ≤16КБ
+    // по MESSAGE_LIMIT ядра) — в отличие от тел тулов, восстановимых из транскрипта.
+    if (isComment(s) || isInboundStep(s)) continue
     total -= size(s)
     delete s.input
     delete s.output

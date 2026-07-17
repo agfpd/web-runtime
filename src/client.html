@@ -1385,9 +1385,9 @@ function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 
 function turnInfo(t, block, isLast) {
   const bits = [];
   if (t.live && isLast) bits.push(fmtDur(Date.now() - t.startedAt));
-  // «Шаги» — это ДЕЙСТВИЯ: реплики агента в счёт не идут, иначе «2 steps» у хода
-  // без единого тула читалось бы как работа, которой не было.
-  const steps = block.steps.filter(x => x.step.kind !== 'text').length;
+  // «Шаги» — это ДЕЙСТВИЯ: реплики агента и mid-turn конверты в счёт не идут,
+  // иначе «2 steps» у хода без единого тула читалось бы как работа, которой не было.
+  const steps = block.steps.filter(x => !x.step.kind || x.step.kind === 'tool').length;
   if (!(t.live && isLast) && steps) bits.push(steps + (steps === 1 ? ' step' : ' steps'));
   if (isLast && t.tokens) bits.push(fmtTokens(t.tokens) + ' tokens');
   return bits.length ? ' · ' + bits.join(' · ') : '';
@@ -1408,6 +1408,9 @@ function renderCommentHtml(s, i, tkey) {
 
 function renderStepHtml(s, i, tkey) {
   if (s.kind === 'text') return renderCommentHtml(s, i, tkey);
+  // Mid-turn входящий IAP — тот же конверт, что и причина в шапке, просто на
+  // своём месте в ленте хода; своя свёртка (s.open), не свёртка шапки.
+  if (s.kind === 'inbound') return inboundCardHtml(s, s.open, ' data-turn="' + tkey + '" data-step="' + i + '"');
   const done = s.output !== undefined;
   const glyph = s.isError ? '✗' : done ? '✓' : '▸';
   const cls = 'tcard' + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
@@ -1426,30 +1429,33 @@ function renderStepHtml(s, i, tkey) {
     '<div class="tbody">' + body + '</div></div>';
 }
 
-// Карточка входящего IAP-конверта — ПРИЧИНА хода (кто дёрнул пира и о чём). Тело
+// Карточка входящего IAP-конверта. Дизайн ЗАФИКСИРОВАН владельцем (17.07:
+// «выделяется и красиво выглядит — оставить как есть») и ОБЩИЙ для двух мест:
+// конверт-ПРИЧИНА в шапке хода и mid-turn конверт ШАГОМ внутри хода. Тело
 // вербатим (esc, не markdown), длинное — под клэмпом с «развернуть» (полный текст
-// всегда в DOM: никаких «…» без доступа к остальному). Свёртка и потолок — здесь, в
-// самом юните, чтобы плотный трафик флота не вытеснял чат (п.3 постановки).
-function renderInboundHtml(t) {
-  const inb = t.inbound;
-  if (!inb) return '';
+// всегда в DOM: никаких «…» без доступа к остальному). Свёртка и потолок — здесь,
+// в самом юните, чтобы плотный трафик флота не вытеснял чат (п.3 постановки).
+function inboundCardHtml(inb, open, attrs) {
   const rt = inb.fromRuntime || '';
   const meta = [];
   if (inb.sentAt) meta.push('<span class="ints">' + esc(inb.sentAt) + '</span>');
   if (inb.topic) meta.push('<span class="intopic">' + esc(inb.topic) + '</span>');
   if (inb.attachments && inb.attachments.length) meta.push('<span class="inatt">📎 ' + inb.attachments.length + '</span>');
   const longBody = inb.body.length > 180 || inb.body.split('\n').length > 4;
-  const bodyCls = 'inbody' + (t.inboundOpen ? ' open' : (longBody ? ' clamp' : ''));
+  const bodyCls = 'inbody' + (open ? ' open' : (longBody ? ' clamp' : ''));
   const more = longBody
-    ? '<button class="inmore" type="button">' + (t.inboundOpen ? 'less' : 'more') + '</button>' : '';
+    ? '<button class="inmore" type="button">' + (open ? 'less' : 'more') + '</button>' : '';
   const trunc = inb.bodyTruncated
     ? '<div class="intrunc">body truncated by the engine (32KB safety cap)</div>' : '';
-  return '<div class="inbound">' +
+  return '<div class="inbound"' + attrs + '>' +
     '<div class="inmeta"><span class="incaret">◂</span>' +
     '<span class="infrom">' + esc(inb.from) + '</span>' +
     (rt ? '<span class="inrt" style="color:' + runtimeColor(rt) + '">' + esc(rt) + '</span>' : '') +
     meta.join('') + '</div>' +
     '<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more + '</div>';
+}
+function renderInboundHtml(t) {
+  return t.inbound ? inboundCardHtml(t.inbound, t.inboundOpen, '') : '';
 }
 
 // Блок = подряд идущий во ВРЕМЕНИ кусок хода (между сообщениями). Ход, разорванный
@@ -1569,6 +1575,19 @@ function handleActivity(e) {
       sentAt: e.sentAt, topic: e.topic, body: e.body,
       bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [],
     };
+    patchTurn(t);
+    return;
+  }
+  if (e.kind === 'inbound-step') {
+    // Входящий IAP ПОСРЕДИ хода: пиру ответили, пока он работал. Шаг ленты хода
+    // на своём месте по времени; вид — тот же конверт, что и причина в шапке
+    // (владелец: «должно быть всё видно в истории», дизайн оставить как есть).
+    t.steps.push({
+      kind: 'inbound', at: e.at, from: e.from, fromRuntime: e.fromRuntime,
+      fromIntelligence: e.fromIntelligence, sentAt: e.sentAt, topic: e.topic,
+      body: e.body, bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], open: false,
+    });
+    t.thinking = false;
     patchTurn(t);
     return;
   }
@@ -1998,8 +2017,16 @@ $('log').addEventListener('click', e => {
   if (btn) { speakMessage(btn, Number(btn.dataset.mid)); return; }
   const more = e.target.closest('.inmore');
   if (more) {
-    // Разворот тела конверта. Держим в состоянии хода (t.inboundOpen), а не в DOM:
-    // patchTurn перерисовывает блок на каждом шаге — иначе разворот схлопывался бы.
+    // Разворот тела конверта. Состояние — в state.turns, не в DOM: patchTurn
+    // перерисовывает блок на каждом шаге — иначе разворот схлопывался бы.
+    // Карточка с data-step — mid-turn конверт (своя свёртка шага); без — шапка.
+    const card = more.closest('.inbound');
+    if (card && card.dataset.step !== undefined) {
+      const t = (state.turns[state.selected] || []).find(x => x.key === card.dataset.turn);
+      const s = t && t.steps[Number(card.dataset.step)];
+      if (s) { s.open = !s.open; patchTurn(t); }
+      return;
+    }
     const block = more.closest('.turn');
     const t = block && (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
     if (t) { t.inboundOpen = !t.inboundOpen; patchTurn(t); }

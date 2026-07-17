@@ -81,6 +81,11 @@ export type ActivityEvent =
       bodyTruncated?: boolean
       attachments?: string[]
     }
+  /** Входящий IAP ПОСРЕДИ хода (mid-turn): пиру ответили, пока он работал. Причина
+   *  хода едет отдельным событием `inbound` (шапка блока); этот — ШАГ ленты хода на
+   *  своём месте по времени `at`. Владелец 17.07: «вижу что ты написал доку, но не
+   *  вижу что он тебе написал — должно быть всё видно в истории». */
+  | { kind: 'inbound-step'; peer: string; ts: string; seq: number; turnId: string; at?: number; from: string; fromRuntime: string; fromIntelligence?: string; sentAt?: string; topic?: string; body: string; bodyTruncated?: boolean; attachments?: string[] }
   | { kind: 'tool'; peer: string; ts: string; seq: number; turnId: string; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
   | { kind: 'tool-result'; peer: string; ts: string; seq: number; turnId: string; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; peer: string; ts: string; seq: number; turnId: string; chars?: number }
@@ -216,6 +221,11 @@ type RawEvent =
   | { kind: 'thinking'; at?: number; chars?: number }
   | { kind: 'text'; at?: number; text: string; textTruncated?: boolean }
   | { kind: 'tokens'; at?: number; tokens: number }
+  /** Входящий IAP в транскрипте хода. `boundary` — конверт лежит на строке-границе
+   *  хода (может оказаться ПРИЧИНОЙ хода); конверт из очереди занятого пира
+   *  (queue-operation) причиной не бывает по построению. Маршрут решает движок
+   *  (routeInboundStep): причина → шапка, mid-turn → шаг, дубль/своё → дроп. */
+  | ({ kind: 'inbound-step'; at?: number; boundary?: boolean } & StoredInbound)
 
 /** Реальное время строки транскрипта. Оба рантайма пишут ISO-`timestamp` (claude —
  *  верхним полем, codex — тоже; проверено на живых файлах). Это ИСТИННОЕ время
@@ -285,6 +295,21 @@ export function claudeRichEvents(obj: unknown): RawEvent[] {
         }
       }
     }
+    // Входящий IAP на строке-границе (немедленная инъекция в свободную сессию):
+    // конверт может оказаться ПРИЧИНОЙ хода — помечаем boundary, маршрут решит
+    // движок. isMeta ("Tool loaded.", хук-заметки) и compact-summary исключены:
+    // резюме компакции ЦИТИРУЕТ прошлые конверты — фантомный входящий (класс
+    // ложных носителей из доки ядра по activity).
+    if (!o.isMeta && !o.isCompactSummary && isTurnBoundary(o, 'claude')) {
+      const inb = inboundFromText(inboundCarrierText(o, 'claude'))
+      if (inb) out.push({ kind: 'inbound-step', boundary: true, ...inb })
+    }
+  } else if (o.type === 'queue-operation' && o.operation === 'enqueue' && typeof o.content === 'string') {
+    // Пир ЗАНЯТ — доставка встала в очередь: mid-turn входящий по построению
+    // (замер 17.07: ответ doc'а boris'у лёг enqueue-строкой, user-строки нет).
+    // Берём ТОЛЬКО enqueue: remove и attachment/queued_command несут то же тело.
+    const inb = inboundFromText(o.content)
+    if (inb) out.push({ kind: 'inbound-step', ...inb })
   }
   return stampTime(out, lineTime(obj))
 }
@@ -342,6 +367,14 @@ function codexRichEventsRaw(obj: unknown): RawEvent[] {
   if (t === 'agent_message' && typeof p.message === 'string' && p.message.trim()) {
     const capped = capBody(p.message)
     return [{ kind: 'text', text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}) }]
+  }
+  if (t === 'user_message' && typeof p.message === 'string') {
+    // Единственный честный носитель входящего у codex (0.15.0: не путается ни с
+    // developer-доктриной, ни с bootstrap, ни с дублем response_item/message).
+    // Конверт на нём может быть и причиной хода — boundary, маршрут за движком.
+    const inb = inboundFromText(p.message)
+    if (inb) return [{ kind: 'inbound-step', boundary: true, ...inb }]
+    return []
   }
   if (t === 'token_count') {
     const v = p.info?.last_token_usage?.input_tokens
@@ -1064,6 +1097,10 @@ export class ActivityEngine {
       watcher.turnSteps.push(step)
       if (raw.callId) watcher.turnByCall.set(raw.callId, step)
     }
+    if (raw.kind === 'inbound-step') {
+      const { kind: _k, boundary: _b, at, ...inb } = raw
+      watcher.turnSteps.push({ kind: 'inbound', ...(at !== undefined ? { at } : {}), ...inb })
+    }
     if (raw.kind === 'tool-result' && raw.callId) {
       const step = watcher.turnByCall.get(raw.callId)
       if (step) {
@@ -1092,9 +1129,61 @@ export class ActivityEngine {
     const recordedUpTo = this.lastRecordedTurnEnd(watcher.peer)
     for (const raw of backfillCurrentTurn(path, watcher.runtime)) {
       if (raw.at !== undefined && recordedUpTo > 0 && raw.at <= recordedUpTo) continue
-      this.absorbStep(watcher, raw)
-      this.emit(watcher, raw)
+      this.ingest(watcher, raw)
     }
+  }
+
+  /** Одинаковый ли это конверт: причина хода не должна повториться шагом внутри
+   *  него (тот же входящий читается и сканом причины, и ридером строк). */
+  private sameInbound(a: StoredInbound, b: StoredInbound): boolean {
+    return (
+      a.from === b.from &&
+      a.fromRuntime === b.fromRuntime &&
+      (a.sentAt ?? '') === (b.sentAt ?? '') &&
+      (a.topic ?? '') === (b.topic ?? '') &&
+      a.body === b.body
+    )
+  }
+
+  /** Маршрут входящего конверта из ридера: шапка-причина, mid-turn шаг или дроп.
+   *  Правило доверия — то же, что у inboundForCurrentTurn (0.19.1): конверт на
+   *  ГРАНИЦЕ со временем ≥ causeFloor при ещё не найденной причине — это причина
+   *  (ридер просто увидел её раньше ретраев скана). Конверт из очереди занятого
+   *  пира (не boundary) причиной не бывает — всегда mid-turn шаг. Без опоры доверия
+   *  (causeFloor 0) boundary-конверт не трогаем: им владеет консервативный скан
+   *  captureInbound — иначе тот же конверт встал бы и шапкой, и шагом. */
+  private routeInboundStep(watcher: Watcher, raw: Extract<RawEvent, { kind: 'inbound-step' }>): 'cause' | 'step' | 'drop' {
+    const { kind: _k, boundary, at, ...inb } = raw
+    // Своё сообщение владельца через ЭТУ консоль уже стоит в ленте пузырём —
+    // и причиной, и шагом оно было бы вторым экземпляром (правило 0.15.3).
+    if (isOwnConsoleEnvelope(inb, this.ownerPersonality)) return 'drop'
+    if (watcher.inbound && this.sameInbound(watcher.inbound, inb)) return 'drop'
+    if (boundary && !watcher.inbound) {
+      if (watcher.causeFloor > 0 && at !== undefined && at >= watcher.causeFloor) return 'cause'
+      return 'drop'
+    }
+    return 'step'
+  }
+
+  /** Единый вход события ридера в ход: живой тик и добор хвоста обязаны решать
+   *  одинаково (конверты маршрутизируются, остальное — шаг как есть). */
+  private ingest(watcher: Watcher, raw: RawEvent): void {
+    if (raw.kind === 'inbound-step') {
+      const route = this.routeInboundStep(watcher, raw)
+      if (route === 'drop') return
+      const { kind: _k, boundary: _b, at, ...inb } = raw
+      if (route === 'cause') {
+        // Причина хода, пойманная ридером раньше скана: та же шапка, тот же вид.
+        watcher.inbound = inb
+        this.emit(watcher, { kind: 'inbound', ...inb })
+        return
+      }
+      this.absorbStep(watcher, raw)
+      this.emit(watcher, { kind: 'inbound-step', ...(at !== undefined ? { at } : {}), ...inb })
+      return
+    }
+    this.absorbStep(watcher, raw)
+    this.emit(watcher, raw)
   }
 
   /** ПЕРЕПРИВЯЗКА посреди хода: появился более свежий транскрипт (свежая сессия
@@ -1268,8 +1357,8 @@ export class ActivityEngine {
       // Реплики агента едут в ленту хода наравне с действиями (запрос владельца
       // 16.07: «ход был, а что написано — нигде»). Прежнее решение «только
       // действия» (15.07) отменено им же: без текста ход без тулов — пустой блок.
-      this.absorbStep(watcher, raw)
-      this.emit(watcher, raw)
+      // Конверты маршрутизирует ingest: причина → шапка, mid-turn → шаг, дубль → дроп.
+      this.ingest(watcher, raw)
       if (raw.kind === 'tool') {
         const s = this.summary.get(watcher.peer)
         if (s) {
