@@ -52,17 +52,26 @@ const TRANSCRIPT_LIVE_SLACK_MS = Number(process.env.WEB_RUNTIME_TRANSCRIPT_LIVE_
 // ── event vocabulary ───────────────────────────────────────────────────────────
 
 export type ActivityEvent =
-  /** `afterId` — ЯКОРЬ хода в хронологии ленты: id сообщения, на которое ход
+  /** `turnId` — ИДЕНТИЧНОСТЬ хода (= id его будущей durable-записи, `peer:startedAtMs`),
+   *  едет в КАЖДОМ событии. Доставка событий — at-least-once: ринг реплеится на каждый
+   *  (ре)коннект SSE, и без идентичности клиент не отличал «тот же ход повторно» от
+   *  «новый ход» — каждый вход в чат в окне «ход кончился, следующий не начался»
+   *  плодил на экране полную копию хода (владелец 17.07 увидел свой ход ×3, копии
+   *  вперемешку — «не в одном свертке все и дублируется»). С id клиент сходится:
+   *  повторный ход НЕ создаёт второй объект — дубль непредставим.
+   *
+   *  `afterId` — ЯКОРЬ хода в хронологии ленты: id сообщения, на которое ход
    *  отвечает. Едет в событии, потому что источник истины тут ОДИН — сервер: он
    *  читает durable-стор целиком, а клиент видит лишь то, что успел загрузить.
    *  Клиент, считавший якорь сам, промахивался мимо непрогруженной истории и
    *  ставил живой ход в НАЧАЛО ленты (регресс порядка, 16.07). */
-  | { kind: 'turn-start'; peer: string; runtime: string; ts: string; seq: number; afterId: number }
+  | { kind: 'turn-start'; peer: string; ts: string; seq: number; turnId: string; runtime: string; afterId: number }
   | {
       kind: 'inbound'
       peer: string
       ts: string
       seq: number
+      turnId: string
       from: string
       fromRuntime: string
       fromIntelligence?: string
@@ -72,12 +81,12 @@ export type ActivityEvent =
       bodyTruncated?: boolean
       attachments?: string[]
     }
-  | { kind: 'tool'; peer: string; ts: string; seq: number; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
-  | { kind: 'tool-result'; peer: string; ts: string; seq: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
-  | { kind: 'thinking'; peer: string; ts: string; seq: number; chars?: number }
-  | { kind: 'text'; peer: string; ts: string; seq: number; at?: number; text: string; textTruncated?: boolean }
-  | { kind: 'tokens'; peer: string; ts: string; seq: number; tokens: number }
-  | { kind: 'turn-end'; peer: string; ts: string; seq: number; durationMs: number; tokens: number | null; steps: number }
+  | { kind: 'tool'; peer: string; ts: string; seq: number; turnId: string; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | { kind: 'tool-result'; peer: string; ts: string; seq: number; turnId: string; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
+  | { kind: 'thinking'; peer: string; ts: string; seq: number; turnId: string; chars?: number }
+  | { kind: 'text'; peer: string; ts: string; seq: number; turnId: string; at?: number; text: string; textTruncated?: boolean }
+  | { kind: 'tokens'; peer: string; ts: string; seq: number; turnId: string; tokens: number }
+  | { kind: 'turn-end'; peer: string; ts: string; seq: number; turnId: string; durationMs: number; tokens: number | null; steps: number }
 
 export interface PeerActivitySummary {
   peer: string
@@ -1141,8 +1150,16 @@ export class ActivityEngine {
     this.emit(watcher, { kind: 'inbound', ...inbound })
   }
 
-  private emit(watcher: Watcher, e: DistributiveOmit<ActivityEvent, 'ts' | 'seq' | 'peer'>): void {
-    const event = { ...e, peer: watcher.peer, ts: new Date().toISOString(), seq: ++watcher.seq } as ActivityEvent
+  private emit(watcher: Watcher, e: DistributiveOmit<ActivityEvent, 'ts' | 'seq' | 'peer' | 'turnId'>): void {
+    const event = {
+      ...e,
+      peer: watcher.peer,
+      ts: new Date().toISOString(),
+      seq: ++watcher.seq,
+      // Идентичность хода = id его durable-записи (см. onTurnComplete): живой и
+      // записанный ход — ОДНА сущность, клиент дедуплицирует оба пути одним ключом.
+      turnId: `${watcher.peer}:${watcher.turnStartedAt}`,
+    } as ActivityEvent
     watcher.turnRing.push(event)
     if (watcher.turnRing.length > TURN_RING_CAP) watcher.turnRing.splice(0, watcher.turnRing.length - TURN_RING_CAP)
     for (const fn of watcher.subscribers) {

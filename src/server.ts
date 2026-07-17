@@ -722,6 +722,12 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         }
 
         log('send.request', { peer, chars: message.length, topic: topic ?? null, attachments: attachments.length })
+        // Метка времени — МОМЕНТ ПРИЁМА, до вердикта демона. Запись после вердикта
+        // штамповала сообщение ПОЗЖЕ старта хода, который оно же и вызвало (замер
+        // 17.07: приём 15:30:52.167 → pane-busy .706 → вердикт .927): в хронологии
+        // ленты следствие вставало ВЫШЕ причины — владелец видел «Working» над
+        // своим пузырём. Причинность держится конструкцией: приём ≤ инжект ≤ busy.
+        const acceptedTs = new Date().toISOString()
         const verdict = await opts.send(peer, message, topic, attachments.length ? attachments : undefined)
         if (!verdict.ok) {
           log('send.failed', { peer, reason: verdict.detail ?? 'delivery failed' })
@@ -735,7 +741,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           return json(200, { ok: false, error: verdict.detail ?? 'delivery failed' })
         }
         const recorded = opts.hub.record({
-          ts: new Date().toISOString(),
+          ts: acceptedTs,
           dir: 'out',
           peer,
           ...(topic ? { topic } : {}),

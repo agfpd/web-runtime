@@ -811,9 +811,24 @@ function glyphFor(rt) {
   return '<span class="' + cls + '" style="--rt:' + color + '" title="' + title + '"></span>';
 }
 
-function peerSortKey(p) {
-  const anyLive = (p.runtimes || []).some(r => r.status === 'live');
-  return (anyLive ? '0' : '1') + p.personality;
+// Порядок панели (заказ владельца 17.07): «список пиров сортируется по последней
+// активности по умолчанию от недавних к поздним». Ключ — то, что строка панели
+// ПОКАЗЫВАЕТ (проверяемо механически: DOM-порядок против видимых данных):
+//  • занят сейчас (activitySummary.busy — у строки «▸ …») — активность «сейчас»,
+//    выше любого недавно вставшего;
+//  • иначе last_active_ms из Fleet (подпись «last active …»);
+//  • совсем без активности («—») — вниз.
+// Тай-брейк — имя: равные ключи стоят устойчиво, порядок не дёргается.
+// Живость: renderPeers и так дёргается на каждый fleet-снапшот, summary-SSE и
+// 30-секундный тик — порядок перестраивается сам, отдельного механизма не нужно.
+function peerActivityKey(p) {
+  const s = state.activitySummary[p.personality];
+  if (s && s.busy) return Number.MAX_SAFE_INTEGER;
+  return typeof p.last_active_ms === 'number' && p.last_active_ms > 0 ? p.last_active_ms : 0;
+}
+function peerCompare(a, b) {
+  return peerActivityKey(b) - peerActivityKey(a) ||
+    (a.personality < b.personality ? -1 : a.personality > b.personality ? 1 : 0);
 }
 
 function fmtAgo(epochMs) {
@@ -913,7 +928,7 @@ function renderPeers() {
   const q = state.filter.trim().toLowerCase();
   const all = state.peers
     .filter(p => !q || p.personality.includes(q) || (p.description || '').toLowerCase().includes(q))
-    .sort((a, b) => peerSortKey(a) < peerSortKey(b) ? -1 : 1);
+    .sort(peerCompare);
   // Системных в боковой панели нет вовсе — они в шапке (renderSysInd).
   $('peers').innerHTML = all.filter(p => !isSystemPeer(p) && !isHumanPeer(p)).map(peerRowHtml).join('');
   for (const el of document.querySelectorAll('#peers .peer')) {
@@ -986,8 +1001,10 @@ async function loadPeerTurns(peer) {
     byCall: Object.create(null), thinking: false, tokens: t.tokens,
     live: false, durationMs: t.durationMs, collapsed: true, bodiesTrimmed: !!t.bodiesTrimmed,
   }));
-  // Живой ход (из SSE-replay) не трогаем — он ещё не записан на диск.
-  state.turns[peer] = live ? [...restored, live] : restored;
+  // Живой ход (из SSE-replay) не трогаем — он ещё не записан на диск. Ключи живого
+  // и durable — ОДНО пространство id (turnId = id записи): ход, успевший кончиться
+  // и записаться, приходит в restored под тем же ключом — durable-истина побеждает.
+  state.turns[peer] = live && !restored.some(r => r.key === live.key) ? [...restored, live] : restored;
 }
 
 async function loadOlder() {
@@ -1341,9 +1358,9 @@ function disconnectActivity() {
 
 function connectActivity(peer) {
   disconnectActivity();
-  // Живой ход будет пересобран replay-кольцом движка — чтобы не задвоился.
-  const arr = state.turns[peer];
-  if (arr && arr.length && arr[arr.length - 1].live) arr.pop();
+  // Живой ход НЕ выбрасываем: replay-кольцо движка пересоберёт его НА МЕСТЕ по
+  // turnId (handleActivity), а реплей запечатанного хода молча гасится там же.
+  // Прежний pop терял ранние шаги, когда кольцо было усечено потолком.
   act.es = new EventSource('/api/activity?peer=' + encodeURIComponent(peer));
   act.esPeer = peer;
   act.lastEventAt = Date.now();
@@ -1481,12 +1498,28 @@ function patchTurn(t) {
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
+// Ход по его СЕРВЕРНОЙ идентичности (turnId = id durable-записи). Ищем с конца:
+// нужный ход почти всегда последний.
+function turnById(peer, id) {
+  const arr = state.turns[peer] || [];
+  for (let i = arr.length - 1; i >= 0; i--) if (arr[i].key === id) return arr[i];
+  return null;
+}
+
+// ИДЕНТИЧНОСТЬ хода — с сервера (e.turnId), доставка — at-least-once: ринг движка
+// реплеится на каждый (ре)коннект SSE, включая реплей УЖЕ ЗАВЕРШЁННОГО хода (окно
+// «ход кончился, следующий не начался» — ринг чистится только следующим стартом).
+// Клиент сходится по id, а не гадает по «последнему живому»: повторный ход НЕ
+// создаёт второй объект. Регресс 17.07: каждый вход владельца в чат в этом окне
+// плодил полную копию хода — на экране его ход ×3, куски вперемешку («не в одном
+// свертке все и дублируется»). Дубль теперь непредставим по построению.
 function handleActivity(e) {
   const peer = e.peer;
   const arr = turnsFor(peer);
+  const known = e.turnId ? turnById(peer, e.turnId) : null;
   if (e.kind === 'turn-start') {
     const fresh = {
-      key: 't' + (++turnSeq), seq: turnSeq, peer, runtime: e.runtime || '',
+      key: e.turnId || 't' + (turnSeq + 1), seq: ++turnSeq, peer, runtime: e.runtime || '',
       startedAt: Date.parse(e.ts) || Date.now(),
       // Место хода в хронологии: сразу за последним сообщением пира. Если своё
       // сообщение ещё не подтверждено (гонка verdict/turn-start) — привяжемся к
@@ -1497,23 +1530,35 @@ function handleActivity(e) {
       steps: [], byCall: Object.create(null), thinking: false, tokens: null,
       live: true, durationMs: 0, collapsed: false,
     };
-    const prev = arr.length ? arr[arr.length - 1] : null;
+    // Легаси-события без идентичности (не должно случаться — клиент и сервер один
+    // процесс, но SSE переживает деплой): прежняя эвристика «последний живой».
+    // ТОЛЬКО для событий без id: ход с НОВЫМ id — новый ход, а не замещение чужого.
+    const prev = known || (!e.turnId && arr.length && arr[arr.length - 1].live ? arr[arr.length - 1] : null);
     if (prev && prev.live) {
-      // Повторный turn-start ТОГО ЖЕ живого хода: сервер перепривязался к живому
-      // транскрипту (свежая сессия рождает файл позже pane-busy — накопленное со
-      // стало-файла пересобирается) либо SSE-реплей после реконнекта. Замещаем
-      // висящий live-блок, второй живой не плодим; начало хода — истинное, прежнее.
+      // Повторный turn-start ТОГО ЖЕ живого хода: rebind движка (пересборка по
+      // живому транскрипту) либо SSE-реплей после реконнекта. Пересобираем НА
+      // МЕСТЕ, второй объект не плодим; начало хода — истинное, прежнее.
       fresh.startedAt = prev.startedAt;
-      arr[arr.length - 1] = fresh;
+      arr[arr.indexOf(prev)] = fresh;
+    } else if (prev) {
+      // Реплей уже ЗАВЕРШЁННОГО хода: он запечатан (живым стримом или durable) —
+      // истина уже в ленте, реплей молча гасим (как и все его события ниже).
+      return;
     } else {
+      // Действительно новый ход. Другой ход пира, зависший живым (пропущенный
+      // turn-end: разрыв SSE, рестарт сервера посреди хода), — запечатать: двух
+      // живых ходов у пира не бывает, его durable-истина догонит при загрузке.
+      for (const t of arr) if (t.live) { t.live = false; t.thinking = false; t.collapsed = true; }
       arr.push(fresh);
     }
     if (peer === state.selected) renderLog();
     return;
   }
-  let t = arr.length ? arr[arr.length - 1] : null;
-  if (!t || !t.live) { // события без своего turn-start (подключились посреди хода)
-    handleActivity({ kind: 'turn-start', peer, ts: e.ts, runtime: '' });
+  // Событие запечатанного хода = реплей уже показанной истории — молча гасим.
+  if (known && !known.live) return;
+  let t = known || (!e.turnId && arr.length && arr[arr.length - 1].live ? arr[arr.length - 1] : null);
+  if (!t) { // события без своего turn-start (подключились посреди хода)
+    handleActivity({ kind: 'turn-start', peer, ts: e.ts, runtime: '', turnId: e.turnId });
     t = arr[arr.length - 1];
   }
   if (e.kind === 'inbound') {
