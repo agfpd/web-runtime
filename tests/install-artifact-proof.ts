@@ -1,7 +1,7 @@
 // Real macOS codesign proof against an unpacked npm artifact (no mocks/live writes).
 // Usage: bun tests/install-artifact-proof.ts /absolute/path/to/unpacked/package
 import { strict as assert } from 'assert'
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import { createHash } from 'crypto'
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -55,6 +55,35 @@ try {
   verify()
   assert.equal(runningVersion(), version)
   console.log('PASS un-signable copy rejected: old bin+manifest SHA256 unchanged, stage removed')
+
+  // The incident's minimal fresh-compile input: accept ONLY if strict-valid and
+  // executable, otherwise prove the real failing compiler/signing path is closed.
+  const minimal = join(tmp, 'minimal.ts')
+  const marker = 'minimal fresh compile signature proof'
+  writeFileSync(minimal, `console.log(${JSON.stringify(marker)})\n`)
+  const previous = [hash(bin), hash(manifest)]
+  let failure: unknown
+  try {
+    selfInstall({ env, sourceEntry: minimal, execPath: process.execPath, runner: (cmd, args, options) => {
+      const r = spawnSync(cmd, args, options)
+      console.log(`REAL minimal ${args[0]}: status=${r.status}, error=${r.error?.message ?? '-'}, stderr=${r.stderr?.trim() ?? ''}`)
+      return r
+    } })
+  } catch (e) {
+    failure = e
+  }
+  if (failure) {
+    assert.match(String(failure), /codesign .* failed/)
+    assert.deepEqual([hash(bin), hash(manifest)], previous)
+    verify()
+    assert.equal(runningVersion(), version)
+    console.log('PASS strict-invalid minimal compile rejected: old bin+manifest SHA256 unchanged')
+  } else {
+    verify()
+    assert.equal(execFileSync(bin, [], { env, encoding: 'utf8' }).trim(), marker)
+    console.log('PASS minimal compile accepted ONLY after strict verify + execution')
+  }
+  assert.deepEqual(readdirSync(env.IAPEER_BIN_DIR), ['web-runtime'])
   console.log(`PASS artifact ${version}: no core/helper dependency; all writes sandboxed`)
 } finally {
   rmSync(tmp, { recursive: true, force: true })
