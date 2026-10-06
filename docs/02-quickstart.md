@@ -20,6 +20,20 @@ curl -s http://127.0.0.1:8787/api/meta
 Open `http://127.0.0.1:8787/` locally, or put your tunnel + auth gate in front of the
 port for external access.
 
+## Executable signature at install/update
+
+On macOS, both source compilation and copy-self installation verify the staged
+executable with `/usr/bin/codesign --verify --deep --strict` before replacing the
+installed binary or writing the manifest. A valid signature is kept unchanged.
+An invalid/absent signature is repaired with `--force --sign -`, then strictly
+verified again. Verification/repair failure aborts the install, removes the stage,
+and leaves the previous binary and manifest untouched. No keychain identity is
+created, and no signing step runs on other platforms.
+
+This is the runtime-package pre-activation signature check, not notarization or
+an external Gatekeeper approval. See Apple's [Code Signing Tasks](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/Procedures/Procedures.html)
+for the strict verification flags.
+
 ## Chatting
 
 - Pick a peer in the sidebar, type, Enter. The message is delivered from the owner's
@@ -37,3 +51,10 @@ bun test && bun run typecheck
 # sandbox run (any folder with a .iapeer/peer-profile.json of a natural peer):
 bun src/cli.ts run --port 8787
 ```
+
+To verify a packed release on macOS, unpack the npm tarball into a separate
+directory and run `bun tests/install-artifact-proof.ts /path/to/unpacked/package`
+from this source tree. The proof uses only the artifact's installer and real
+codesign: fresh CLI compile and execution, byte-preserving CLI copy-self,
+unsigned native repair, and rejection of a truncated Mach-O with unchanged old
+binary/manifest hashes. Its temporary bin/root are isolated and removed on exit.

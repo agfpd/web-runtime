@@ -18,13 +18,14 @@
 // bin is INTENDED (the package owns this path); a sandbox proof sets IAPEER_BIN_DIR
 // so a test never touches the real ~/.local/bin.
 
-import { spawnSync } from 'child_process'
-import { chmodSync, copyFileSync, mkdirSync, renameSync, statSync, existsSync } from 'fs'
+import { randomUUID } from 'crypto'
+import { chmodSync, copyFileSync, mkdirSync, renameSync, rmSync, statSync } from 'fs'
 import { homedir } from 'os'
-import { dirname, join } from 'path'
+import { dirname, join, resolve } from 'path'
 import { BIN_NAME, PACKAGE_NAME } from './constants.ts'
 import { scaffoldHostDocs, type HostDocsResult } from './hostDocs.ts'
 import { buildManifest, resolveIapeerRoot, writeManifestAtomic } from './manifest.ts'
+import { defaultInstallRunner, ensureExecutableSignature, type InstallCommandRunner } from './installSignature.ts'
 
 export { BIN_NAME }
 
@@ -41,6 +42,9 @@ export interface SelfInstallOptions {
    *  `sourceEntry` (`<pkg>/src/cli.ts` → `<pkg>/docs`). Missing (e.g. running from a
    *  compiled bin with no source tree) → soft-skip, never fails the install. */
   docsSource?: string
+  /** Injectable process/platform seams for isolated compile + signing tests. */
+  runner?: InstallCommandRunner
+  platform?: NodeJS.Platform
 }
 
 export type SelfInstallBinMode = 'compiled' | 'copied-self'
@@ -83,22 +87,6 @@ function isBunInterpreter(execPath: string): boolean {
   return base === 'bun' || base === 'bun-debug'
 }
 
-function cleanup(path: string): void {
-  try {
-    if (existsSync(path)) renameSync(path, `${path}.dead`)
-  } catch {
-    // best-effort
-  }
-}
-
-/** Tiny deterministic string hash for a unique-ish tmp suffix (Math.random is avoided
- *  to keep the tmp name reproducible within a run). */
-function hashStr(s: string): number {
-  let h = 0
-  for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0
-  return h
-}
-
 /**
  * Self-install: place the launcher on PATH + write the manifest. IDEMPOTENT — a
  * repeat run produces the same on-disk bin and a byte-identical manifest (atomic
@@ -110,42 +98,56 @@ export function selfInstall(opts: SelfInstallOptions = {}): SelfInstallResult {
   // `<pkg>/docs` from the source entry's package root (`<pkg>/src/cli.ts` → `<pkg>/docs`).
   const docsSource = opts.docsSource ?? join(dirname(sourceEntry), '..', 'docs')
   const execPath = opts.execPath ?? process.execPath
+  const runner = opts.runner ?? defaultInstallRunner
   const binDir = resolveBinDir(env)
   const binPath = join(binDir, BIN_NAME)
 
+  // Fail closed BEFORE any write/process: a sandbox must isolate BOTH surfaces.
+  if ((env.IAPEER_TEST_SANDBOX === '1' || process.env.IAPEER_TEST_SANDBOX === '1') && (
+    resolve(binDir) === join(homedir(), '.local', 'bin')
+    || resolve(resolveIapeerRoot(env)) === join(homedir(), '.iapeer')
+  )) {
+    throw new Error('self-install: refusing real host bin/root under IAPEER_TEST_SANDBOX=1 — set IAPEER_BIN_DIR and IAPEER_ROOT')
+  }
   mkdirSync(binDir, { recursive: true, mode: 0o755 })
 
   // Build to a sibling tmp in the SAME dir (rename is atomic only within one FS), then
-  // chmod +x and rename over the target. A reader of `web-runtime` never sees a
-  // half-written file, and a legacy symlink at binPath is replaced atomically.
-  const tmp = `${binPath}.tmp.${process.pid}.${Math.abs(hashStr(binPath + execPath))}`
+  // chmod +x, verify/repair signing, THEN rename. Signature failure leaves the old
+  // bin AND manifest untouched. A legacy symlink is replaced, not followed.
+  const tmp = `${binPath}.tmp.${process.pid}.${randomUUID()}`
   let binMode: SelfInstallBinMode
 
-  if (isCompilableSource(sourceEntry) && isBunInterpreter(execPath)) {
-    // PRIMARY path: running under bun from the package source (npx → bin → bun cli.ts).
-    // Compile a self-contained snapshot so the installed bin does not depend on the
-    // npm cache (GC'd) or the source tree. The client.html is bundled in via Bun's
-    // text import, so the compiled bin serves the UI with no source tree on disk.
-    const r = spawnSync(execPath, ['build', '--compile', '--outfile', tmp, sourceEntry], {
-      encoding: 'utf8',
-      env: env as Record<string, string>,
-    })
-    if (r.error || (r.status ?? 1) !== 0) {
-      cleanup(tmp)
-      throw new Error(
-        `self-install: bun build --compile failed: ${(r.stderr || r.stdout || r.error?.message || `exit ${r.status}`).trim()}`,
-      )
+  try {
+    if (isCompilableSource(sourceEntry) && isBunInterpreter(execPath)) {
+      // PRIMARY path: running under bun from the package source (npx → bin → bun cli.ts).
+      // Compile a self-contained snapshot so the installed bin does not depend on the
+      // npm cache (GC'd) or the source tree. The client.html is bundled in via Bun's
+      // text import, so the compiled bin serves the UI with no source tree on disk.
+      const r = runner(execPath, ['build', '--compile', '--outfile', tmp, sourceEntry], {
+        encoding: 'utf8',
+        env,
+      })
+      if (r.error || r.signal || (r.status ?? 1) !== 0) {
+        throw new Error(
+          `self-install: bun build --compile failed: ${(r.error?.message || r.stderr || r.stdout || (r.signal ? `signal ${r.signal}` : `exit ${r.status}`)).trim()}`,
+        )
+      }
+      binMode = 'compiled'
+    } else {
+      // FALLBACK: running from an already-compiled bin (no .ts source / execPath is not
+      // bun). Re-assert the install by copying the running executable into binDir.
+      copyFileSync(execPath, tmp)
+      binMode = 'copied-self'
     }
-    binMode = 'compiled'
-  } else {
-    // FALLBACK: running from an already-compiled bin (no .ts source / execPath is not
-    // bun). Re-assert the install by copying the running executable into binDir.
-    copyFileSync(execPath, tmp)
-    binMode = 'copied-self'
-  }
 
-  chmodSync(tmp, 0o755)
-  renameSync(tmp, binPath)
+    chmodSync(tmp, 0o755)
+    ensureExecutableSignature(tmp, { runner, platform: opts.platform, env })
+    renameSync(tmp, binPath)
+  } finally {
+    // Includes partial compile/copy, chmod, signing and rename failures. No .dead
+    // artifacts; unique names prevent one attempt from deleting another's stage.
+    rmSync(tmp, { force: true })
+  }
 
   // Manifest pins the ABSOLUTE installed bin into the self-config descriptor.
   const manifest = buildManifest(binPath)
