@@ -1,6 +1,6 @@
 {
   "name": "@agfpd/web-runtime",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "Web runtime-router for IAP peers: the owner's browser console (fleet panel + peer chat).",
   "license": "Apache-2.0",
   "type": "module",
@@ -10,6 +10,7 @@
   "files": [
     "bin/",
     "src/",
+    "scripts/verify-install.ts",
     "docs/*.md",
     "docs/ru/",
     "tsconfig.json"
@@ -21,6 +22,7 @@
     "doctor": "bun src/cli.ts doctor --json",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
+    "verify-install": "bun scripts/verify-install.ts",
     "release": "npm version patch && npm publish --access public && git push --follow-tags"
   },
   "devDependencies": {

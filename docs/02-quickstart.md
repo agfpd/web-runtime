@@ -52,9 +52,31 @@ bun test && bun run typecheck
 bun src/cli.ts run --port 8787
 ```
 
-To verify a packed release on macOS, unpack the npm tarball into a separate
-directory and run `bun tests/install-artifact-proof.ts /path/to/unpacked/package`
-from this source tree. The proof uses only the artifact's installer and real
-codesign: fresh CLI compile and execution, byte-preserving CLI copy-self,
-unsigned native repair, and rejection of a truncated Mach-O with unchanged old
-binary/manifest hashes. Its temporary bin/root are isolated and removed on exit.
+## Verify an exact release candidate (macOS)
+
+The npm archive contains its own standalone acceptance proof. It needs macOS and
+Bun, but no repository checkout, npm install, daemon, keychain identity or host
+configuration. Unpack the candidate into a fresh directory, then run:
+
+```bash
+tar -xzf /absolute/path/to/agfpd-web-runtime-0.21.1.tgz -C /fresh/directory
+bun /fresh/directory/package/scripts/verify-install.ts
+```
+
+The proof drives the package's real CLI install path: fresh compilation,
+strict signature verification, actual console startup and HTTP page/meta/health,
+byte-preserving compiled copy-self, unsigned native repair, and rejection of a
+truncated Mach-O. After rejection, the previous binary/manifest SHA-256 hashes
+must remain exact and the previous console must still start. A minimal fresh
+Bun compilation is additionally accepted only if strictly valid and executable,
+or rejected without publishing either surface. No signing commands are mocked.
+
+All writable paths (HOME, temporary files, bin, root, profile, keys and history)
+are isolated under a temporary directory; it is removed on exit. The console
+uses an ephemeral loopback port, an empty daemon registry and a disabled IAP
+sender. Only its own child process is stopped. No host service is activated.
+
+Candidate preparation does not publish or activate the package. Record the
+source commit and archive SHA-256 separately; re-run this proof for any changed
+archive. The cloud `release` command bumps the version again and is not a way to
+publish an already accepted exact candidate unchanged.
