@@ -1,0 +1,411 @@
+// OpenCode source for the activity engine — CONSUMER of the core-owned
+// observability ABI (iapeer docs/20-opencode.md, «Observability ABI»):
+//
+//   <IAPEER_ROOT>/peers/<p>/opencode/events.jsonl — append-only journal, one line
+//     {schema:1, seq, time, identity, launchID, sessionID, type, properties, nativeID};
+//     native OpenCode bus events pass through UNCHANGED (+ core runtime.ready/stopped).
+//   <IAPEER_ROOT>/peers/<p>/opencode/state.json — atomic
+//     {schema:1, …, sessionID, lastEventSeq, lastActivityMs, status, error?}.
+//
+// The core is the single producer. We never read the native SQLite DB and never
+// open a second SDK client. Contract obligations implemented here:
+//   • dedup by `seq` (monotonic across restarts; the journal is never rotated);
+//   • upsert native parts by id (bootstrap snapshots can repeat ids) — every part
+//     is EMITTED at most once per stage (tool start, tool result, final text);
+//   • busy comes from state.status, never from the pane-log mtime;
+//   • `session.status idle` alone does not end a turn while an assistant message is
+//     still open or a tool part is not terminal (bounded by a grace window).
+// Native part shapes: OpenCode v1.19.3 packages/schema/src/v1/session.ts.
+
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'fs'
+import { join } from 'path'
+import { resolveIapeerRoot } from './manifest.ts'
+
+export const OPENCODE_RUNTIME = 'opencode'
+export const OPENCODE_SCHEMA = 1
+
+export type OpencodeStatus = 'starting' | 'idle' | 'busy' | 'approval' | 'error' | 'stopped'
+
+export interface OpencodeState {
+  schema: 1
+  identity?: string
+  sessionID: string | null
+  launchID?: string
+  startedAt?: number
+  lastEventSeq: number
+  lastActivityMs: number
+  status: OpencodeStatus
+  error?: string
+}
+
+const STATUSES = new Set<OpencodeStatus>(['starting', 'idle', 'busy', 'approval', 'error', 'stopped'])
+
+export function opencodeDir(personality: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(resolveIapeerRoot(env), 'peers', personality, 'opencode')
+}
+
+export function opencodeJournalPath(personality: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(opencodeDir(personality, env), 'events.jsonl')
+}
+
+/** state.json → typed state, or null (absent / torn / foreign schema). A foreign
+ *  schema is NOT guessed at: an unknown producer is reported as no state. */
+export function readOpencodeState(personality: string, env: NodeJS.ProcessEnv = process.env): OpencodeState | null {
+  try {
+    const raw = JSON.parse(readFileSync(join(opencodeDir(personality, env), 'state.json'), 'utf8')) as Record<string, unknown>
+    if (raw.schema !== OPENCODE_SCHEMA) return null
+    if (typeof raw.status !== 'string' || !STATUSES.has(raw.status as OpencodeStatus)) return null
+    return {
+      schema: 1,
+      ...(typeof raw.identity === 'string' ? { identity: raw.identity } : {}),
+      sessionID: typeof raw.sessionID === 'string' ? raw.sessionID : null,
+      ...(typeof raw.launchID === 'string' ? { launchID: raw.launchID } : {}),
+      ...(typeof raw.startedAt === 'number' ? { startedAt: raw.startedAt } : {}),
+      lastEventSeq: typeof raw.lastEventSeq === 'number' ? raw.lastEventSeq : 0,
+      lastActivityMs: typeof raw.lastActivityMs === 'number' ? raw.lastActivityMs : 0,
+      status: raw.status as OpencodeStatus,
+      ...(typeof raw.error === 'string' ? { error: raw.error } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** Producer status that means «the peer is working on a turn». `approval` is work
+ *  blocked on the owner, still inside the turn. `starting` is process launch, not a
+ *  turn; `error`/`stopped` are terminal for the turn. */
+export function opencodeStatusBusy(status: OpencodeStatus | undefined): boolean {
+  return status === 'busy' || status === 'approval'
+}
+
+// ── journal reduction ──────────────────────────────────────────────────────────
+
+/** Same shape as activity.ts RawEvent (kept structural to avoid an import cycle). */
+export type OpencodeRawEvent =
+  | { kind: 'tool'; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | { kind: 'tool-result'; at?: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
+  | { kind: 'thinking'; at?: number; chars?: number }
+  | { kind: 'text'; at?: number; text: string; textTruncated?: boolean }
+  | { kind: 'tokens'; at?: number; tokens: number }
+  | { kind: 'inbound-step'; at?: number; boundary?: boolean; [k: string]: unknown }
+  /** Turn boundary without an IAP envelope (owner typed into the attached TUI). */
+  | { kind: 'boundary'; at?: number }
+
+export interface OpencodeReducerDeps {
+  capBody: (v: string) => { text: string; truncated: boolean }
+  inboundFromText: (text: string) => Record<string, unknown> | undefined
+  shortToolName: (name: string) => string
+}
+
+interface PartSeen {
+  tool?: boolean
+  result?: boolean
+  text?: boolean
+  thinking?: boolean
+  user?: boolean
+}
+
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
+}
+
+function base(path: string): string {
+  const i = path.replace(/\/+$/, '').lastIndexOf('/')
+  return i >= 0 ? path.slice(i + 1) : path
+}
+
+/** Header label for a native OpenCode tool (lower-case native names, camelCase
+ *  input keys). MCP tools arrive as `<server>_<tool>`. */
+export function opencodeToolLabel(tool: string, input: unknown, title?: string): string | undefined {
+  const inp = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
+  if (tool === 'bash') {
+    const desc = str(inp.description)
+    if (desc) return oneLine(desc)
+    const cmd = str(inp.command)
+    return cmd ? oneLine(cmd.trim().split(/\s+/)[0] ?? '') : undefined
+  }
+  const fp = str(inp.filePath) ?? str(inp.file_path) ?? str(inp.path)
+  if (fp && (tool === 'read' || tool === 'edit' || tool === 'write' || tool === 'patch' || tool === 'list')) return oneLine(base(fp))
+  if (tool.endsWith('send_to_peer')) return str(inp.personality)
+  if (tool === 'task') return str(inp.subagent_type) ?? str(inp.description)
+  if (tool === 'webfetch') return str(inp.url)
+  const generic = str(inp.query) ?? str(inp.pattern) ?? str(inp.description) ?? (fp ? base(fp) : undefined) ?? str(title)
+  return generic ? oneLine(generic) : undefined
+}
+
+/** Stateful reducer: journal lines (parsed) → console step events. One instance
+ *  per reader; it must see the journal in order. */
+export class OpencodeReducer {
+  lastSeq = 0
+  private roles = new Map<string, 'user' | 'assistant'>()
+  private seen = new Map<string, PartSeen>()
+  /** User parts that arrived before their message's role was known. */
+  private pendingUser = new Map<string, { part: Record<string, any>; at?: number }[]>()
+  /** Assistant messages without time.completed and non-terminal tool parts: work
+   *  that is still in flight although the session may already report idle. */
+  private openMessages = new Set<string>()
+  private openTools = new Set<string>()
+  private lastTokens = 0
+  /** Session id of the latest line — consumers scope history by it. */
+  sessionID: string | null = null
+
+  constructor(private deps: OpencodeReducerDeps) {}
+
+  /** In-flight work the producer may still report after `session.status idle`. */
+  hasOpenWork(): boolean {
+    return this.openMessages.size > 0 || this.openTools.size > 0
+  }
+
+  /** A process death leaves incomplete native records forever: forget them so the
+   *  stale snapshot cannot hold a turn open. */
+  private closeAllOpen(): void {
+    this.openMessages.clear()
+    this.openTools.clear()
+  }
+
+  reduce(obj: unknown): OpencodeRawEvent[] {
+    const line = obj as Record<string, any> | null
+    if (!line || line.schema !== OPENCODE_SCHEMA || typeof line.seq !== 'number') return []
+    if (line.seq <= this.lastSeq) return [] // replay / re-read: dedup by seq
+    this.lastSeq = line.seq
+    if (typeof line.sessionID === 'string') this.sessionID = line.sessionID
+    const at = typeof line.time === 'number' ? line.time : undefined
+    const p = (line.properties ?? {}) as Record<string, any>
+    switch (line.type) {
+      case 'message.updated':
+        return this.onMessage(p.info, at)
+      case 'message.part.updated':
+        return this.onPart(p.part, at)
+      case 'session.error':
+        return this.onSessionError(p.error, at)
+      case 'permission.asked':
+        return this.onPermissionAsked(p, at)
+      case 'permission.replied':
+        return this.onPermissionReplied(p, at)
+      case 'runtime.stopped':
+      case 'runtime.ready':
+        this.closeAllOpen()
+        return []
+      default:
+        return [] // deltas, status, session.updated, plugin noise: not steps
+    }
+  }
+
+  private seenOf(id: string): PartSeen {
+    let s = this.seen.get(id)
+    if (!s) {
+      s = {}
+      this.seen.set(id, s)
+    }
+    return s
+  }
+
+  private onMessage(info: any, at?: number): OpencodeRawEvent[] {
+    if (!info || typeof info.id !== 'string') return []
+    const out: OpencodeRawEvent[] = []
+    if (info.role === 'user' || info.role === 'assistant') {
+      const known = this.roles.has(info.id)
+      this.roles.set(info.id, info.role)
+      if (!known && info.role === 'user') {
+        for (const pend of this.pendingUser.get(info.id) ?? []) out.push(...this.onPart(pend.part, pend.at))
+        this.pendingUser.delete(info.id)
+      } else this.pendingUser.delete(info.id)
+    }
+    if (info.role === 'assistant') {
+      if (info.time && typeof info.time.completed === 'number') this.openMessages.delete(info.id)
+      else this.openMessages.add(info.id)
+      const t = info.tokens
+      if (t && typeof t === 'object') {
+        const n = (v: unknown): number => (typeof v === 'number' && v > 0 ? v : 0)
+        const total = n(t.input) + n(t.cache?.read) + n(t.cache?.write)
+        if (total > 0 && total !== this.lastTokens) {
+          this.lastTokens = total
+          out.push({ kind: 'tokens', ...(at !== undefined ? { at } : {}), tokens: total })
+        }
+      }
+      if (info.error && !this.seenOf(`${info.id}#error`).result) {
+        this.seenOf(`${info.id}#error`).result = true
+        out.push(...this.errorStep(`${info.id}#error`, info.error, at))
+      }
+    }
+    return out
+  }
+
+  private onPart(part: any, at?: number): OpencodeRawEvent[] {
+    if (!part || typeof part.id !== 'string' || typeof part.messageID !== 'string') return []
+    const role = this.roles.get(part.messageID)
+    if (!role) {
+      // Role unknown yet (part before its message.updated): hold user-candidate text.
+      if (part.type === 'text') {
+        const list = this.pendingUser.get(part.messageID) ?? []
+        list.push({ part, ...(at !== undefined ? { at } : {}) })
+        this.pendingUser.set(part.messageID, list)
+      } else if (part.type === 'tool' || part.type === 'reasoning') {
+        // Only assistants produce these — infer the role.
+        this.roles.set(part.messageID, 'assistant')
+        return this.onPart(part, at)
+      }
+      return []
+    }
+    const seen = this.seenOf(part.id)
+    const stamp = at !== undefined ? { at } : {}
+    if (role === 'user') {
+      if (part.type !== 'text' || part.synthetic || part.ignored || seen.user) return []
+      if (typeof part.text !== 'string') return []
+      seen.user = true
+      const inbound = this.deps.inboundFromText(part.text)
+      if (inbound) return [{ kind: 'inbound-step', boundary: true, ...stamp, ...inbound }]
+      return [{ kind: 'boundary', ...stamp }]
+    }
+    if (part.type === 'text') {
+      if (seen.text || part.synthetic || part.ignored) return []
+      if (!part.time || typeof part.time.end !== 'number') return [] // still streaming
+      if (typeof part.text !== 'string' || !part.text.trim()) return []
+      seen.text = true
+      const capped = this.deps.capBody(part.text)
+      return [{ kind: 'text', ...stamp, text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}) }]
+    }
+    if (part.type === 'reasoning') {
+      if (seen.thinking || !part.time || typeof part.time.end !== 'number') return []
+      seen.thinking = true
+      return [{ kind: 'thinking', ...stamp, ...(typeof part.text === 'string' ? { chars: part.text.length } : {}) }]
+    }
+    if (part.type === 'tool' && typeof part.tool === 'string' && part.state && typeof part.state === 'object') {
+      return this.onTool(part, seen, at)
+    }
+    return []
+  }
+
+  private onTool(part: any, seen: PartSeen, at?: number): OpencodeRawEvent[] {
+    const st = part.state as Record<string, any>
+    const callId = typeof part.callID === 'string' ? part.callID : part.id
+    const terminal = st.status === 'completed' || st.status === 'error'
+    if (terminal) this.openTools.delete(part.id)
+    else this.openTools.add(part.id)
+    // `pending` carries a still-streaming raw input: wait for running/terminal.
+    if (st.status === 'pending') return []
+    const out: OpencodeRawEvent[] = []
+    const stamp = at !== undefined ? { at } : {}
+    if (!seen.tool) {
+      seen.tool = true
+      const startAt = typeof st.time?.start === 'number' ? st.time.start : at
+      const input = st.input && typeof st.input === 'object' && Object.keys(st.input).length
+        ? this.deps.capBody(JSON.stringify(st.input, null, 1))
+        : undefined
+      const label = opencodeToolLabel(part.tool, st.input, typeof st.title === 'string' ? st.title : undefined)
+      out.push({
+        kind: 'tool',
+        ...(startAt !== undefined ? { at: startAt } : {}),
+        callId,
+        tool: this.deps.shortToolName(part.tool),
+        ...(label !== undefined ? { label } : {}),
+        ...(input ? { input: input.text, ...(input.truncated ? { inputTruncated: true } : {}) } : {}),
+      })
+    }
+    if (terminal && !seen.result) {
+      seen.result = true
+      const isError = st.status === 'error'
+      const body = isError ? String(st.error ?? '') : typeof st.output === 'string' ? st.output : ''
+      const capped = this.deps.capBody(body)
+      out.push({
+        kind: 'tool-result',
+        ...stamp,
+        callId,
+        output: capped.text,
+        ...(capped.truncated ? { outputTruncated: true } : {}),
+        ...(isError ? { isError: true } : {}),
+      })
+    }
+    return out
+  }
+
+  private errorStep(id: string, error: unknown, at?: number): OpencodeRawEvent[] {
+    const e = error as Record<string, any> | null
+    const name = e && typeof e.name === 'string' ? e.name : 'error'
+    const msg = e?.data && typeof e.data.message === 'string' ? e.data.message : typeof error === 'string' ? error : JSON.stringify(error ?? null)
+    const capped = this.deps.capBody(msg)
+    const stamp = at !== undefined ? { at } : {}
+    return [
+      { kind: 'tool', ...stamp, callId: id, tool: 'session.error', label: name },
+      { kind: 'tool-result', ...stamp, callId: id, output: capped.text, ...(capped.truncated ? { outputTruncated: true } : {}), isError: true },
+    ]
+  }
+
+  private onSessionError(error: unknown, at?: number): OpencodeRawEvent[] {
+    // Assistant errors also arrive on message.updated(info.error) — the same native
+    // failure must not render twice: session.error is keyed by the line's error body.
+    const key = `session.error#${JSON.stringify(error ?? null)}`
+    const seen = this.seenOf(key)
+    if (seen.result) return []
+    seen.result = true
+    this.closeAllOpen()
+    return this.errorStep(key, error, at)
+  }
+
+  private onPermissionAsked(p: Record<string, any>, at?: number): OpencodeRawEvent[] {
+    const id = typeof p.id === 'string' ? `permission:${p.id}` : undefined
+    if (!id || this.seenOf(id).tool) return []
+    this.seenOf(id).tool = true
+    const label = typeof p.permission === 'string' ? p.permission : typeof p.title === 'string' ? p.title : undefined
+    const patterns = Array.isArray(p.patterns) ? p.patterns.filter((x: unknown) => typeof x === 'string') : []
+    return [{ kind: 'tool', ...(at !== undefined ? { at } : {}), callId: id, tool: 'permission', ...(label ? { label } : {}), ...(patterns.length ? { input: patterns.join('\n') } : {}) }]
+  }
+
+  private onPermissionReplied(p: Record<string, any>, at?: number): OpencodeRawEvent[] {
+    const rid = typeof p.requestID === 'string' ? p.requestID : typeof p.permissionID === 'string' ? p.permissionID : undefined
+    if (!rid) return []
+    const id = `permission:${rid}`
+    const seen = this.seenOf(id)
+    if (!seen.tool || seen.result) return []
+    seen.result = true
+    const reply = typeof p.reply === 'string' ? p.reply : typeof p.response === 'string' ? p.response : ''
+    return [{ kind: 'tool-result', ...(at !== undefined ? { at } : {}), callId: id, output: reply, ...(reply === 'reject' ? { isError: true } : {}) }]
+  }
+}
+
+// ── whole-journal scans (backfill, cause, session windows) ────────────────────
+
+/** Parse journal lines from a byte window at the end (first, cut line dropped). */
+export function readJournalTail(path: string, maxBytes: number): unknown[] {
+  let text: string
+  try {
+    const size = statSync(path).size
+    const from = Math.max(0, size - maxBytes)
+    const buf = Buffer.allocUnsafe(size - from)
+    const fd = openSync(path, 'r')
+    try {
+      readSync(fd, buf, 0, buf.length, from)
+    } finally {
+      closeSync(fd)
+    }
+    text = buf.toString('utf8')
+    if (from > 0) {
+      const nl = text.indexOf('\n')
+      text = nl >= 0 ? text.slice(nl + 1) : ''
+    }
+  } catch {
+    return []
+  }
+  const out: unknown[] = []
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      out.push(JSON.parse(line))
+    } catch {}
+  }
+  return out
+}
+
+/** Session start instants (newest first): the first line time of each distinct
+ *  native sessionID. Fresh → new id; resume keeps the id, so sleep/wake does not
+ *  split a session — the same semantics as a Claude/Codex transcript file. */
+export function opencodeSessionStarts(path: string, maxBytes = 32 * 1024 * 1024): number[] {
+  const first = new Map<string, number>()
+  for (const obj of readJournalTail(path, maxBytes)) {
+    const l = obj as Record<string, any>
+    if (l?.schema !== OPENCODE_SCHEMA || typeof l.sessionID !== 'string' || typeof l.time !== 'number') continue
+    if (!first.has(l.sessionID)) first.set(l.sessionID, l.time)
+  }
+  return [...first.values()].sort((a, b) => b - a)
+}

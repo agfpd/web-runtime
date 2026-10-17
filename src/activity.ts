@@ -17,6 +17,10 @@
 //   • busy/turn-end: pane-log mtime quiescence (the supervisor repaints ~1Hz while
 //     the peer works). The pane-log path comes from the supervisor's serve.json
 //     (`paneLogPath`) — NOT hardcoded logs/lifecycle (infra peers live elsewhere).
+//   • opencode: the core-owned journal <root>/peers/<p>/opencode/events.jsonl and
+//     state.json (see src/opencode.ts); busy comes from state.status, NOT pane mtime.
+//   • any other runtime has NO source here: it is reported as unobservable, never
+//     silently parsed as Claude (a wrong parser would mint someone else's history).
 //   • live runtime: `iapeer live-runtime <p>` verb (TTL-cached), pane-mtime fallback.
 
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'fs'
@@ -27,6 +31,15 @@ import { NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { extractIapEnvelopes, parseIapEnvelope, type IapEnvelope } from './envelope.ts'
 import { isOwnConsoleEnvelope } from './history.ts'
+import {
+  OPENCODE_RUNTIME,
+  OpencodeReducer,
+  opencodeJournalPath,
+  opencodeSessionStarts,
+  opencodeStatusBusy,
+  readJournalTail,
+  readOpencodeState,
+} from './opencode.ts'
 import type { StoredInbound, StoredStep, StoredToolStep, StoredTurn } from './history.ts'
 
 // ── tunables (env-overridable, web-namespaced) ─────────────────────────────────
@@ -48,6 +61,13 @@ const LIVE_RUNTIME_NEG_TTL_MS = 60_000
  *  ходе 17.07). Фора покрывает конверт, дописанный чуть раньше pane-busy, и лаг
  *  детекции (скан 2с + тик 0.5с). */
 const TRANSCRIPT_LIVE_SLACK_MS = Number(process.env.WEB_RUNTIME_TRANSCRIPT_LIVE_SLACK_MS ?? '') || 15_000
+/** OpenCode: `session.status idle` is a native observation, not a guarantee that no
+ *  event is in flight (core docs/20). While an assistant message is open or a tool
+ *  part is not terminal, the turn stays open — at most this long after the last
+ *  journal activity, so a stale snapshot cannot wedge a turn forever. */
+const OPENCODE_OPEN_WORK_GRACE_MS = Number(process.env.WEB_RUNTIME_OPENCODE_GRACE_MS ?? '') || 10_000
+/** How much journal to replay into a fresh live reader's reducer (roles + seen parts). */
+const OPENCODE_PRIME_BYTES = Number(process.env.WEB_RUNTIME_OPENCODE_PRIME_BYTES ?? '') || 4 * 1024 * 1024
 
 // ── event vocabulary ───────────────────────────────────────────────────────────
 
@@ -226,6 +246,9 @@ type RawEvent =
    *  (queue-operation) причиной не бывает по построению. Маршрут решает движок
    *  (routeInboundStep): причина → шапка, mid-turn → шаг, дубль/своё → дроп. */
   | ({ kind: 'inbound-step'; at?: number; boundary?: boolean } & StoredInbound)
+  /** Turn boundary without an envelope (OpenCode: owner typed into the TUI). Never
+   *  emitted to clients — it only delimits the current turn for backfill/cause. */
+  | { kind: 'boundary'; at?: number }
 
 /** Реальное время строки транскрипта. Оба рантайма пишут ISO-`timestamp` (claude —
  *  верхним полем, codex — тоже; проверено на живых файлах). Это ИСТИННОЕ время
@@ -458,8 +481,65 @@ export function codexTranscriptPath(cwd: string, env: NodeJS.ProcessEnv = proces
   return null
 }
 
+/** Transcript of a cwd-addressed runtime. Explicit dispatch: an unknown runtime has
+ *  NO transcript (null) — it used to fall through to the Claude discovery and parser. */
 export function transcriptPathFor(cwd: string, runtime: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  return runtime === 'codex' ? codexTranscriptPath(cwd, env) : claudeTranscriptPath(cwd, env)
+  if (runtime === 'codex') return codexTranscriptPath(cwd, env)
+  if (runtime === 'claude') return claudeTranscriptPath(cwd, env)
+  return null
+}
+
+/** Activity source for a peer's runtime: OpenCode is personality-addressed (the core
+ *  journal), Claude/Codex are cwd-addressed transcripts. */
+export function sourcePathFor(loc: PeerLocation, runtime: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (runtime === OPENCODE_RUNTIME) {
+    const path = opencodeJournalPath(loc.personality, env)
+    return existsSync(path) ? path : null
+  }
+  return transcriptPathFor(loc.cwd, runtime, env)
+}
+
+export const OBSERVABLE_RUNTIMES = ['claude', 'codex', OPENCODE_RUNTIME] as const
+
+const opencodeDeps = {
+  capBody,
+  inboundFromText: (text: string) => inboundFromText(text) as unknown as Record<string, unknown> | undefined,
+  shortToolName,
+}
+
+export function newOpencodeReducer(): OpencodeReducer {
+  return new OpencodeReducer(opencodeDeps)
+}
+
+/** Line parser for a runtime (stateful for OpenCode: one per reader). null — the
+ *  runtime has no known source format. */
+function parserFor(runtime: string): ((obj: unknown) => RawEvent[]) | null {
+  if (runtime === 'codex') return codexRichEvents
+  if (runtime === 'claude') return claudeRichEvents
+  if (runtime === OPENCODE_RUNTIME) {
+    const reducer = newOpencodeReducer()
+    return obj => reducer.reduce(obj) as RawEvent[]
+  }
+  return null
+}
+
+/** Is the peer working right now, by its runtime's source of truth. OpenCode: the
+ *  producer's state.status (plus bounded in-flight work, see the grace window);
+ *  Claude/Codex: pane-log repaint quiescence. */
+export function runtimeBusy(
+  personality: string,
+  runtime: string,
+  env: NodeJS.ProcessEnv = process.env,
+  openWork?: () => boolean,
+): boolean {
+  if (runtime === OPENCODE_RUNTIME) {
+    const st = readOpencodeState(personality, env)
+    if (!st) return false
+    if (opencodeStatusBusy(st.status)) return true
+    return st.status === 'idle' && !!openWork?.() && Date.now() - st.lastActivityMs < OPENCODE_OPEN_WORK_GRACE_MS
+  }
+  const age = paneLogAgeMs(personality, runtime, env)
+  return age !== null && age < PANELOG_BUSY_MS
 }
 
 // ── session windows (правка владельца: чат = последняя + предпоследняя сессия) ──
@@ -559,7 +639,12 @@ export function recentSessionStarts(
   if (!loc) return []
   const starts: number[] = []
   for (const rt of loc.runtimes) {
-    const files = rt === 'codex' ? codexTranscripts(loc.cwd, env) : claudeTranscripts(loc.cwd, env)
+    if (rt === OPENCODE_RUNTIME) {
+      const journal = opencodeJournalPath(loc.personality, env)
+      starts.push(...opencodeSessionStarts(journal).slice(0, count))
+      continue
+    }
+    const files = rt === 'codex' ? codexTranscripts(loc.cwd, env) : rt === 'claude' ? claudeTranscripts(loc.cwd, env) : []
     for (const f of files.slice(0, count)) {
       const at = transcriptStartedAt(f)
       if (at > 0) starts.push(at)
@@ -655,6 +740,8 @@ function freshestRuntime(loc: PeerLocation, env: NodeJS.ProcessEnv): string {
 export interface RichReader {
   path: string
   poll: () => RawEvent[]
+  /** OpenCode only: in-flight native work (open assistant message / running tool). */
+  openWork?: () => boolean
 }
 
 /** Сколько хвоста транскрипта дочитывать, подключившись ПОСРЕДИ хода. */
@@ -724,7 +811,26 @@ function lastBoundaryIndex(parsed: unknown[], runtime: string): number {
 /** Дочитать хвост и вернуть события ТЕКУЩЕГО хода (после последней его границы).
  *  Нужно, когда наблюдатель появился, пока пир уже работал: иначе шаги, сделанные
  *  до подключения, не видны — блок «Working» стоит пустым и раскрывать нечего. */
+/** OpenCode journal tail reduced in order, with the index of each boundary. */
+function reduceOpencodeTail(path: string, maxBytes: number): RawEvent[] {
+  const reducer = newOpencodeReducer()
+  const events: RawEvent[] = []
+  for (const obj of readJournalTail(path, maxBytes)) for (const e of reducer.reduce(obj)) events.push(e as RawEvent)
+  return events
+}
+
+function isBoundaryEvent(e: RawEvent): boolean {
+  return e.kind === 'boundary' || (e.kind === 'inbound-step' && e.boundary === true)
+}
+
 export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BACKFILL_BYTES): RawEvent[] {
+  if (runtime === OPENCODE_RUNTIME) {
+    const all = reduceOpencodeTail(path, maxBytes)
+    let bi = -1
+    for (let i = all.length - 1; i >= 0; i--) if (isBoundaryEvent(all[i]!)) { bi = i; break }
+    return all.slice(bi + 1)
+  }
+  if (runtime !== 'codex' && runtime !== 'claude') return []
   const parse = runtime === 'codex' ? codexRichEvents : claudeRichEvents
   const parsed = readTailObjects(path, maxBytes)
   const bi = lastBoundaryIndex(parsed, runtime)
@@ -810,6 +916,24 @@ export function inboundFromText(text: string): StoredInbound | undefined {
  *  Без `sinceMs` (нет доверенной опоры) — прежнее консервативное правило «только
  *  последняя граница»: честная омиссия лучше правдоподобно-чужого конверта. */
 export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: number, maxBytes = INBOUND_SCAN_BYTES): StoredInbound | undefined {
+  if (runtime === OPENCODE_RUNTIME) {
+    const boundaries = reduceOpencodeTail(path, maxBytes).filter(isBoundaryEvent)
+    const asInbound = (e: RawEvent | undefined): StoredInbound | undefined => {
+      if (!e || e.kind !== 'inbound-step') return undefined
+      const { kind: _k, boundary: _b, at: _a, ...inb } = e
+      return inb as StoredInbound
+    }
+    if (sinceMs !== undefined && sinceMs > 0) {
+      for (const b of boundaries) {
+        if (b.at === undefined || b.at < sinceMs) continue
+        const got = asInbound(b)
+        if (got) return got
+      }
+      return undefined
+    }
+    return asInbound(boundaries[boundaries.length - 1])
+  }
+  if (runtime !== 'codex' && runtime !== 'claude') return undefined
   const parsed = readTailObjects(path, maxBytes)
   const bi = lastBoundaryIndex(parsed, runtime)
   if (bi < 0) return undefined
@@ -837,7 +961,20 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
 }
 
 export function createRichReader(path: string, runtime: string, startAtEof = true): RichReader | null {
-  const parse = runtime === 'codex' ? codexRichEvents : claudeRichEvents
+  let parse = parserFor(runtime)
+  let openWork: (() => boolean) | undefined
+  if (runtime === OPENCODE_RUNTIME) {
+    // Stateful reducer: message roles and already-seen parts live in EARLIER lines.
+    // Starting at EOF, prime it with the tail (outputs discarded) — otherwise a
+    // part of a message begun before we attached has no role and is lost, or an
+    // upserted snapshot re-emits a step that was already shown.
+    const reducer = newOpencodeReducer()
+    if (startAtEof) for (const obj of readJournalTail(path, OPENCODE_PRIME_BYTES)) reducer.reduce(obj)
+    parse = obj => reducer.reduce(obj) as RawEvent[]
+    openWork = () => reducer.hasOpenWork()
+  }
+  if (!parse) return null
+  const lineParse = parse
   let offset = 0
   try {
     offset = startAtEof ? statSync(path).size : 0
@@ -846,6 +983,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
   }
   return {
     path,
+    ...(openWork ? { openWork } : {}),
     poll(): RawEvent[] {
       try {
         const size = statSync(path).size
@@ -873,7 +1011,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
           } catch {
             continue
           }
-          for (const e of parse(obj)) events.push(e)
+          for (const e of lineParse(obj)) events.push(e)
         }
         return events
       } catch {
@@ -1042,7 +1180,7 @@ export class ActivityEngine {
     const loc = locatePeer(peer, this.env)
     if (!loc) return null
     const runtime = resolveActiveRuntime(loc, this.env)
-    const path = transcriptPathFor(loc.cwd, runtime, this.env)
+    const path = sourcePathFor(loc, runtime, this.env)
     const watcher: Watcher = {
       peer,
       loc,
@@ -1061,7 +1199,7 @@ export class ActivityEngine {
       causeFloor: 0,
       // Пир уже занят в момент создания наблюдателя? Тогда первый же тик откроет
       // ход, которого мы не видели с начала — пометим для добора шагов.
-      attachedMidTurn: (paneLogAgeMs(peer, runtime, this.env) ?? Infinity) < PANELOG_BUSY_MS,
+      attachedMidTurn: runtimeBusy(peer, runtime, this.env),
       tokens: null,
       seq: 0,
       turnRing: [],
@@ -1168,6 +1306,7 @@ export class ActivityEngine {
   /** Единый вход события ридера в ход: живой тик и добор хвоста обязаны решать
    *  одинаково (конверты маршрутизируются, остальное — шаг как есть). */
   private ingest(watcher: Watcher, raw: RawEvent): void {
+    if (raw.kind === 'boundary') return // delimiter only, never a step
     if (raw.kind === 'inbound-step') {
       const route = this.routeInboundStep(watcher, raw)
       if (route === 'drop') return
@@ -1272,18 +1411,21 @@ export class ActivityEngine {
       return
     }
 
-    const age = paneLogAgeMs(watcher.peer, watcher.runtime, this.env)
-    let busy = age !== null && age < PANELOG_BUSY_MS
+    let busy = runtimeBusy(watcher.peer, watcher.runtime, this.env, watcher.reader?.openWork)
     // A declared runtime flip (e.g. claude → codex) surfaces as a fresher OTHER pane.
     if (!busy && !watcher.turnActive) {
       const rt = resolveActiveRuntime(watcher.loc, this.env)
       if (rt !== watcher.runtime) {
         watcher.runtime = rt
-        const path = transcriptPathFor(watcher.loc.cwd, rt, this.env)
+        const path = sourcePathFor(watcher.loc, rt, this.env)
         watcher.reader = path ? createRichReader(path, rt) : null
-        const flippedAge = paneLogAgeMs(watcher.peer, rt, this.env)
-        busy = flippedAge !== null && flippedAge < PANELOG_BUSY_MS
+        busy = runtimeBusy(watcher.peer, rt, this.env, watcher.reader?.openWork)
       }
+    }
+    // OpenCode journal appears with the first launch: bind as soon as it exists.
+    if (!watcher.reader && watcher.runtime === OPENCODE_RUNTIME) {
+      const path = sourcePathFor(watcher.loc, watcher.runtime, this.env)
+      if (path) watcher.reader = createRichReader(path, watcher.runtime)
     }
 
     // Живой ход обязан смотреть в ЖИВОЙ транскрипт. Свежая сессия рождает новый файл
@@ -1293,7 +1435,7 @@ export class ActivityEngine {
     // свежий файл → перепривязка с пересборкой хода; файл тот же, но добор был отложен
     // (файл был неживой) → добираем, как только файл ожил.
     if (watcher.turnActive) {
-      const livePath = transcriptPathFor(watcher.loc.cwd, watcher.runtime, this.env)
+      const livePath = sourcePathFor(watcher.loc, watcher.runtime, this.env)
       if (livePath && watcher.reader?.path !== livePath) {
         this.rebindMidTurn(watcher, livePath)
       } else if (watcher.attachedMidTurn && livePath && this.transcriptIsLive(livePath, watcher)) {
@@ -1327,7 +1469,7 @@ export class ActivityEngine {
         ? this.lastRecordedTurnEnd(watcher.peer)
         : Math.max(watcher.turnStartedAt - TRANSCRIPT_LIVE_SLACK_MS, this.lastRecordedTurnEnd(watcher.peer))
       // /new rotates the transcript — re-locate at each turn start.
-      const path = transcriptPathFor(watcher.loc.cwd, watcher.runtime, this.env)
+      const path = sourcePathFor(watcher.loc, watcher.runtime, this.env)
       if (path && watcher.reader?.path !== path) {
         watcher.reader = createRichReader(path, watcher.runtime)
       }
@@ -1374,9 +1516,9 @@ export class ActivityEngine {
     // опережает запись на пару тиков) — добираем, пока ход жив и попытки не исчерпаны.
     if (watcher.turnActive && !watcher.inbound) this.captureInbound(watcher)
 
-    // age === null = the pane-log vanished (rotation edge / session teardown) — that
-    // is definitively NOT busy; without this branch a vanished log wedges the turn open.
-    if (watcher.turnActive && !busy && !events.length && (age === null || age >= PANELOG_BUSY_MS)) {
+    // Not busy by the runtime's source of truth (a vanished pane-log is NOT busy —
+    // otherwise it wedges the turn open) and nothing new arrived this tick.
+    if (watcher.turnActive && !busy && !events.length) {
       watcher.turnActive = false
       const endedAt = Date.now()
       const durationMs = endedAt - watcher.turnStartedAt
@@ -1441,14 +1583,7 @@ export class ActivityEngine {
       if (watcher) continue // its own tick maintains the summary
       const loc = locatePeer(peer, this.env)
       if (!loc) continue
-      let busy = false
-      for (const rt of loc.runtimes) {
-        const age = paneLogAgeMs(peer, rt, this.env)
-        if (age !== null && age < PANELOG_BUSY_MS) {
-          busy = true
-          break
-        }
-      }
+      const busy = loc.runtimes.some(rt => runtimeBusy(peer, rt, this.env))
       if (busy) {
         this.ensureWatcher(peer) // its first tick emits turn-start + summary
         changed = true

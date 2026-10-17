@@ -1,0 +1,369 @@
+// OpenCode source: the consumer side of the core-owned observability ABI
+// (iapeer docs/20-opencode.md). Two kinds of input:
+//   • a REAL native event capture from OpenCode 1.19.3 (core mechanism probe,
+//     synthetic provider), wrapped into ABI lines exactly as the core plugin's
+//     journal() does — schema/seq/time/identity/launchID/sessionID/type/properties;
+//   • hand-built lines that follow the v1.19.3 part schema for tool/permission/
+//     error shapes the capture does not contain. These prove the reducer contract,
+//     NOT the producer: live producer acceptance is the core's harness.
+
+import { afterAll, describe, expect, test } from 'bun:test'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import {
+  ActivityEngine,
+  backfillCurrentTurn,
+  createRichReader,
+  inboundForCurrentTurn,
+  newOpencodeReducer,
+  recentSessionStarts,
+  runtimeBusy,
+  sourcePathFor,
+  transcriptPathFor,
+  locatePeer,
+} from '../src/activity.ts'
+import { opencodeToolLabel } from '../src/opencode.ts'
+import type { StoredToolStep, StoredTurn } from '../src/history.ts'
+
+const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-opencode-'))
+afterAll(() => rmSync(tmp, { recursive: true, force: true }))
+
+const SES = 'ses_test0000000000000000000001'
+let seqCounter = 0
+function abi(type: string, properties: unknown, opts: { seq?: number; time?: number; session?: string | null } = {}) {
+  const seq = opts.seq ?? ++seqCounter
+  return {
+    schema: 1,
+    seq,
+    time: opts.time ?? 1_800_000_000_000 + seq,
+    identity: 'opencode-ocpeer',
+    launchID: 'lch_test',
+    sessionID: opts.session === undefined ? SES : opts.session,
+    type,
+    properties,
+    nativeID: null,
+  }
+}
+const line = (o: unknown) => JSON.stringify(o) + '\n'
+
+const userMsg = (id: string) => abi('message.updated', { sessionID: SES, info: { id, role: 'user', sessionID: SES, time: { created: 1 }, agent: 'iapeer' } })
+const userText = (msg: string, part: string, text: string) =>
+  abi('message.part.updated', { sessionID: SES, part: { id: part, messageID: msg, sessionID: SES, type: 'text', text } })
+const asstMsg = (id: string, completed?: number, tokens?: Record<string, unknown>) =>
+  abi('message.updated', {
+    sessionID: SES,
+    info: { id, role: 'assistant', parentID: 'm_u', sessionID: SES, time: { created: 1, ...(completed ? { completed } : {}) }, ...(tokens ? { tokens } : {}) },
+  })
+const toolPart = (msg: string, part: string, state: Record<string, unknown>, tool = 'bash', callID = `call_${part}`) =>
+  abi('message.part.updated', { sessionID: SES, part: { id: part, messageID: msg, sessionID: SES, type: 'tool', callID, tool, state } })
+const textPart = (msg: string, part: string, text: string, end?: number) =>
+  abi('message.part.updated', { sessionID: SES, part: { id: part, messageID: msg, sessionID: SES, type: 'text', text, time: { start: 1, ...(end ? { end } : {}) } } })
+
+const ENVELOPE = '<iap from="boris" runtime="claude" intelligence="artificial" ts="16:03:46" topic="opencode-runtime">\nReply via send_to_peer.\n<msg>Проверь сборку</msg>\n</iap>'
+
+// ── reducer: the real native capture ──────────────────────────────────────────
+
+describe('OpencodeReducer — real OpenCode 1.19.3 native events', () => {
+  const native = readFileSync(join(import.meta.dir, 'fixtures', 'opencode-1.19.3-native-events.jsonl'), 'utf8')
+    .split('\n').filter(Boolean).map(l => JSON.parse(l) as { id: string; type: string; properties: Record<string, any> })
+  const wrapped = native.map((e, i) => ({
+    schema: 1, seq: i + 1, time: 1_792_241_983_000 + i, identity: 'opencode-ocpeer', launchID: 'lch_x',
+    sessionID: e.properties?.sessionID ?? null, type: e.type, properties: e.properties, nativeID: e.id,
+  }))
+
+  test('two user turns → two boundaries, each final text exactly once, usage', () => {
+    const r = newOpencodeReducer()
+    const out = wrapped.flatMap(l => r.reduce(l))
+    expect(out.filter(e => e.kind === 'boundary')).toHaveLength(2) // USER_ONE, USER_TWO (no envelope)
+    const texts = out.filter(e => e.kind === 'text') as { text: string }[]
+    // streamed (empty start → delta → final): only the FINAL part.updated is a step
+    expect(texts.map(t => t.text)).toEqual(['SYNTHETIC_OK', 'SYNTHETIC_OK'])
+    expect(out.find(e => e.kind === 'tokens')).toMatchObject({ tokens: 10 })
+    expect(r.hasOpenWork()).toBe(false) // both assistant messages completed
+  })
+
+  test('dedup by seq: re-reading the same journal emits nothing', () => {
+    const r = newOpencodeReducer()
+    wrapped.forEach(l => r.reduce(l))
+    expect(wrapped.flatMap(l => r.reduce(l))).toEqual([])
+  })
+})
+
+// ── reducer: contract shapes from the v1.19.3 schema ─────────────────────────
+
+describe('OpencodeReducer — tool / text / permission / error shapes', () => {
+  test('IAP envelope on a user text part is an inbound boundary with verbatim fields', () => {
+    const r = newOpencodeReducer()
+    r.reduce(userMsg('m_u'))
+    const [e] = r.reduce(userText('m_u', 'p_u', ENVELOPE)) as any[]
+    expect(e).toMatchObject({ kind: 'inbound-step', boundary: true, from: 'boris', fromRuntime: 'claude', topic: 'opencode-runtime', body: 'Проверь сборку', sentAt: '16:03:46' })
+  })
+
+  test('user part BEFORE its message.updated is held until the role is known', () => {
+    const r = newOpencodeReducer()
+    expect(r.reduce(userText('m_u', 'p_u', ENVELOPE))).toEqual([])
+    const out = r.reduce(userMsg('m_u'))
+    expect(out).toHaveLength(1)
+    expect(out[0]!.kind).toBe('inbound-step')
+  })
+
+  test('tool part upserts: pending → running → completed → repeated snapshot = one tool + one result', () => {
+    const r = newOpencodeReducer()
+    r.reduce(asstMsg('m_a'))
+    expect(r.reduce(toolPart('m_a', 'p_t', { status: 'pending', input: {}, raw: '{"comm' }))).toEqual([])
+    expect(r.hasOpenWork()).toBe(true)
+    const started = r.reduce(toolPart('m_a', 'p_t', { status: 'running', input: { command: 'bun test', description: 'Run tests' }, time: { start: 5 } })) as any[]
+    expect(started).toEqual([{ kind: 'tool', at: 5, callId: 'call_p_t', tool: 'bash', label: 'Run tests', input: JSON.stringify({ command: 'bun test', description: 'Run tests' }, null, 1) }])
+    const done = toolPart('m_a', 'p_t', { status: 'completed', input: { command: 'bun test' }, output: '263 pass', title: 'bun test', metadata: {}, time: { start: 5, end: 9 } })
+    const res = r.reduce(done) as any[]
+    expect(res).toHaveLength(1)
+    expect(res[0]).toMatchObject({ kind: 'tool-result', callId: 'call_p_t', output: '263 pass' })
+    expect(res[0].isError).toBeUndefined()
+    // bootstrap snapshot repeats the same part id under a NEW seq — upsert, no re-emit
+    expect(r.reduce({ ...done, seq: done.seq + 1000 })).toEqual([])
+  })
+
+  test('tool first seen already completed emits start AND result; error state is isError', () => {
+    const r = newOpencodeReducer()
+    r.reduce(asstMsg('m_a'))
+    const out = r.reduce(toolPart('m_a', 'p_e', { status: 'error', input: { filePath: '/x/a.ts' }, error: 'ENOENT', time: { start: 1, end: 2 } }, 'read')) as any[]
+    expect(out.map(e => e.kind)).toEqual(['tool', 'tool-result'])
+    expect(out[0]).toMatchObject({ tool: 'read', label: 'a.ts' })
+    expect(out[1]).toMatchObject({ isError: true, output: 'ENOENT' })
+  })
+
+  test('assistant text is a step only once finalized; reasoning → thinking', () => {
+    const r = newOpencodeReducer()
+    r.reduce(asstMsg('m_a'))
+    expect(r.reduce(textPart('m_a', 'p_x', 'Гото'))).toEqual([])
+    expect(r.reduce(textPart('m_a', 'p_x', 'Готово.', 10))).toEqual([{ kind: 'text', at: expect.any(Number), text: 'Готово.' }])
+    const reasoning = abi('message.part.updated', { sessionID: SES, part: { id: 'p_r', messageID: 'm_a', sessionID: SES, type: 'reasoning', text: 'abc', time: { start: 1, end: 2 } } })
+    expect(r.reduce(reasoning)).toEqual([{ kind: 'thinking', at: expect.any(Number), chars: 3 }])
+  })
+
+  test('open assistant message holds work until time.completed; runtime.stopped clears it', () => {
+    const r = newOpencodeReducer()
+    r.reduce(asstMsg('m_a'))
+    expect(r.hasOpenWork()).toBe(true)
+    r.reduce(asstMsg('m_a', 99, { input: 100, output: 5, reasoning: 0, cache: { read: 20, write: 3 } }))
+    expect(r.hasOpenWork()).toBe(false)
+    r.reduce(asstMsg('m_b'))
+    r.reduce(abi('runtime.stopped', { reason: 'dispose' }))
+    expect(r.hasOpenWork()).toBe(false)
+  })
+
+  test('permission asked/replied is one step; reject is an error result', () => {
+    const r = newOpencodeReducer()
+    const asked = r.reduce(abi('permission.asked', { id: 'per_1', sessionID: SES, permission: 'bash', patterns: ['rm -rf build'], metadata: {}, always: [] })) as any[]
+    expect(asked).toEqual([{ kind: 'tool', at: expect.any(Number), callId: 'permission:per_1', tool: 'permission', label: 'bash', input: 'rm -rf build' }])
+    const replied = r.reduce(abi('permission.replied', { sessionID: SES, requestID: 'per_1', reply: 'reject' })) as any[]
+    expect(replied[0]).toMatchObject({ kind: 'tool-result', callId: 'permission:per_1', output: 'reject', isError: true })
+  })
+
+  test('session.error is a visible failed step, rendered once', () => {
+    const r = newOpencodeReducer()
+    const err = { name: 'ProviderAuthError', data: { message: 'bad key' } }
+    const out = r.reduce(abi('session.error', { sessionID: SES, error: err })) as any[]
+    expect(out.map(e => e.kind)).toEqual(['tool', 'tool-result'])
+    expect(out[0]).toMatchObject({ tool: 'session.error', label: 'ProviderAuthError' })
+    expect(out[1]).toMatchObject({ isError: true, output: 'bad key' })
+    expect(r.reduce(abi('session.error', { sessionID: SES, error: err }))).toEqual([])
+  })
+
+  test('foreign schema lines are ignored, not guessed at', () => {
+    const r = newOpencodeReducer()
+    expect(r.reduce({ ...userMsg('m_u'), schema: 2 })).toEqual([])
+  })
+
+  test('labels for native tool names', () => {
+    expect(opencodeToolLabel('bash', { command: 'git status --short' })).toBe('git')
+    expect(opencodeToolLabel('edit', { filePath: '/a/b/c.ts' })).toBe('c.ts')
+    expect(opencodeToolLabel('iapeer_send_to_peer', { personality: 'boris', message: 'x' })).toBe('boris')
+    expect(opencodeToolLabel('glob', { pattern: '**/*.ts' })).toBe('**/*.ts')
+  })
+})
+
+// ── sandboxed peer: discovery, busy, backfill, cause, sessions, engine ────────
+
+const root = join(tmp, '.iapeer')
+const home = join(tmp, 'home')
+const ocDir = join(root, 'peers', 'ocpeer', 'opencode')
+const journal = join(ocDir, 'events.jsonl')
+const statePath = join(ocDir, 'state.json')
+const env = {
+  ...process.env,
+  IAPEER_ROOT: root,
+  HOME: home,
+  IAPEER_TEST_SANDBOX: '1',
+  WEB_RUNTIME_IAPEER_BIN: '/usr/bin/false', // never ask the real daemon
+} as NodeJS.ProcessEnv
+
+function writeState(status: string, extra: Record<string, unknown> = {}) {
+  writeFileSync(statePath, JSON.stringify({ schema: 1, identity: 'opencode-ocpeer', cwd: '/w', sessionID: SES, launchID: 'lch_test', startedAt: 1, lastEventSeq: seqCounter, lastActivityMs: Date.now(), status, ...extra }))
+}
+
+function setupPeer() {
+  rmSync(root, { recursive: true, force: true })
+  mkdirSync(ocDir, { recursive: true })
+  mkdirSync(home, { recursive: true })
+  writeFileSync(join(root, 'peers-profiles.json'), JSON.stringify({ version: 1, peers: [
+    { personality: 'ocpeer', cwd: join(tmp, 'work'), default_runtime: 'opencode', runtimes: ['opencode'] },
+    { personality: 'ocmixed', cwd: join(tmp, 'work'), default_runtime: 'claude', runtimes: ['claude', 'mystery'] },
+  ] }))
+  writeFileSync(journal, '')
+  writeState('idle')
+}
+
+describe('discovery and state — explicit dispatch, no Claude fallback', () => {
+  test('unknown runtime has no transcript; opencode resolves to the core journal', () => {
+    setupPeer()
+    // a Claude transcript exists for the SAME cwd — an unknown runtime must not read it
+    const slug = join(tmp, 'work').replace(/[^a-zA-Z0-9]/g, '-')
+    mkdirSync(join(home, '.claude', 'projects', slug), { recursive: true })
+    writeFileSync(join(home, '.claude', 'projects', slug, 's.jsonl'), '{}\n')
+    expect(transcriptPathFor(join(tmp, 'work'), 'mystery', env)).toBeNull()
+    expect(transcriptPathFor(join(tmp, 'work'), 'claude', env)).not.toBeNull()
+    expect(createRichReader(join(home, '.claude', 'projects', slug, 's.jsonl'), 'mystery')).toBeNull()
+    expect(sourcePathFor(locatePeer('ocpeer', env)!, 'opencode', env)).toBe(journal)
+  })
+
+  test('busy comes from state.status, not the pane-log', () => {
+    setupPeer()
+    // fresh pane-log would say "busy" for claude/codex — must not matter here
+    mkdirSync(join(root, 'logs', 'lifecycle'), { recursive: true })
+    writeFileSync(join(root, 'logs', 'lifecycle', 'opencode-ocpeer.log'), 'repaint\n')
+    expect(runtimeBusy('ocpeer', 'opencode', env)).toBe(false)
+    writeState('busy')
+    expect(runtimeBusy('ocpeer', 'opencode', env)).toBe(true)
+    writeState('approval')
+    expect(runtimeBusy('ocpeer', 'opencode', env)).toBe(true)
+    for (const s of ['starting', 'error', 'stopped']) {
+      writeState(s)
+      expect(runtimeBusy('ocpeer', 'opencode', env)).toBe(false)
+    }
+    writeFileSync(statePath, JSON.stringify({ schema: 2, status: 'busy' }))
+    expect(runtimeBusy('ocpeer', 'opencode', env)).toBe(false) // foreign producer
+  })
+
+  test('idle with in-flight native work stays busy only within the grace window', () => {
+    setupPeer()
+    writeState('idle')
+    expect(runtimeBusy('ocpeer', 'opencode', env, () => true)).toBe(true)
+    writeState('idle', { lastActivityMs: Date.now() - 60_000 })
+    expect(runtimeBusy('ocpeer', 'opencode', env, () => true)).toBe(false)
+  })
+})
+
+describe('journal scans: backfill, cause, sessions', () => {
+  test('backfill returns only the current turn; cause honors the trust floor', () => {
+    setupPeer()
+    const first = [userMsg('m1'), userText('m1', 'p1', ENVELOPE.replace('Проверь сборку', 'старый ход')), asstMsg('m2', 5), textPart('m2', 'p2', 'old', 4)]
+    const second = [userMsg('m3'), userText('m3', 'p3', ENVELOPE), asstMsg('m4'), toolPart('m4', 'p4', { status: 'running', input: { command: 'ls' }, time: { start: 7 } })]
+    for (const l of [...first, ...second]) appendFileSync(journal, line(l))
+    const back = backfillCurrentTurn(journal, 'opencode') as any[]
+    expect(back.map(e => e.kind)).toEqual(['tool'])
+    expect(inboundForCurrentTurn(journal, 'opencode')!.body).toBe('Проверь сборку')
+    const floor = (second[1] as { time: number }).time
+    expect(inboundForCurrentTurn(journal, 'opencode', floor)!.body).toBe('Проверь сборку')
+    expect(inboundForCurrentTurn(journal, 'opencode', floor + 1)).toBeUndefined()
+  })
+
+  test('session windows: first line time of each native session id (fresh → new id)', () => {
+    setupPeer()
+    appendFileSync(journal, line(abi('runtime.ready', { resumed: false }, { time: 1000, session: 'ses_a' })))
+    appendFileSync(journal, line(abi('runtime.stopped', { reason: 'dispose' }, { time: 1500, session: 'ses_a' })))
+    appendFileSync(journal, line(abi('runtime.ready', { resumed: true }, { time: 1600, session: 'ses_a' }))) // resume: same session
+    appendFileSync(journal, line(abi('runtime.ready', { resumed: false }, { time: 2000, session: 'ses_b' })))
+    expect(recentSessionStarts('ocpeer', 2, env)).toEqual([2000, 1000])
+  })
+})
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+
+describe('ActivityEngine on an OpenCode peer', () => {
+  test('full turn: cause, mid-turn inbound, tools with results, text, usage — once each; idle ends it', async () => {
+    setupPeer()
+    // history before the console watched: must not leak into the live turn
+    for (const l of [userMsg('m0'), userText('m0', 'p0', 'старое'), asstMsg('m00', 3), textPart('m00', 'p00', 'старый ответ', 2)]) appendFileSync(journal, line(l))
+    const recorded: StoredTurn[] = []
+    const live: any[] = []
+    const engine = new ActivityEngine({ env, listPeers: () => ['ocpeer'], lastMessageId: () => 7, onTurnComplete: t => recorded.push(t) })
+    try {
+      const unsub = engine.subscribe('ocpeer', e => live.push(e))
+      await sleep(600)
+      const now = Date.now()
+      const t = (d: number) => ({ time: now + d })
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'mu', role: 'user', sessionID: SES, time: { created: now } } }, t(0))))
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pu', messageID: 'mu', sessionID: SES, type: 'text', text: ENVELOPE } }, t(1))))
+      writeState('busy')
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'ma', role: 'assistant', parentID: 'mu', sessionID: SES, time: { created: now } } }, t(2))))
+      const run = { status: 'running', input: { command: 'bun test', description: 'Run tests' }, time: { start: now + 3 } }
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pt', messageID: 'ma', sessionID: SES, type: 'tool', callID: 'c1', tool: 'bash', state: run } }, t(3))))
+      await sleep(700)
+      // mid-turn: another peer answers while this one works (injected as a user message)
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'mu2', role: 'user', sessionID: SES, time: { created: now + 4 } } }, t(4))))
+      const mid = ENVELOPE.replace('from="boris"', 'from="iapeer"').replace('Проверь сборку', 'ABI готов')
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pu2', messageID: 'mu2', sessionID: SES, type: 'text', text: mid } }, t(5))))
+      const done = { status: 'completed', input: run.input, output: '263 pass', title: 'bun test', metadata: {}, time: { start: now + 3, end: now + 6 } }
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pt', messageID: 'ma', sessionID: SES, type: 'tool', callID: 'c1', tool: 'bash', state: done } }, t(6))))
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'px', messageID: 'ma', sessionID: SES, type: 'text', text: 'Готово.', time: { start: now + 7, end: now + 8 } } }, t(8))))
+      // native idle arrives BEFORE the assistant message completes — the turn must hold
+      writeState('idle')
+      await sleep(700)
+      expect(recorded).toHaveLength(0)
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'ma', role: 'assistant', parentID: 'mu', sessionID: SES, time: { created: now, completed: now + 9 }, tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 300, write: 0 } } } }, t(9))))
+      await sleep(1300)
+      unsub()
+
+      expect(recorded).toHaveLength(1)
+      const turn = recorded[0]!
+      expect(turn.runtime).toBe('opencode')
+      expect(turn.afterId).toBe(7)
+      expect(turn.inbound).toMatchObject({ from: 'boris', body: 'Проверь сборку' })
+      expect(turn.tokens).toBe(1500)
+      const kinds = turn.steps.map(s => ('kind' in s && s.kind) || 'tool')
+      expect(kinds).toEqual(['tool', 'inbound', 'text'])
+      expect((turn.steps[0] as StoredToolStep)).toMatchObject({ tool: 'bash', label: 'Run tests', output: '263 pass' })
+      expect(turn.steps[1]).toMatchObject({ from: 'iapeer', body: 'ABI готов' })
+      expect(JSON.stringify(turn.steps)).not.toContain('старый')
+      // live stream: one turn, no duplicate steps, never a 'boundary' event
+      expect(new Set(live.map(e => e.turnId)).size).toBe(1)
+      expect(live.filter(e => e.kind === 'tool')).toHaveLength(1)
+      expect(live.filter(e => e.kind === 'tool-result')).toHaveLength(1)
+      expect(live.filter(e => e.kind === 'inbound')).toHaveLength(1)
+      expect(live.some(e => e.kind === 'boundary')).toBe(false)
+      expect(live.at(-1).kind).toBe('turn-end')
+    } finally {
+      engine.stop()
+    }
+  })
+
+  test('console attached mid-turn: backfill shows the work so far, no duplicates later', async () => {
+    setupPeer()
+    const now = Date.now()
+    for (const l of [
+      abi('message.updated', { sessionID: SES, info: { id: 'mu', role: 'user', sessionID: SES, time: { created: now } } }, { time: now }),
+      abi('message.part.updated', { sessionID: SES, part: { id: 'pu', messageID: 'mu', sessionID: SES, type: 'text', text: ENVELOPE } }, { time: now + 1 }),
+      abi('message.updated', { sessionID: SES, info: { id: 'ma', role: 'assistant', parentID: 'mu', sessionID: SES, time: { created: now } } }, { time: now + 2 }),
+      abi('message.part.updated', { sessionID: SES, part: { id: 'pt', messageID: 'ma', sessionID: SES, type: 'tool', callID: 'c1', tool: 'read', state: { status: 'running', input: { filePath: '/x/plan.md' }, time: { start: now + 3 } } } }, { time: now + 3 }),
+    ]) appendFileSync(journal, line(l))
+    writeState('busy')
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({ env, listPeers: () => ['ocpeer'], onTurnComplete: t => recorded.push(t) })
+    try {
+      const unsub = engine.subscribe('ocpeer', () => {})
+      await sleep(700)
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pt', messageID: 'ma', sessionID: SES, type: 'tool', callID: 'c1', tool: 'read', state: { status: 'completed', input: { filePath: '/x/plan.md' }, output: '# План', title: 'plan.md', metadata: {}, time: { start: now + 3, end: now + 5 } } } }, { time: now + 5 })))
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'ma', role: 'assistant', parentID: 'mu', sessionID: SES, time: { created: now, completed: now + 6 } } }, { time: now + 6 })))
+      writeState('idle')
+      await sleep(1300)
+      unsub()
+      expect(recorded).toHaveLength(1)
+      expect(recorded[0]!.steps).toHaveLength(1)
+      expect(recorded[0]!.steps[0]).toMatchObject({ tool: 'read', label: 'plan.md', output: '# План' })
+    } finally {
+      engine.stop()
+    }
+  })
+})
