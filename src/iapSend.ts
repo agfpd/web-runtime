@@ -41,7 +41,7 @@ export function iapEnv(ownerPersonality: string): NodeJS.ProcessEnv {
 }
 
 export type IapSendResult =
-  | { ok: true; stdout: string; stderr: string }
+  | { ok: true; stdout: string; stderr: string; deliveredRuntime?: string }
   | { ok: false; detail: string; stdout: string; stderr: string; timedOut?: boolean; timeoutMs?: number }
 
 function cleanIapSendDetail(detail: string): string {
@@ -98,6 +98,14 @@ export function iapDeliveryFailureVerdict(result: Extract<IapSendResult, { ok: f
     return `not delivered: delivery timed out after ${formatTimeoutSeconds(result.timeoutMs ?? IAP_SEND_TIMEOUT_MS)}s — check the session`
   }
   return `not delivered: ${cleanIapSendDetail(result.detail) || 'delivery failed'}`
+}
+
+/** `iapeer send` verdict line: «delivered to <p> (<runtime>)» or «queued for <p>
+ *  (<runtime>), depth …». The runtime is the core's `delivery.delivered_to.runtime` —
+ *  authoritative for which endpoint's activity to watch (docs/20-opencode). */
+export function parseDeliveredRuntime(stdout: string): string | undefined {
+  const m = /^(?:delivered to|queued for) [a-z][a-z0-9-]* \(([a-z][a-z0-9]*)\)/m.exec(stdout)
+  return m?.[1]
 }
 
 function formatError(err: unknown): string {
@@ -163,7 +171,8 @@ export async function runIapSendCommand(args: {
           return
         }
         if (status === 0) {
-          finish({ ok: true, stdout, stderr })
+          const deliveredRuntime = parseDeliveredRuntime(stdout)
+          finish({ ok: true, stdout, stderr, ...(deliveredRuntime ? { deliveredRuntime } : {}) })
           return
         }
         finish({

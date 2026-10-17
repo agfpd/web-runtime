@@ -67,6 +67,8 @@ const TRANSCRIPT_LIVE_SLACK_MS = Number(process.env.WEB_RUNTIME_TRANSCRIPT_LIVE_
  *  journal activity, so a stale snapshot cannot wedge a turn forever. */
 const OPENCODE_OPEN_WORK_GRACE_MS = Number(process.env.WEB_RUNTIME_OPENCODE_GRACE_MS ?? '') || 10_000
 /** How much journal to replay into a fresh live reader's reducer (roles + seen parts). */
+/** How long a console delivery pins the watched endpoint (covers queue + the turn). */
+const DELIVERED_PIN_MS = Number(process.env.WEB_RUNTIME_DELIVERED_PIN_MS ?? '') || 10 * 60_000
 const OPENCODE_PRIME_BYTES = Number(process.env.WEB_RUNTIME_OPENCODE_PRIME_BYTES ?? '') || 4 * 1024 * 1024
 
 // ── event vocabulary ───────────────────────────────────────────────────────────
@@ -1101,6 +1103,8 @@ export class ActivityEngine {
   private ownerPersonality: string
   private lastRecordedTurnEnd: (peer: string) => number
   private watchers = new Map<string, Watcher>()
+  /** Endpoint the core actually delivered the console's last message to. */
+  private delivered = new Map<string, { runtime: string; at: number }>()
   private summary = new Map<string, PeerActivitySummary>()
   private summarySubscribers = new Set<() => void>()
   private scanTimer: ReturnType<typeof setInterval> | null = null
@@ -1125,6 +1129,29 @@ export class ActivityEngine {
       w.turnAfterId = messageId
       w.awaitingOwnMsg = false
     }
+  }
+
+  /** The core delivered a console message to `runtime` (delivery.delivered_to). That
+   *  endpoint is authoritative for the activity that follows — the live runtime is
+   *  NOT a selector when two endpoints of the peer are awake (docs/20-opencode). */
+  noteDelivery(peer: string, runtime: string): void {
+    this.delivered.set(peer, { runtime, at: Date.now() })
+    const w = this.watchers.get(peer)
+    if (w && !w.turnActive && w.runtime !== runtime && w.loc.runtimes.includes(runtime)) this.switchRuntime(w, runtime)
+  }
+
+  /** Runtime to watch: the fresh delivery target when known, else the live one. */
+  private activeRuntime(loc: PeerLocation): string {
+    const d = this.delivered.get(loc.personality)
+    if (d && Date.now() - d.at < DELIVERED_PIN_MS && loc.runtimes.includes(d.runtime)) return d.runtime
+    return resolveActiveRuntime(loc, this.env)
+  }
+
+  private switchRuntime(watcher: Watcher, runtime: string): void {
+    watcher.runtime = runtime
+    const path = sourcePathFor(watcher.loc, runtime, this.env)
+    watcher.reader = path ? createRichReader(path, runtime) : null
+    this.log('activity.runtime', { peer: watcher.peer, runtime, source: path })
   }
 
   /** Live per-peer event stream for an open chat. Replays the current turn, then
@@ -1179,7 +1206,7 @@ export class ActivityEngine {
     if (!this.enabled(peer)) return null
     const loc = locatePeer(peer, this.env)
     if (!loc) return null
-    const runtime = resolveActiveRuntime(loc, this.env)
+    const runtime = this.activeRuntime(loc)
     const path = sourcePathFor(loc, runtime, this.env)
     const watcher: Watcher = {
       peer,
@@ -1414,11 +1441,9 @@ export class ActivityEngine {
     let busy = runtimeBusy(watcher.peer, watcher.runtime, this.env, watcher.reader?.openWork)
     // A declared runtime flip (e.g. claude → codex) surfaces as a fresher OTHER pane.
     if (!busy && !watcher.turnActive) {
-      const rt = resolveActiveRuntime(watcher.loc, this.env)
+      const rt = this.activeRuntime(watcher.loc)
       if (rt !== watcher.runtime) {
-        watcher.runtime = rt
-        const path = sourcePathFor(watcher.loc, rt, this.env)
-        watcher.reader = path ? createRichReader(path, rt) : null
+        this.switchRuntime(watcher, rt)
         busy = runtimeBusy(watcher.peer, rt, this.env, watcher.reader?.openWork)
       }
     }

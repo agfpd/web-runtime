@@ -305,6 +305,9 @@ describe('ActivityEngine on an OpenCode peer', () => {
       appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'mu2', role: 'user', sessionID: SES, time: { created: now + 4 } } }, t(4))))
       const mid = ENVELOPE.replace('from="boris"', 'from="iapeer"').replace('Проверь сборку', 'ABI готов')
       appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pu2', messageID: 'mu2', sessionID: SES, type: 'text', text: mid } }, t(5))))
+      // owner typed straight into the attached TUI: a boundary without an envelope
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'mu3', role: 'user', sessionID: SES, time: { created: now + 5 } } }, t(5))))
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pu3', messageID: 'mu3', sessionID: SES, type: 'text', text: 'посмотри ещё лог' } }, t(5))))
       const done = { status: 'completed', input: run.input, output: '263 pass', title: 'bun test', metadata: {}, time: { start: now + 3, end: now + 6 } }
       appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pt', messageID: 'ma', sessionID: SES, type: 'tool', callID: 'c1', tool: 'bash', state: done } }, t(6))))
       appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'px', messageID: 'ma', sessionID: SES, type: 'text', text: 'Готово.', time: { start: now + 7, end: now + 8 } } }, t(8))))
@@ -362,6 +365,43 @@ describe('ActivityEngine on an OpenCode peer', () => {
       expect(recorded).toHaveLength(1)
       expect(recorded[0]!.steps).toHaveLength(1)
       expect(recorded[0]!.steps[0]).toMatchObject({ tool: 'read', label: 'plan.md', output: '# План' })
+    } finally {
+      engine.stop()
+    }
+  })
+})
+
+describe('endpoint selection — delivered_to.runtime is authoritative', () => {
+  test('parse the core send verdict (delivered / queued)', async () => {
+    const { parseDeliveredRuntime } = await import('../src/iapSend.ts')
+    expect(parseDeliveredRuntime('delivered to ocpeer (opencode)\n')).toBe('opencode')
+    expect(parseDeliveredRuntime('queued for boris (claude), depth 2 — the daemon tick drains it\n')).toBe('claude')
+    expect(parseDeliveredRuntime('ok\n')).toBeUndefined()
+  })
+
+  test('two-runtime peer: a console delivery to opencode makes the engine watch the opencode journal', async () => {
+    setupPeer()
+    writeFileSync(join(root, 'peers-profiles.json'), JSON.stringify({ version: 1, peers: [
+      { personality: 'ocpeer', cwd: join(tmp, 'work'), default_runtime: 'claude', runtimes: ['claude', 'opencode'] },
+    ] }))
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({ env, listPeers: () => ['ocpeer'], onTurnComplete: t => recorded.push(t) })
+    try {
+      const unsub = engine.subscribe('ocpeer', () => {})
+      engine.noteDelivery('ocpeer', 'opencode')
+      await sleep(600)
+      const now = Date.now()
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'ma', role: 'assistant', parentID: 'mu', sessionID: SES, time: { created: now } } }, { time: now })))
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pt', messageID: 'ma', sessionID: SES, type: 'tool', callID: 'c1', tool: 'glob', state: { status: 'completed', input: { pattern: '*.md' }, output: 'a.md', title: 'glob', metadata: {}, time: { start: now, end: now + 1 } } } }, { time: now + 1 })))
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'ma', role: 'assistant', parentID: 'mu', sessionID: SES, time: { created: now, completed: now + 2 } } }, { time: now + 2 })))
+      writeState('busy')
+      await sleep(700)
+      writeState('idle')
+      await sleep(1300)
+      unsub()
+      expect(recorded).toHaveLength(1)
+      expect(recorded[0]!.runtime).toBe('opencode')
+      expect(recorded[0]!.steps[0]).toMatchObject({ tool: 'glob', output: 'a.md' })
     } finally {
       engine.stop()
     }

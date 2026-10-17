@@ -376,7 +376,10 @@ async function runCommand(extraArgs: string[]): Promise<void> {
       ...(topic ? { topic } : {}),
       ...(attachments?.length ? { attachments } : {}),
     })
-    if (result.ok) return { ok: true }
+    if (result.ok) {
+      if (result.deliveredRuntime) activity.noteDelivery(target, result.deliveredRuntime)
+      return { ok: true }
+    }
     return { ok: false, detail: iapDeliveryFailureVerdict(result) }
   }
 
