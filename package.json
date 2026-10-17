@@ -1,8 +1,12 @@
 {
   "name": "@agfpd/web-runtime",
-  "version": "0.21.3",
+  "version": "0.21.4",
   "description": "Web runtime-router for IAP peers: the owner's browser console (fleet panel + peer chat).",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agfpd/web-runtime.git"
+  },
   "type": "module",
   "bin": {
     "web-runtime": "bin/web-runtime"
@@ -23,7 +27,7 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit",
     "verify-install": "bun scripts/verify-install.ts",
-    "release": "npm version patch && npm publish --access public && git push --follow-tags"
+    "release": "npm version patch && git push --follow-tags"
   },
   "devDependencies": {
     "@types/bun": "latest",
