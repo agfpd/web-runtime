@@ -803,11 +803,21 @@ const RUNTIME_COLOR = {
   web: 'rgb(191,90,242)', notifier: 'rgb(142,142,147)', voicetalk: 'rgb(48,209,88)',
 };
 function runtimeColor(rt) { return RUNTIME_COLOR[rt] || 'rgb(142,142,147)'; }
-const STATUS_WORD = { live: 'working', asleep: 'asleep', stopped: 'stopped' };
+// «live» = сессия ПОДНЯТА, а не «в ходе» (Fleet API docs/15: статус и активность
+// не сливаются). «working» — только по runtimes[].activity === 'working'; idle —
+// «awake · idle»; unknown — так и говорим; ОТСУТСТВИЕ activity — «нет заявления»,
+// а не idle и не working (обязательство клиента в доке 15). Приёмка Бориса 17.10:
+// простаивающий пир не подписан «working», занятый — подписан.
+const STATUS_WORD = { live: 'awake', asleep: 'asleep', stopped: 'stopped' };
+const ACTIVITY_WORD = { working: 'working', idle: 'awake · idle', unknown: 'awake · activity unknown' };
+function runtimeStateWord(rt) {
+  if (rt.status === 'live' && typeof rt.activity === 'string') return ACTIVITY_WORD[rt.activity] || 'awake · ' + esc(rt.activity);
+  return STATUS_WORD[rt.status] || esc(rt.status);
+}
 function glyphFor(rt) {
   const color = runtimeColor(rt.runtime);
   const cls = 'rdot ' + (rt.status === 'live' ? 'r-live' : rt.status === 'stopped' ? 'r-stopped' : 'r-asleep');
-  const title = esc(rt.runtime) + ' — ' + (STATUS_WORD[rt.status] || esc(rt.status));
+  const title = esc(rt.runtime) + ' — ' + runtimeStateWord(rt);
   return '<span class="' + cls + '" style="--rt:' + color + '" title="' + title + '"></span>';
 }
 
@@ -872,7 +882,7 @@ function renderLegend() {
   // Образцы состояний — с ВИДИМЫМИ подписями (правка владельца: «не подписано, что
   // значат кружки»); подсказки не читаются без наведения. Обе строки собраны одной
   // структурой (.lrow → .lrow), поэтому стоят ровно друг под другом.
-  const samples = [['r-live', 'working'], ['r-asleep', 'asleep'], ['r-stopped', 'stopped']].map(
+  const samples = [['r-live', 'awake'], ['r-asleep', 'asleep'], ['r-stopped', 'stopped']].map(
     ([cls, label]) =>
       '<span class="lrow" style="gap:4px"><span class="rdot mono ' + cls + '" title="' + label + '"></span>' + label + '</span>',
   ).join('');
@@ -889,10 +899,11 @@ function renderSysInd() {
     const rts = p.runtimes || [];
     const live = rts.some(r => r.status === 'live');
     const stopped = rts.length > 0 && rts.every(r => r.status === 'stopped');
-    // Зелёный = работает. Иначе приглушённый — но НЕ красный: пир вроде
+    // Зелёный = сессия поднята («working» — только по activity, docs/15). Иначе приглушённый — но НЕ красный: пир вроде
     // voice-notifier остановлен по замыслу, тревожить этим владельца незачем;
     // точную причину несёт подсказка.
-    const title = p.personality + ' — ' + (live ? 'working' : stopped ? 'stopped' : 'asleep');
+    const working = rts.some(r => r.status === 'live' && r.activity === 'working');
+    const title = p.personality + ' — ' + (working ? 'working' : live ? 'awake' : stopped ? 'stopped' : 'asleep');
     return '<button class="sysind" data-peer="' + esc(p.personality) + '" title="' + esc(title) + '">' +
       '<span class="dot' + (live ? ' on' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
   }).join('');
