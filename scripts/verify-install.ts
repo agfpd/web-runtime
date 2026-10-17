@@ -8,6 +8,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync
 import { createServer } from 'net'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
+import { proveInstallPair } from './verify-install-pair.ts'
 
 assert.equal(process.platform, 'darwin', 'real codesign proof requires macOS')
 const pkg = resolve(process.argv[2] ?? join(import.meta.dir, '..'))
@@ -41,7 +42,7 @@ async function stopServer(): Promise<void> {
   }
 }
 
-async function proveRunningConsole(): Promise<void> {
+async function proveRunningConsole(executable = bin, expectedVersion = version, runEnv = env): Promise<void> {
   const peer = join(tmp, 'proof-owner')
   mkdirSync(join(peer, '.iapeer'), { recursive: true })
   writeFileSync(join(peer, '.iapeer/peer-profile.json'), JSON.stringify({
@@ -57,7 +58,7 @@ async function proveRunningConsole(): Promise<void> {
   assert.ok(address && typeof address === 'object' && address.port >= 1024)
   const port = address.port
   await new Promise<void>((resolve, reject) => probe.close(error => error ? reject(error) : resolve()))
-  server = spawn(bin, ['run', '--port', String(port)], { cwd: peer, env, stdio: ['pipe', 'pipe', 'pipe'] })
+  server = spawn(executable, ['run', '--port', String(port)], { cwd: peer, env: runEnv, stdio: ['pipe', 'pipe', 'pipe'] })
   serverExit = new Promise<void>(resolve => server!.once('close', () => resolve()))
   let stderr = ''
   let spawnError: Error | undefined
@@ -73,7 +74,7 @@ async function proveRunningConsole(): Promise<void> {
       try {
         const res = await fetch(`http://127.0.0.1:${port}/api/meta`, { signal: AbortSignal.timeout(300) })
         const meta = await res.json() as Record<string, unknown>
-        if (res.ok && meta.version === version && meta.owner === 'proof-owner') {
+        if (res.ok && meta.version === expectedVersion && meta.owner === 'proof-owner') {
           assert.equal(meta.daemon, null, 'sandbox must not discover the host daemon')
           ready = true
           break
@@ -86,7 +87,7 @@ async function proveRunningConsole(): Promise<void> {
     assert.deepEqual(health, { ok: true, fleet: null })
     const page = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) }).then(r => r.text())
     assert.ok(page.includes('iapeer console'))
-    console.log(`PASS installed console run: version ${version}, HTTP page/meta/health, no daemon, loopback port ${port}`)
+    console.log(`PASS installed console run: version ${expectedVersion}, HTTP page/meta/health, no daemon, loopback port ${port}`)
   } finally {
     await stopServer()
   }
@@ -118,6 +119,11 @@ try {
   verify()
   assert.equal(runningVersion(), version)
   console.log('PASS unsigned native copy: ad-hoc repaired, strict verify + executable')
+
+  await proveInstallPair({ pkg, tmp, env, candidateBin: bin, selfInstall, http: proveRunningConsole,
+    previousPkg: process.argv[3] ? resolve(process.argv[3]) : undefined,
+    recoveryBackup: process.argv[4] ? resolve(process.argv[4]) : undefined,
+  })
 
   // Impossible-to-sign input: real codesign failure must preserve BOTH old surfaces.
   const bad = join(tmp, 'truncated-mach-o')

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { homedir, tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { selfInstall, type SelfInstallBinMode } from '../src/selfInstall.ts'
@@ -187,5 +187,92 @@ describe('self-install pre-activation signature gate', () => {
       expect(() => selfInstall({ ...f.opts, env, runner: () => { throw new Error('unexpected process') } })).toThrow(/refusing real host/)
       f.clean()
     }
+  })
+})
+
+describe('self-install synchronous pair publication', () => {
+  for (const mode of ['compiled', 'copied-self'] as const) {
+    const runner: InstallCommandRunner = (cmd, args) => {
+      if (args[0] === 'build') writeFileSync(args[args.indexOf('--outfile') + 1]!, 'new binary')
+      return { status: 0 }
+    }
+    test(`${mode}: real ENOTDIR manifest parent never publishes the binary`, () => {
+      const f = fixture(mode)
+      const blocked = join(dirname(f.env.IAPEER_ROOT), 'not-a-root')
+      writeFileSync(blocked, 'not a directory')
+      expect(() => selfInstall({ ...f.opts, env: { ...f.env, IAPEER_ROOT: blocked }, runner })).toThrow(/ENOTDIR/)
+      f.unchanged(); f.clean()
+      expect(readFileSync(blocked, 'utf8')).toBe('not a directory')
+    })
+    for (const previous of [true, false]) {
+      for (const failAt of [1, 2]) {
+        test(`${mode}: rename ${failAt} fails (${previous ? 'upgrade' : 'fresh'}): pair restored`, () => {
+          const f = fixture(mode, previous)
+          const oldInode = previous ? statSync(f.bin).ino : undefined
+          if (previous) chmodSync(f.bin, 0o751)
+          let calls = 0
+          expect(() => selfInstall({ ...f.opts, runner, publishRename: (from, to) => {
+            if (++calls === failAt) throw new Error('injected synchronous rename failure')
+            if (calls === 2) expect(readFileSync(f.bin, 'utf8')).toBe('new binary')
+            renameSync(from, to)
+          } })).toThrow(/synchronous rename failure/)
+          f.unchanged(); f.clean()
+          expect(readdirSync(dirname(f.manifest))).toEqual(previous ? ['runtime.json'] : [])
+          if (previous) {
+            expect(statSync(f.bin).ino).toBe(oldInode!)
+            expect(statSync(f.bin).mode & 0o777).toBe(0o751)
+          }
+        })
+      }
+    }
+    test(`${mode}: real EISDIR on second rename restores old binary`, () => {
+      const f = fixture(mode)
+      rmSync(f.manifest); mkdirSync(f.manifest)
+      writeFileSync(join(f.manifest, 'keep'), 'old data')
+      expect(() => selfInstall({ ...f.opts, runner })).toThrow()
+      expect(readFileSync(f.bin, 'utf8')).toBe('old binary')
+      expect(readFileSync(join(f.manifest, 'keep'), 'utf8')).toBe('old data')
+      expect(readdirSync(dirname(f.manifest))).toEqual(['runtime.json'])
+      f.clean()
+    })
+  }
+
+  for (const target of ['running-web-runtime', 'missing-relative-target']) {
+    test(`late error restores exact legacy symlink ${target}`, () => {
+      const f = fixture('copied-self')
+      rmSync(f.bin)
+      symlinkSync(target, f.bin)
+      let calls = 0
+      expect(() => selfInstall({ ...f.opts, runner: () => ({ status: 0 }), publishRename: (from, to) => {
+        if (++calls === 2) throw new Error('manifest rename failure')
+        renameSync(from, to)
+      } })).toThrow(/manifest rename failure/)
+      expect(lstatSync(f.bin).isSymbolicLink()).toBe(true)
+      expect(readlinkSync(f.bin)).toBe(target)
+      expect(readFileSync(f.execPath, 'utf8')).toBe('new binary')
+      expect(statSync(f.execPath).mode & 0o777).toBe(0o600)
+      expect(readFileSync(f.manifest, 'utf8')).toBe('old manifest\n')
+      f.clean()
+    })
+  }
+
+  test('double I/O failure is explicit; old inode retained for recovery, never deleted', () => {
+    const f = fixture('copied-self')
+    let calls = 0
+    let error: unknown
+    try {
+      selfInstall({ ...f.opts, runner: () => ({ status: 0 }), publishRename: (from, to) => {
+        if (++calls >= 2) throw new Error('filesystem no longer writable')
+        renameSync(from, to)
+      } })
+    } catch (e) { error = e }
+    expect(error).toBeInstanceOf(AggregateError)
+    expect(String(error)).toMatch(/publication AND rollback failed/)
+    const backups = readdirSync(f.env.IAPEER_BIN_DIR).filter(n => n.endsWith('.rollback'))
+    expect(backups).toHaveLength(1)
+    expect(String(error)).toContain(join(f.env.IAPEER_BIN_DIR, backups[0]!))
+    expect(readFileSync(join(f.env.IAPEER_BIN_DIR, backups[0]!), 'utf8')).toBe('old binary')
+    expect(readFileSync(f.manifest, 'utf8')).toBe('old manifest\n')
+    expect(readdirSync(dirname(f.manifest))).toEqual(['runtime.json'])
   })
 })

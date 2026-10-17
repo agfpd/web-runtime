@@ -24,7 +24,8 @@ import { homedir } from 'os'
 import { dirname, join, resolve } from 'path'
 import { BIN_NAME, PACKAGE_NAME } from './constants.ts'
 import { scaffoldHostDocs, type HostDocsResult } from './hostDocs.ts'
-import { buildManifest, resolveIapeerRoot, writeManifestAtomic } from './manifest.ts'
+import { buildManifest, resolveIapeerRoot } from './manifest.ts'
+import { publishInstallPair } from './installPair.ts'
 import { defaultInstallRunner, ensureExecutableSignature, type InstallCommandRunner } from './installSignature.ts'
 
 export { BIN_NAME }
@@ -45,6 +46,8 @@ export interface SelfInstallOptions {
   /** Injectable process/platform seams for isolated compile + signing tests. */
   runner?: InstallCommandRunner
   platform?: NodeJS.Platform
+  /** Synchronous publication fault seam for tests; no environment bypass. */
+  publishRename?: typeof renameSync
 }
 
 export type SelfInstallBinMode = 'compiled' | 'copied-self'
@@ -89,8 +92,9 @@ function isBunInterpreter(execPath: string): boolean {
 
 /**
  * Self-install: place the launcher on PATH + write the manifest. IDEMPOTENT — a
- * repeat run produces the same on-disk bin and a byte-identical manifest (atomic
- * overwrite-in-place; no duplicated or divergent state). Returns what it did.
+ * repeat run leaves a valid executable and a byte-identical manifest. Signature
+ * failures and synchronous publication errors preserve/restore the previous pair.
+ * This is not a crash-atomic transaction across two paths.
  */
 export function selfInstall(opts: SelfInstallOptions = {}): SelfInstallResult {
   const env = opts.env ?? process.env
@@ -116,6 +120,7 @@ export function selfInstall(opts: SelfInstallOptions = {}): SelfInstallResult {
   // bin AND manifest untouched. A legacy symlink is replaced, not followed.
   const tmp = `${binPath}.tmp.${process.pid}.${randomUUID()}`
   let binMode: SelfInstallBinMode
+  let manifestPath: string
 
   try {
     if (isCompilableSource(sourceEntry) && isBunInterpreter(execPath)) {
@@ -142,16 +147,12 @@ export function selfInstall(opts: SelfInstallOptions = {}): SelfInstallResult {
 
     chmodSync(tmp, 0o755)
     ensureExecutableSignature(tmp, { runner, platform: opts.platform, env })
-    renameSync(tmp, binPath)
+    manifestPath = publishInstallPair(tmp, binPath, buildManifest(binPath), env, opts.publishRename)
   } finally {
     // Includes partial compile/copy, chmod, signing and rename failures. No .dead
     // artifacts; unique names prevent one attempt from deleting another's stage.
     rmSync(tmp, { force: true })
   }
-
-  // Manifest pins the ABSOLUTE installed bin into the self-config descriptor.
-  const manifest = buildManifest(binPath)
-  const manifestPath = writeManifestAtomic(manifest, env)
 
   // On-host docs — stage this version's public docs to <root>/docs/web-runtime/.
   // Best-effort: scaffoldHostDocs already soft-skips missing source / copy errors; the
