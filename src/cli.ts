@@ -50,6 +50,7 @@ import { HistoryStore, TurnStore, historyFilePath, turnsFilePath } from './histo
 import { DEFAULT_PUSH_SUBJECT, loadOrCreateVapid, vapidFileNote } from './push.ts'
 import { PushDispatcher, SubscriptionStore, subscriptionsFilePath } from './pushService.ts'
 import { fleetGetJson } from './fleet.ts'
+import { noteFleetSnapshot } from './opencode.ts'
 import { MessageHub, startConsoleServer, type SendVerdict } from './server.ts'
 import { readRouterInfo, resolveFleetEndpoint, routerJsonPath } from './fleet.ts'
 import { readManifest } from './manifest.ts'
@@ -490,7 +491,19 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     noticesSeeded = true
   }
 
+  // OpenCode private dirs are answered by the core in the fleet snapshot (docs/15
+  // runtimes[].private_dir); the activity engine never derives them from the root.
+  const pollPrivateDirs = async (): Promise<void> => {
+    const r = await fleetGetJson('/fleet/v1/snapshot', process.env)
+    if (r.status !== 200) return // keep the last answer while the daemon is away
+    try {
+      noteFleetSnapshot(JSON.parse(r.body))
+    } catch {}
+  }
+  void pollPrivateDirs().catch(() => {})
+
   const approvalTimer = setInterval(() => {
+    void pollPrivateDirs().catch(() => {})
     void pollApprovals().catch(() => {})
     void pollNotices().catch(() => {})
   }, 5_000)

@@ -132,7 +132,7 @@ const fleet = Bun.serve({
       const st = existsSync(paths.state) ? JSON.parse(readFileSync(paths.state, 'utf8')) : null
       return Response.json({ api: 1, version: 'proof-stub', ts: new Date().toISOString(), host: { version: 'proof-stub' }, peers: [{
         personality, description: 'OpenCode proof peer (isolated)', intelligence: 'artificial', default_runtime: 'opencode', cwd,
-        runtimes: [{ runtime: 'opencode', status: st && st.status !== 'stopped' ? 'live' : 'asleep' }],
+        runtimes: [{ runtime: 'opencode', status: st && st.status !== 'stopped' ? 'live' : 'asleep', private_dir: paths.dir }], // core-answered (docs/15)
         last_active_runtime: 'opencode', last_active_ms: st?.lastActivityMs ?? 0,
       }] })
     }

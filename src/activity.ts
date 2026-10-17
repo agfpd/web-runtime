@@ -17,8 +17,8 @@
 //   • busy/turn-end: pane-log mtime quiescence (the supervisor repaints ~1Hz while
 //     the peer works). The pane-log path comes from the supervisor's serve.json
 //     (`paneLogPath`) — NOT hardcoded logs/lifecycle (infra peers live elsewhere).
-//   • opencode: the core-owned journal <root>/state/opencode/<p>/events.jsonl and
-//     state.json (see src/opencode.ts); busy comes from state.status, NOT pane mtime.
+//   • opencode: the core-owned journal <private_dir>/events.jsonl and state.json,
+//     private_dir answered by the core in the fleet snapshot (see src/opencode.ts); busy comes from state.status, NOT pane mtime.
 //   • any other runtime has NO source here: it is reported as unobservable, never
 //     silently parsed as Claude (a wrong parser would mint someone else's history).
 //   • live runtime: `iapeer live-runtime <p>` verb (TTL-cached), pane-mtime fallback.
@@ -495,8 +495,8 @@ export function transcriptPathFor(cwd: string, runtime: string, env: NodeJS.Proc
  *  journal), Claude/Codex are cwd-addressed transcripts. */
 export function sourcePathFor(loc: PeerLocation, runtime: string, env: NodeJS.ProcessEnv = process.env): string | null {
   if (runtime === OPENCODE_RUNTIME) {
-    const path = opencodeJournalPath(loc.personality, env)
-    return existsSync(path) ? path : null
+    const path = opencodeJournalPath(loc.personality) // core-answered (fleet private_dir)
+    return path && existsSync(path) ? path : null
   }
   return transcriptPathFor(loc.cwd, runtime, env)
 }
@@ -535,7 +535,7 @@ export function runtimeBusy(
   openWork?: () => boolean,
 ): boolean {
   if (runtime === OPENCODE_RUNTIME) {
-    const st = readOpencodeState(personality, env)
+    const st = readOpencodeState(personality)
     if (!st) return false
     if (opencodeStatusBusy(st.status)) return true
     return st.status === 'idle' && !!openWork?.() && Date.now() - st.lastActivityMs < OPENCODE_OPEN_WORK_GRACE_MS
@@ -642,8 +642,8 @@ export function recentSessionStarts(
   const starts: number[] = []
   for (const rt of loc.runtimes) {
     if (rt === OPENCODE_RUNTIME) {
-      const journal = opencodeJournalPath(loc.personality, env)
-      starts.push(...opencodeSessionStarts(journal).slice(0, count))
+      const journal = opencodeJournalPath(loc.personality)
+      if (journal) starts.push(...opencodeSessionStarts(journal).slice(0, count))
       continue
     }
     const files = rt === 'codex' ? codexTranscripts(loc.cwd, env) : rt === 'claude' ? claudeTranscripts(loc.cwd, env) : []

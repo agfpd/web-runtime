@@ -22,6 +22,7 @@
 // History: bounded in-memory ring (MessageHub) for SSE + page bootstrap, backed by
 // the durable JSONL HistoryStore (history.ts) when wired (cli run does).
 
+import { noteFleetSnapshot } from './opencode.ts'
 import { existsSync, statSync } from 'fs'
 import { basename } from 'path'
 import {
@@ -923,6 +924,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       if (path === '/api/fleet/snapshot') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
         const r = await fleetGetJson('/fleet/v1/snapshot', env)
+        if (r.status === 200) {
+          try {
+            noteFleetSnapshot(JSON.parse(r.body)) // fresher OpenCode private dirs for the activity engine
+          } catch {}
+        }
         return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
       }
 

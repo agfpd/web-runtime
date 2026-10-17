@@ -1,10 +1,10 @@
 // OpenCode source for the activity engine — CONSUMER of the core-owned
 // observability ABI (iapeer docs/20-opencode.md, «Observability ABI»):
 //
-//   <IAPEER_ROOT>/state/opencode/<p>/events.jsonl — append-only journal, one line
+//   <private_dir>/events.jsonl — append-only journal, one line
 //     {schema:1, seq, time, identity, launchID, sessionID, type, properties, nativeID};
 //     native OpenCode bus events pass through UNCHANGED (+ core runtime.ready/stopped).
-//   <IAPEER_ROOT>/state/opencode/<p>/state.json — atomic
+//   <private_dir>/state.json — atomic
 //     {schema:1, …, sessionID, lastEventSeq, lastActivityMs, status, error?}.
 //
 // The core is the single producer. We never read the native SQLite DB and never
@@ -18,8 +18,7 @@
 // Native part shapes: OpenCode v1.19.3 packages/schema/src/v1/session.ts.
 
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'fs'
-import { join } from 'path'
-import { resolveIapeerRoot } from './manifest.ts'
+import { isAbsolute, join } from 'path'
 
 export const OPENCODE_RUNTIME = 'opencode'
 export const OPENCODE_SCHEMA = 1
@@ -40,19 +39,50 @@ export interface OpencodeState {
 
 const STATUSES = new Set<OpencodeStatus>(['starting', 'idle', 'busy', 'approval', 'error', 'stopped'])
 
-export function opencodeDir(personality: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(resolveIapeerRoot(env), 'state', 'opencode', personality)
+// The private dir is ANSWERED BY THE CORE, never derived from the root (docs/15
+// runtimes[].private_dir, docs/20): the console is an observer the core does not
+// launch, so it learns the path from the fleet snapshot. No field → no dir → the
+// endpoint is not observed. The map is replaced wholesale by each good snapshot, so
+// a dir the core stops answering disappears; a failed fetch keeps the last answer.
+let privateDirs = new Map<string, string>()
+
+/** Feed a /fleet/v1/snapshot body (parsed). Returns true if it was a usable snapshot. */
+export function noteFleetSnapshot(snapshot: unknown): boolean {
+  const peers = (snapshot as { peers?: unknown } | null)?.peers
+  if (!Array.isArray(peers)) return false
+  const next = new Map<string, string>()
+  for (const peer of peers) {
+    const personality = (peer as { personality?: unknown })?.personality
+    const runtimes = (peer as { runtimes?: unknown })?.runtimes
+    if (typeof personality !== 'string' || !Array.isArray(runtimes)) continue
+    for (const rt of runtimes) {
+      const r = rt as { runtime?: unknown; private_dir?: unknown }
+      if (r?.runtime === OPENCODE_RUNTIME && typeof r.private_dir === 'string' && isAbsolute(r.private_dir)) {
+        next.set(personality, r.private_dir)
+      }
+    }
+  }
+  privateDirs = next
+  return true
 }
 
-export function opencodeJournalPath(personality: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(opencodeDir(personality, env), 'events.jsonl')
+/** The core-answered OpenCode private dir of a peer, or null (not observed). */
+export function opencodeDir(personality: string): string | null {
+  return privateDirs.get(personality) ?? null
+}
+
+export function opencodeJournalPath(personality: string): string | null {
+  const dir = opencodeDir(personality)
+  return dir ? join(dir, 'events.jsonl') : null
 }
 
 /** state.json → typed state, or null (absent / torn / foreign schema). A foreign
  *  schema is NOT guessed at: an unknown producer is reported as no state. */
-export function readOpencodeState(personality: string, env: NodeJS.ProcessEnv = process.env): OpencodeState | null {
+export function readOpencodeState(personality: string): OpencodeState | null {
+  const dir = opencodeDir(personality)
+  if (!dir) return null
   try {
-    const raw = JSON.parse(readFileSync(join(opencodeDir(personality, env), 'state.json'), 'utf8')) as Record<string, unknown>
+    const raw = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')) as Record<string, unknown>
     if (raw.schema !== OPENCODE_SCHEMA) return null
     if (typeof raw.status !== 'string' || !STATUSES.has(raw.status as OpencodeStatus)) return null
     return {

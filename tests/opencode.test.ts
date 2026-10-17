@@ -23,7 +23,7 @@ import {
   transcriptPathFor,
   locatePeer,
 } from '../src/activity.ts'
-import { opencodeToolLabel } from '../src/opencode.ts'
+import { noteFleetSnapshot, opencodeJournalPath, opencodeToolLabel } from '../src/opencode.ts'
 import type { StoredToolStep, StoredTurn } from '../src/history.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-opencode-'))
@@ -213,9 +213,35 @@ function setupPeer() {
   ] }))
   writeFileSync(journal, '')
   writeState('idle')
+  noteFleetSnapshot(fleetWith(ocDir))
+}
+
+function fleetWith(dir?: string) {
+  return { peers: [
+    { personality: 'ocpeer', runtimes: [{ runtime: 'opencode', status: 'live', ...(dir ? { private_dir: dir } : {}) }] },
+    { personality: 'ocmixed', runtimes: [{ runtime: 'claude', status: 'live', private_dir: '/should/not/count' }] },
+  ] }
 }
 
 describe('discovery and state — explicit dispatch, no Claude fallback', () => {
+  test('private dir is answered by the core (fleet private_dir), never derived', () => {
+    setupPeer()
+    expect(opencodeJournalPath('ocpeer')).toBe(journal)
+    // the dir exists on disk, but the core stops answering it → not observed
+    noteFleetSnapshot(fleetWith(undefined))
+    expect(opencodeJournalPath('ocpeer')).toBeNull()
+    expect(sourcePathFor(locatePeer('ocpeer', env)!, 'opencode', env)).toBeNull()
+    writeState('busy')
+    expect(runtimeBusy('ocpeer', 'opencode', env)).toBe(false)
+    expect(opencodeJournalPath('ocmixed')).toBeNull() // non-opencode private_dir ignored
+    // a garbage body does not wipe the last answer; a relative path is not trusted
+    noteFleetSnapshot(fleetWith(ocDir))
+    expect(noteFleetSnapshot({ error: 'daemon away' })).toBe(false)
+    expect(opencodeJournalPath('ocpeer')).toBe(journal)
+    noteFleetSnapshot(fleetWith('relative/dir'))
+    expect(opencodeJournalPath('ocpeer')).toBeNull()
+  })
+
   test('unknown runtime has no transcript; opencode resolves to the core journal', () => {
     setupPeer()
     // a Claude transcript exists for the SAME cwd — an unknown runtime must not read it
