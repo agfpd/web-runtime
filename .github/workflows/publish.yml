@@ -9,9 +9,12 @@ name: Publish
 # tarball only if its sha256 equals the accepted one passed as input; any mismatch
 # fails the run before `npm publish`. Hence dispatch-only: a tag push alone never
 # publishes. The tar inside does not depend on the npm version (11.17 and 12.2 agree),
-# but the gzip layer depends on Node's zlib: Node 24 and 26 compress the same tar to
-# different bytes. NODE_VERSION must therefore equal the Node that packed the
-# accepted archive (`node --version` on the packing host).
+# but the gzip layer depends on the zlib Node is linked with: official Node builds
+# (this runner, `npx -p node@<v>`) bundle Chromium zlib, Homebrew Node links system
+# zlib 1.2.12, and they compress the same tar differently. Pack release candidates
+# with OFFICIAL Node of NODE_VERSION, e.g.
+#   npx -y -p node@26.4.0 node "$(npm root -g)/npm/bin/npm-cli.js" pack --ignore-scripts
+# from a clean clone of the tag; that sha256 is what this run reproduces.
 
 on:
   workflow_dispatch:
