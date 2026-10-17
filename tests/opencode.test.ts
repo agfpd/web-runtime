@@ -188,7 +188,7 @@ describe('OpencodeReducer — tool / text / permission / error shapes', () => {
 
 const root = join(tmp, '.iapeer')
 const home = join(tmp, 'home')
-const ocDir = join(root, 'peers', 'ocpeer', 'opencode')
+const ocDir = join(root, 'state', 'opencode', 'ocpeer')
 const journal = join(ocDir, 'events.jsonl')
 const statePath = join(ocDir, 'state.json')
 const env = {

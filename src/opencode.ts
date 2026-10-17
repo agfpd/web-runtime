@@ -1,10 +1,10 @@
 // OpenCode source for the activity engine — CONSUMER of the core-owned
 // observability ABI (iapeer docs/20-opencode.md, «Observability ABI»):
 //
-//   <IAPEER_ROOT>/peers/<p>/opencode/events.jsonl — append-only journal, one line
+//   <IAPEER_ROOT>/state/opencode/<p>/events.jsonl — append-only journal, one line
 //     {schema:1, seq, time, identity, launchID, sessionID, type, properties, nativeID};
 //     native OpenCode bus events pass through UNCHANGED (+ core runtime.ready/stopped).
-//   <IAPEER_ROOT>/peers/<p>/opencode/state.json — atomic
+//   <IAPEER_ROOT>/state/opencode/<p>/state.json — atomic
 //     {schema:1, …, sessionID, lastEventSeq, lastActivityMs, status, error?}.
 //
 // The core is the single producer. We never read the native SQLite DB and never
@@ -41,7 +41,7 @@ export interface OpencodeState {
 const STATUSES = new Set<OpencodeStatus>(['starting', 'idle', 'busy', 'approval', 'error', 'stopped'])
 
 export function opencodeDir(personality: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(resolveIapeerRoot(env), 'peers', personality, 'opencode')
+  return join(resolveIapeerRoot(env), 'state', 'opencode', personality)
 }
 
 export function opencodeJournalPath(personality: string, env: NodeJS.ProcessEnv = process.env): string {

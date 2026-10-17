@@ -17,7 +17,7 @@
 //   • busy/turn-end: pane-log mtime quiescence (the supervisor repaints ~1Hz while
 //     the peer works). The pane-log path comes from the supervisor's serve.json
 //     (`paneLogPath`) — NOT hardcoded logs/lifecycle (infra peers live elsewhere).
-//   • opencode: the core-owned journal <root>/peers/<p>/opencode/events.jsonl and
+//   • opencode: the core-owned journal <root>/state/opencode/<p>/events.jsonl and
 //     state.json (see src/opencode.ts); busy comes from state.status, NOT pane mtime.
 //   • any other runtime has NO source here: it is reported as unobservable, never
 //     silently parsed as Claude (a wrong parser would mint someone else's history).
