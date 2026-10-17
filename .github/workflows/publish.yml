@@ -8,8 +8,10 @@ name: Publish
 # the given tag from a clean checkout (npm pack is reproducible) and publishes that
 # tarball only if its sha256 equals the accepted one passed as input; any mismatch
 # fails the run before `npm publish`. Hence dispatch-only: a tag push alone never
-# publishes. Bytes do not depend on the npm version (checked: 11.17 and 12.2 give the
-# same sha256 for the same tree).
+# publishes. The tar inside does not depend on the npm version (11.17 and 12.2 agree),
+# but the gzip layer depends on Node's zlib: Node 24 and 26 compress the same tar to
+# different bytes. NODE_VERSION must therefore equal the Node that packed the
+# accepted archive (`node --version` on the packing host).
 
 on:
   workflow_dispatch:
@@ -20,6 +22,9 @@ on:
       sha256:
         description: 'sha256 of the accepted npm-pack archive for that tag'
         required: true
+
+env:
+  NODE_VERSION: '26.4.0' # = Node of the accepted pack; see the header
 
 permissions:
   id-token: write # OIDC for npm trusted publishing
@@ -43,7 +48,7 @@ jobs:
           bun-version: 1.3.13
       - uses: actions/setup-node@v6
         with:
-          node-version: '24'
+          node-version: ${{ env.NODE_VERSION }}
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false # never cache in release builds
       - run: npm install -g npm@latest # trusted publishing needs npm >= 11.5.1
@@ -63,7 +68,7 @@ jobs:
           archive="$(npm pack --ignore-scripts --silent --pack-destination "$RUNNER_TEMP")"
           path="$RUNNER_TEMP/$archive"
           got="$(shasum -a 256 "$path" | cut -d' ' -f1)"
-          echo "packed $archive sha256 $got"
+          echo "packed $archive sha256 $got (node $(node --version), tar sha256 $(gunzip -c "$path" | shasum -a 256 | cut -d' ' -f1))"
           [ "$got" = "$WANT" ] || { echo "sha256 $got != accepted $WANT — refusing to publish" >&2; exit 1; }
           echo "ARCHIVE=$path" >> "$GITHUB_ENV"
       - name: Native proof from the archive, outside the checkout
