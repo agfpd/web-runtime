@@ -28,7 +28,7 @@ const { glyphFor } = new Function([
   "const esc = s => String(s).replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' })[c]);",
   "const runtimeColor = () => 'red';",
   constLine('STATUS_WORD'), constLine('ACTIVITY_WORD'),
-  extract('runtimeStateWord'), extract('glyphFor'),
+  extract('runtimeStateWord'), extract('runtimeWarnings'), extract('glyphFor'),
   'return { glyphFor }',
 ].join('\n'))() as { glyphFor: (rt: any) => string }
 const title = (rt: any) => /title="([^"]*)"/.exec(glyphFor(rt))![1]
@@ -61,4 +61,34 @@ test('system-peer indicator: live alone is "awake", not "working"', () => {
   const fn = extract('renderSysInd')
   expect(fn).toContain("working ? 'working' : live ? 'awake'")
   expect(fn).not.toContain("live ? 'working'")
+})
+
+// ── 0.22.2: model of the last turn + session self-check warnings (core 0.4.122) ──
+describe('runtime dot — model and warnings (docs/15 runtimes[].model / .warnings)', () => {
+  const { glyphFor: g2, peerWarnings, warnMark } = new Function([
+    "const esc = s => String(s).replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' })[c]);",
+    "const runtimeColor = () => 'red';",
+    constLine('STATUS_WORD'), constLine('ACTIVITY_WORD'),
+    extract('runtimeStateWord'), extract('runtimeWarnings'), extract('peerWarnings'), extract('glyphFor'), extract('warnMark'),
+    'return { glyphFor, peerWarnings, warnMark }',
+  ].join('\n'))() as { glyphFor: (rt: any) => string; peerWarnings: (p: any) => string[]; warnMark: (p: any) => string }
+  const t2 = (rt: any) => /title="([^"]*)"/.exec(g2(rt))![1]
+
+  test('implicit provider is visible: model in the dot title', () => {
+    expect(t2({ runtime: 'opencode', status: 'live', activity: 'working', model: 'opencode/big-pickle' })).toBe('opencode — working · opencode/big-pickle')
+  })
+  test('no model / no warnings → title unchanged (additive fields)', () => {
+    expect(t2({ runtime: 'claude', status: 'live', activity: 'idle' })).toBe('claude — awake · idle')
+  })
+  test('warnings: listed in the dot title and as ⚠ at the peer, prefixed by runtime', () => {
+    const rt = { runtime: 'opencode', status: 'live', warnings: ['mcp impact-volvo: failed (connection refused)'] }
+    expect(t2(rt)).toContain('⚠ mcp impact-volvo: failed (connection refused)')
+    const p = { personality: 'x', runtimes: [rt, { runtime: 'claude', status: 'asleep' }] }
+    expect(peerWarnings(p)).toEqual(['opencode: mcp impact-volvo: failed (connection refused)'])
+    expect(warnMark(p)).toContain('⚠')
+    expect(warnMark({ personality: 'y', runtimes: [{ runtime: 'opencode', status: 'live' }] })).toBe('')
+  })
+  test('warning text is escaped (it comes from MCP/plugin error strings)', () => {
+    expect(g2({ runtime: 'opencode', status: 'live', warnings: ['<img src=x onerror=1>'] })).not.toContain('<img')
+  })
 })

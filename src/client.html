@@ -218,6 +218,16 @@
     font-size: 12px; font-weight: 600; text-transform: uppercase;
   }
   #back { display: none; background: none; border: none; color: var(--tint); font-size: 20px; cursor: pointer; padding: 0 2px 0 6px; }
+  .pwarn { color: var(--warn, rgb(255,159,10)); font-weight: 600; margin-left: 4px; cursor: help; }
+  #peerWarn { display: none; color: var(--warn, rgb(255,159,10)); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  #peerWarn.on { display: inline; }
+  #warnList {
+    display: none; pointer-events: auto; position: absolute; top: 44px; left: 50%; transform: translateX(-50%);
+    max-width: min(92%, 640px); padding: 8px 12px; border-radius: 12px; border: 1px solid var(--separator);
+    background: var(--bg, Canvas); font-size: 12px; line-height: 1.45; box-shadow: 0 2px 10px rgba(0,0,0,.08);
+  }
+  #warnList.open { display: block; }
+  #warnList div { overflow-wrap: anywhere; }
   #chatPeer { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #log {
     position: absolute; inset: 0; overflow-y: auto;
@@ -615,7 +625,9 @@
         <button id="back" title="back">‹</button>
         <span id="peerAvatar"></span>
         <span id="chatPeer">—</span>
+        <span id="peerWarn" title=""></span>
       </div>
+      <div id="warnList"></div>
     </div>
     <div id="log"><div id="empty">select a peer to chat</div></div>
     <div id="dropOverlay">drop files to attach</div>
@@ -815,10 +827,24 @@ function runtimeStateWord(rt) {
   if (rt.status === 'live' && typeof rt.activity === 'string') return ACTIVITY_WORD[rt.activity] || 'awake · ' + esc(rt.activity);
   return STATUS_WORD[rt.status] || esc(rt.status);
 }
+// Модель последнего хода и находки self-check сессии (docs/15, ядро 0.4.122:
+// runtimes[].model, runtimes[].warnings — аддитивно; нет поля — нечего сказать).
+// Владелец должен видеть, что пир молча работает на неявном провайдере или без MCP.
+function runtimeWarnings(rt) {
+  return Array.isArray(rt.warnings) ? rt.warnings.filter(w => typeof w === 'string' && w) : [];
+}
+function peerWarnings(p) {
+  const out = [];
+  for (const rt of (p && p.runtimes) || []) for (const w of runtimeWarnings(rt)) out.push(rt.runtime + ': ' + w);
+  return out;
+}
 function glyphFor(rt) {
   const color = runtimeColor(rt.runtime);
   const cls = 'rdot ' + (rt.status === 'live' ? 'r-live' : rt.status === 'stopped' ? 'r-stopped' : 'r-asleep');
-  const title = esc(rt.runtime) + ' — ' + runtimeStateWord(rt);
+  const warns = runtimeWarnings(rt);
+  const title = esc(rt.runtime) + ' — ' + runtimeStateWord(rt) +
+    (typeof rt.model === 'string' && rt.model ? ' · ' + esc(rt.model) : '') +
+    (warns.length ? esc('\n⚠ ' + warns.join('\n⚠ ')) : '');
   return '<span class="' + cls + '" style="--rt:' + color + '" title="' + title + '"></span>';
 }
 
@@ -913,6 +939,11 @@ function renderSysInd() {
   }
 }
 
+function warnMark(p) {
+  const w = peerWarnings(p);
+  return w.length ? '<span class="pwarn" title="' + esc(w.join('\n')) + '">⚠</span>' : '';
+}
+
 function peerRowHtml(p) {
   const glyphs = (p.runtimes || []).map(glyphFor).join('');
   const unread = state.unread[p.personality] || 0;
@@ -930,7 +961,7 @@ function peerRowHtml(p) {
   // Кружки рантаймов стоят ПЕРЕД статусом, в одной строке с ним (правка владельца):
   // они и есть часть статуса пира, а не отдельная колонка слева от имени.
   return '<div class="peer' + (state.selected === p.personality ? ' sel' : '') + '" data-peer="' + esc(p.personality) + '" title="' + esc(p.description || p.personality) + '">' +
-    '<span class="col"><span class="name">' + esc(p.personality) + '</span><br>' +
+    '<span class="col"><span class="name">' + esc(p.personality) + '</span>' + warnMark(p) + '<br>' +
     '<span class="subrow"><span class="glyphs">' + glyphs + '</span>' + sub + '</span></span>' +
     (unread ? '<span class="badge">' + unread + '</span>' : '') +
     '</div>';
@@ -1179,6 +1210,7 @@ function renderChatHeader() {
     $('chatPeer').textContent = '—';
     $('peerAvatar').textContent = '';
     pill.style.visibility = 'hidden';
+    $('warnList').classList.remove('open');
     return;
   }
   pill.style.visibility = 'visible';
@@ -1186,6 +1218,14 @@ function renderChatHeader() {
   $('peerAvatar').textContent = state.selected.charAt(0);
   const p = state.peers.find(x => x.personality === state.selected);
   pill.title = p && p.description ? p.description : state.selected; // описание — в подсказку, не в полосу
+  const warns = peerWarnings(p);
+  const pw = $('peerWarn'), wl = $('warnList');
+  pw.classList.toggle('on', warns.length > 0);
+  pw.textContent = warns.length ? '⚠ ' + warns.length : '';
+  pw.title = warns.join('\n');
+  wl.innerHTML = warns.map(w => '<div>⚠ ' + esc(w) + '</div>').join('');
+  if (!warns.length || wl.dataset.peer !== state.selected) wl.classList.remove('open'); // список — свой у каждого пира
+  wl.dataset.peer = state.selected;
 }
 
 async function loadPeerCommands(peer) {
@@ -2009,6 +2049,7 @@ function connectFleetEvents() {
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
+$('peerWarn').addEventListener('click', e => { e.stopPropagation(); $('warnList').classList.toggle('open'); });
 $('filter').addEventListener('input', e => { state.filter = e.target.value; renderPeers(); });
 $('back').addEventListener('click', () => { document.body.classList.remove('chatting'); state.selected = null; disconnectActivity(); renderPeers(); renderLog(); hideSlashMenu(); });
 $('sendBtn').addEventListener('click', sendCurrent);
