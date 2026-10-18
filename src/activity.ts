@@ -1151,6 +1151,23 @@ export class ActivityEngine {
     return null
   }
 
+  /** Runtime a control verb (/stop /compact /new …) must name (docs/15: «a control
+   *  action for the same dialogue must name the same runtime its send used»). With
+   *  two endpoints awake the core refuses a runtime-less command, so the console
+   *  always says which: the turn in progress → a working endpoint → the endpoint the
+   *  console last delivered to → the live one. undefined: peer unknown. */
+  controlRuntime(peer: string): string | undefined {
+    const w = this.watchers.get(peer)
+    if (w?.turnActive) return w.runtime
+    const loc = w?.loc ?? locatePeer(peer, this.env)
+    if (!loc) return undefined
+    const working = this.busyRuntime(loc)
+    if (working) return working
+    const d = this.delivered.get(peer)
+    if (d && loc.runtimes.includes(d.runtime)) return d.runtime
+    return this.activeRuntime(loc)
+  }
+
   /** Runtime to watch: the fresh delivery target when known, else the live one. */
   private activeRuntime(loc: PeerLocation): string {
     const d = this.delivered.get(loc.personality)

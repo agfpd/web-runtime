@@ -171,7 +171,7 @@ export interface ConsoleServerOptions {
   /** Structured logger (stderr in prod; capture in tests). */
   log?: (evt: string, fields: Record<string, unknown>) => void
   /** Injectables (defaults are the real implementations; tests stub them). */
-  control?: (peer: string, fleetVerb: string) => Promise<{ status: number; body: string }>
+  control?: (peer: string, fleetVerb: string, runtime?: string) => Promise<{ status: number; body: string }>
   peerAliases?: (peer: string) => Record<string, string>
   saveUpload?: (file: File) => Promise<SavedUpload>
   /** The live activity engine (веха 2). Absent → activity endpoints degrade 503. */
@@ -316,7 +316,7 @@ function serveAttachment(path: string, name: string, forceDownload: boolean): Re
 
 // ── slash command verdict rendering ────────────────────────────────────────────
 
-function controlVerdictText(typedVerb: string, fleetVerb: string, status: number, body: string): string {
+function controlVerdictText(typedVerb: string, fleetVerb: string, status: number, body: string, runtime?: string): string {
   let detail = ''
   try {
     const obj = JSON.parse(body) as Record<string, unknown>
@@ -326,7 +326,7 @@ function controlVerdictText(typedVerb: string, fleetVerb: string, status: number
   } catch {
     detail = body.slice(0, 200)
   }
-  const label = typedVerb === fleetVerb ? `/${typedVerb}` : `/${typedVerb} (${fleetVerb})`
+  const label = (typedVerb === fleetVerb ? `/${typedVerb}` : `/${typedVerb} (${fleetVerb})`) + (runtime ? ` · ${runtime}` : '')
   if (status >= 200 && status < 300) return `${label} — ok${detail ? `: ${detail}` : ''}`
   return `${label} — failed${detail ? `: ${detail}` : ` (HTTP ${status})`}`
 }
@@ -338,8 +338,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const log = opts.log ?? (() => {})
   const control =
     opts.control ??
-    (async (peer: string, fleetVerb: string) => {
-      const r = await fleetPostJson(`/fleet/v1/peers/${peer}/${fleetVerb}`, {}, env)
+    (async (peer: string, fleetVerb: string, runtime?: string) => {
+      const r = await fleetPostJson(`/fleet/v1/peers/${peer}/${fleetVerb}`, runtime ? { runtime } : {}, env)
       return { status: r.status, body: r.body }
     })
   const peerAliases = opts.peerAliases ?? ((peer: string) => readPeerAliases(peer, env))
@@ -676,9 +676,10 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           const aliases = peerAliases(peer)
           const command = parseSlashCommand(message, Object.keys(aliases))
           if (command?.kind === 'control') {
-            log('command.control', { peer, verb: command.verb, fleet: command.fleet })
-            const verdict = await control(peer, command.fleet)
-            const text = controlVerdictText(command.verb, command.fleet, verdict.status, verdict.body)
+            const runtime = opts.activity?.controlRuntime(peer)
+            log('command.control', { peer, verb: command.verb, fleet: command.fleet, runtime })
+            const verdict = await control(peer, command.fleet, runtime)
+            const text = controlVerdictText(command.verb, command.fleet, verdict.status, verdict.body, runtime)
             const recorded = recordSystem(peer, text)
             return json(200, { ok: verdict.status >= 200 && verdict.status < 300, command: command.verb, message: recorded })
           }
@@ -785,9 +786,10 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const verb = typeof body.command === 'string' ? body.command.trim().toLowerCase().replace(/^\//, '') : ''
         const entry = CONTROL_COMMANDS[verb]
         if (!entry) return json(400, { error: `unknown command "${verb}"` })
-        log('command.control', { peer, verb, fleet: entry.fleet, via: 'endpoint' })
-        const verdict = await control(peer, entry.fleet)
-        const text = controlVerdictText(verb, entry.fleet, verdict.status, verdict.body)
+        const runtime = opts.activity?.controlRuntime(peer)
+        log('command.control', { peer, verb, fleet: entry.fleet, runtime, via: 'endpoint' })
+        const verdict = await control(peer, entry.fleet, runtime)
+        const text = controlVerdictText(verb, entry.fleet, verdict.status, verdict.body, runtime)
         const recorded = recordSystem(peer, text)
         return json(200, { ok: verdict.status >= 200 && verdict.status < 300, command: verb, message: recorded })
       }
