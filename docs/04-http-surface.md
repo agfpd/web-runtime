@@ -97,7 +97,11 @@ ring backs SSE fan-out; queries go to the store.
 - Control (bare): `/new` `/compact` `/stop`→`interrupt` (telegram parity) `/wake`
   `/refresh` `/interrupt` `/start` — routed to daemon
   `POST /fleet/v1/peers/<p>/<verb>`, NEVER delivered as chat text. The verdict is
-  recorded as a `kind:"system"` message.
+  recorded as a `kind:"system"` message. `/stop` and `/interrupt` are sent WITHOUT
+  `runtime` — the core (0.4.130+) interrupts every live endpoint of the peer in
+  parallel and the verdict lists them (`/stop (interrupt) — ok: claude, opencode`;
+  refusals as `; not stopped: <rt> (<error>)`). Other control verbs carry the
+  dialogue's `runtime`.
 - `/activity [on|off|status]` — console-level per-peer toggle persisted in
   `<IAPEER_ROOT>/runtimes/web/settings.json` (the activity engine reads it).
 - `/alias_*` — the peer's own `expansion.aliases` (re-read from its peer-profile per

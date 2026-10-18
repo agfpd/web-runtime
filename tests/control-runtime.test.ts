@@ -1,5 +1,5 @@
-// Control verbs name the runtime of the dialogue (docs/15): with two endpoints
-// awake the core refuses a runtime-less /stop — the console must say which.
+// Control verbs and the runtime they address (docs/15): /stop|/interrupt go
+// runtime-less (core 0.4.130 interrupts every live endpoint); others pin the dialogue runtime.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -39,7 +39,7 @@ describe('controlRuntime — which endpoint a control verb addresses', () => {
     }
   })
 
-  test('/stop reaches the Fleet API WITH the runtime, and the note says which', async () => {
+  const run = async (message: string, reply: unknown) => {
     const calls: Array<{ peer: string; verb: string; runtime?: string }> = []
     const engine = new ActivityEngine({ env })
     state('busy')
@@ -48,19 +48,42 @@ describe('controlRuntime — which endpoint a control verb addresses', () => {
       send: async () => ({ ok: true }),
       control: async (peer, verb, runtime) => {
         calls.push({ peer, verb, ...(runtime ? { runtime } : {}) })
-        return { status: 200, body: JSON.stringify({ ok: true }) }
+        return { status: 200, body: JSON.stringify(reply) }
       },
       peerAliases: () => ({}),
     })
     try {
-      const r = await fetch(`http://127.0.0.1:${server.port}/api/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ peer: 'duo', message: '/stop' }) })
-      const body = (await r.json()) as any
-      expect(calls).toEqual([{ peer: 'duo', verb: 'interrupt', runtime: 'opencode' }])
-      expect(body.message.text).toBe('/stop (interrupt) · opencode — ok')
+      const r = await fetch(`http://127.0.0.1:${server.port}/api/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ peer: 'duo', message }) })
+      return { calls, body: (await r.json()) as any }
     } finally {
       server.stop(true)
       engine.stop()
       state('idle')
     }
+  }
+
+  test('/stop goes runtime-less (core interrupts ALL live endpoints) and lists them', async () => {
+    const { calls, body } = await run('/stop', {
+      controlled: 'duo', command: 'interrupt',
+      controlledAll: [{ personality: 'duo', runtime: 'claude' }, { personality: 'duo', runtime: 'opencode' }],
+    })
+    expect(calls).toEqual([{ peer: 'duo', verb: 'interrupt' }])
+    expect(body.message.text).toBe('/stop (interrupt) — ok: claude, opencode')
+  })
+
+  test('/stop partial: names the endpoints that refused', async () => {
+    const { body } = await run('/stop', {
+      controlled: 'duo', command: 'interrupt',
+      controlledAll: [{ personality: 'duo', runtime: 'claude' }],
+      failed: [{ runtime: 'opencode', error: 'timeout' }],
+    })
+    expect(body.message.text).toBe('/stop (interrupt) — ok: claude; not stopped: opencode (timeout)')
+  })
+
+  test('/new stays pinned to the dialogue runtime', async () => {
+    const { calls, body } = await run('/new', { ok: true })
+    expect(calls).toEqual([{ peer: 'duo', verb: 'new', runtime: 'opencode' }])
+    expect(body.message.text).toStartWith('/new')
+    expect(body.message.text).toContain('· opencode — ok')
   })
 })

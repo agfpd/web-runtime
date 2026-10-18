@@ -316,12 +316,29 @@ function serveAttachment(path: string, name: string, forceDownload: boolean): Re
 
 // ── slash command verdict rendering ────────────────────────────────────────────
 
+/** Which endpoint a control verb addresses. /stop and /interrupt go runtime-less:
+ *  the core (0.4.130+) then interrupts EVERY live endpoint of the peer in parallel.
+ *  Other verbs (/new, /compact…) stay pinned to the dialogue's runtime. */
+export function controlTargetRuntime(fleetVerb: string, dialogueRuntime: string | undefined): string | undefined {
+  return fleetVerb === 'interrupt' ? undefined : dialogueRuntime
+}
+
 function controlVerdictText(typedVerb: string, fleetVerb: string, status: number, body: string, runtime?: string): string {
   let detail = ''
   try {
     const obj = JSON.parse(body) as Record<string, unknown>
+    const all = Array.isArray(obj.controlledAll) ? obj.controlledAll : undefined
+    const failed = Array.isArray(obj.failed) ? obj.failed : []
     if (typeof obj.error === 'string') detail = obj.error
-    else if (typeof obj.note === 'string') detail = obj.note
+    else if (all) {
+      // Fleet-wide interrupt (core 0.4.130): list every endpoint stopped, and any that refused.
+      const done = all.map((c) => (c && typeof c === 'object' ? String((c as Record<string, unknown>).runtime ?? '?') : '?'))
+      const bad = failed.map((f) => {
+        const o = (f ?? {}) as Record<string, unknown>
+        return `${String(o.runtime ?? '?')}${typeof o.error === 'string' ? ` (${o.error})` : ''}`
+      })
+      detail = done.join(', ') + (bad.length ? `; not stopped: ${bad.join(', ')}` : '')
+    } else if (typeof obj.note === 'string') detail = obj.note
     else if (typeof obj.status === 'string') detail = obj.status
   } catch {
     detail = body.slice(0, 200)
@@ -676,7 +693,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           const aliases = peerAliases(peer)
           const command = parseSlashCommand(message, Object.keys(aliases))
           if (command?.kind === 'control') {
-            const runtime = opts.activity?.controlRuntime(peer)
+            const runtime = controlTargetRuntime(command.fleet, opts.activity?.controlRuntime(peer))
             log('command.control', { peer, verb: command.verb, fleet: command.fleet, runtime })
             const verdict = await control(peer, command.fleet, runtime)
             const text = controlVerdictText(command.verb, command.fleet, verdict.status, verdict.body, runtime)
@@ -786,7 +803,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const verb = typeof body.command === 'string' ? body.command.trim().toLowerCase().replace(/^\//, '') : ''
         const entry = CONTROL_COMMANDS[verb]
         if (!entry) return json(400, { error: `unknown command "${verb}"` })
-        const runtime = opts.activity?.controlRuntime(peer)
+        const runtime = controlTargetRuntime(entry.fleet, opts.activity?.controlRuntime(peer))
         log('command.control', { peer, verb, fleet: entry.fleet, runtime, via: 'endpoint' })
         const verdict = await control(peer, entry.fleet, runtime)
         const text = controlVerdictText(verb, entry.fleet, verdict.status, verdict.body, runtime)
