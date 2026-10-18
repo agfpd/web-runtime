@@ -87,7 +87,7 @@ jobs:
           name="$(node -p "require('./package.json').name")"
           ver="$(node -p "require('./package.json').version")"
           want="sha512-$(openssl dgst -sha512 -binary "$ARCHIVE" | base64 | tr -d '\n')"
-          for i in $(seq 1 30); do # registry reads lag the publish by minutes
+          for i in $(seq 1 60); do # registry reads lag the publish by minutes (0.22.3: >5 min)
             got="$(npm view "$name@$ver" dist.integrity 2>/dev/null || true)"
             [ -n "$got" ] && break; sleep 10
           done
