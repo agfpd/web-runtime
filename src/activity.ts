@@ -1140,6 +1140,17 @@ export class ActivityEngine {
     if (w && !w.turnActive && w.runtime !== runtime && w.loc.runtimes.includes(runtime)) this.switchRuntime(w, runtime)
   }
 
+  /** An observable runtime of the peer that is in a turn right now (other than
+   *  `except`). Two endpoints may be awake at once (opencode + claude): the one
+   *  that WORKS is the one to watch — a delivery pin or live-runtime must not hide it. */
+  private busyRuntime(loc: PeerLocation, except?: string): string | null {
+    for (const rt of loc.runtimes) {
+      if (rt === except || !(OBSERVABLE_RUNTIMES as readonly string[]).includes(rt)) continue
+      if (runtimeBusy(loc.personality, rt, this.env)) return rt
+    }
+    return null
+  }
+
   /** Runtime to watch: the fresh delivery target when known, else the live one. */
   private activeRuntime(loc: PeerLocation): string {
     const d = this.delivered.get(loc.personality)
@@ -1206,7 +1217,7 @@ export class ActivityEngine {
     if (!this.enabled(peer)) return null
     const loc = locatePeer(peer, this.env)
     if (!loc) return null
-    const runtime = this.activeRuntime(loc)
+    const runtime = this.busyRuntime(loc) ?? this.activeRuntime(loc)
     const path = sourcePathFor(loc, runtime, this.env)
     const watcher: Watcher = {
       peer,
@@ -1441,10 +1452,14 @@ export class ActivityEngine {
     let busy = runtimeBusy(watcher.peer, watcher.runtime, this.env, watcher.reader?.openWork)
     // A declared runtime flip (e.g. claude → codex) surfaces as a fresher OTHER pane.
     if (!busy && !watcher.turnActive) {
-      const rt = this.activeRuntime(watcher.loc)
+      const working = this.busyRuntime(watcher.loc, watcher.runtime)
+      const rt = working ?? this.activeRuntime(watcher.loc)
       if (rt !== watcher.runtime) {
         this.switchRuntime(watcher, rt)
         busy = runtimeBusy(watcher.peer, rt, this.env, watcher.reader?.openWork)
+        // Switched onto a turn already in progress: its first steps are behind the
+        // reader's EOF — the mid-turn catch-up must collect them.
+        if (working) watcher.attachedMidTurn = true
       }
     }
     // OpenCode journal appears with the first launch: bind as soon as it exists.

@@ -460,4 +460,32 @@ describe('endpoint selection — delivered_to.runtime is authoritative', () => {
       engine.stop()
     }
   })
+
+  test('two endpoints awake: the WORKING one is watched even against a fresh delivery pin to the other', async () => {
+    setupPeer()
+    writeFileSync(join(root, 'peers-profiles.json'), JSON.stringify({ version: 1, peers: [
+      { personality: 'ocpeer', cwd: join(tmp, 'work'), default_runtime: 'opencode', runtimes: ['opencode', 'claude'] },
+    ] }))
+    const recorded: StoredTurn[] = []
+    const engine = new ActivityEngine({ env, listPeers: () => ['ocpeer'], onTurnComplete: t => recorded.push(t) })
+    try {
+      const unsub = engine.subscribe('ocpeer', () => {})
+      engine.noteDelivery('ocpeer', 'claude') // pinned to claude, but claude does nothing
+      await sleep(600)
+      const now = Date.now()
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'mb', role: 'assistant', parentID: 'mu', sessionID: SES, time: { created: now } } }, { time: now })))
+      appendFileSync(journal, line(abi('message.part.updated', { sessionID: SES, part: { id: 'pb', messageID: 'mb', sessionID: SES, type: 'tool', callID: 'c2', tool: 'glob', state: { status: 'completed', input: { pattern: '*.ts' }, output: 'b.ts', title: 'glob', metadata: {}, time: { start: now, end: now + 1 } } } }, { time: now + 1 })))
+      appendFileSync(journal, line(abi('message.updated', { sessionID: SES, info: { id: 'mb', role: 'assistant', parentID: 'mu', sessionID: SES, time: { created: now, completed: now + 2 } } }, { time: now + 2 })))
+      writeState('busy')
+      await sleep(900)
+      writeState('idle')
+      await sleep(1300)
+      unsub()
+      expect(recorded).toHaveLength(1)
+      expect(recorded[0]!.runtime).toBe('opencode')
+      expect(recorded[0]!.steps[0]).toMatchObject({ tool: 'glob', output: 'b.ts' })
+    } finally {
+      engine.stop()
+    }
+  })
 })
