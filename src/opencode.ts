@@ -180,6 +180,10 @@ export class OpencodeReducer {
   /** Assistant messages that are a context compaction (native summary), not a reply. */
   private compactions = new Set<string>()
   private compactShown = false
+  /** Error bodies already shown in the current turn: the same native failure comes
+   *  as message.updated(info.error) AND session.error — render it once. Reset at
+   *  each new user message (a new turn may legitimately fail the same way). */
+  private errorsThisTurn = new Set<string>()
   /** Session id of the latest line — consumers scope history by it. */
   sessionID: string | null = null
 
@@ -296,6 +300,7 @@ export class OpencodeReducer {
       if (part.type !== 'text' || part.synthetic || part.ignored || seen.user) return []
       if (typeof part.text !== 'string') return []
       seen.user = true
+      this.errorsThisTurn.clear()
       const inbound = this.deps.inboundFromText(part.text)
       if (inbound) return [{ kind: 'inbound-step', boundary: true, ...stamp, ...inbound }]
       return [{ kind: 'boundary', ...stamp }]
@@ -380,11 +385,21 @@ export class OpencodeReducer {
   }
 
   private errorStep(id: string, error: unknown, at?: number): OpencodeRawEvent[] {
+    const body = JSON.stringify(error ?? null)
+    if (this.errorsThisTurn.has(body)) return []
+    this.errorsThisTurn.add(body)
     const e = error as Record<string, any> | null
     const name = e && typeof e.name === 'string' ? e.name : 'error'
-    const msg = e?.data && typeof e.data.message === 'string' ? e.data.message : typeof error === 'string' ? error : JSON.stringify(error ?? null)
+    const msg = e?.data && typeof e.data.message === 'string' ? e.data.message : typeof error === 'string' ? error : body
     const capped = this.deps.capBody(msg)
     const stamp = at !== undefined ? { at } : {}
+    if (name === 'MessageAbortedError') {
+      // An interrupt (/stop, owner abort) is a control outcome, not a failure.
+      return [
+        { kind: 'tool', ...stamp, callId: id, tool: 'interrupt', label: 'interrupted' },
+        { kind: 'tool-result', ...stamp, callId: id, output: capped.text },
+      ]
+    }
     return [
       { kind: 'tool', ...stamp, callId: id, tool: 'session.error', label: name },
       { kind: 'tool-result', ...stamp, callId: id, output: capped.text, ...(capped.truncated ? { outputTruncated: true } : {}), isError: true },
@@ -392,14 +407,10 @@ export class OpencodeReducer {
   }
 
   private onSessionError(error: unknown, at?: number): OpencodeRawEvent[] {
-    // Assistant errors also arrive on message.updated(info.error) — the same native
-    // failure must not render twice: session.error is keyed by the line's error body.
-    const key = `session.error#${JSON.stringify(error ?? null)}`
-    const seen = this.seenOf(key)
-    if (seen.result) return []
-    seen.result = true
+    // Assistant errors also arrive on message.updated(info.error): errorStep dedups
+    // by body within the turn, so the same native failure renders once.
     this.closeAllOpen()
-    return this.errorStep(key, error, at)
+    return this.errorStep(`session.error#${JSON.stringify(error ?? null)}`, error, at)
   }
 
   private onPermissionAsked(p: Record<string, any>, at?: number): OpencodeRawEvent[] {

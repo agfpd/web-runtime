@@ -185,6 +185,20 @@ describe('OpencodeReducer — tool / text / permission / error shapes', () => {
     expect(r.reduce(abi('session.error', { sessionID: SES, error: err }))).toEqual([])
   })
 
+  test('abort: one «interrupted» step (not an error), even when message.updated AND session.error carry it', () => {
+    const r = newOpencodeReducer()
+    const err = { name: 'MessageAbortedError', data: { message: 'Aborted' } }
+    const a = r.reduce(abi('session.error', { sessionID: SES, error: err })) as any[]
+    expect(a[0]).toMatchObject({ tool: 'interrupt', label: 'interrupted' })
+    expect(a[1].isError).toBeUndefined()
+    const b = r.reduce(abi('message.updated', { sessionID: SES, info: { id: 'm_x', role: 'assistant', sessionID: SES, time: { created: 1, completed: 2 }, error: err } }))
+    expect(b).toEqual([]) // same failure, same turn → rendered once
+    // a new user message opens a new turn: the same abort may show again
+    r.reduce(userMsg('m_u2'))
+    r.reduce(userText('m_u2', 'p_u2', 'next'))
+    expect((r.reduce(abi('session.error', { sessionID: SES, error: err })) as any[])[0]).toMatchObject({ tool: 'interrupt' })
+  })
+
   test('foreign schema lines are ignored, not guessed at', () => {
     const r = newOpencodeReducer()
     expect(r.reduce({ ...userMsg('m_u'), schema: 2 })).toEqual([])
