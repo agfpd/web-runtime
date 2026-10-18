@@ -140,6 +140,7 @@
   .dot.on { background: var(--live); }
   /* Связь ещё устанавливается: доказательства отказа нет — не красный (0.22.3). */
   .dot.conn { background: var(--asleep); opacity: .6; }
+  .dot.boot { background: linear-gradient(90deg, var(--live) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--live); }
   main { flex: 1; display: flex; min-height: 0; }
   /* ── sidebar ── */
   #sidebar {
@@ -174,6 +175,9 @@
   .rdot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--rt); flex: none; }
   .rdot.r-live { background: var(--rt); }
   .rdot.r-asleep { background: transparent; }
+  /* ◐ booting (ядро 0.4.136, docs/15): супервизор поднят, ready-gate ещё не пройден —
+     НЕ live: залита только половина. */
+  .rdot.r-booting { background: linear-gradient(90deg, var(--rt) 50%, transparent 50%); }
   .rdot.r-stopped { background: transparent; opacity: .35; }
   #legend {
     padding: 7px 12px; border-top: 1px solid var(--separator); color: var(--tertiary-label);
@@ -823,7 +827,7 @@ function runtimeColor(rt) { return RUNTIME_COLOR[rt] || 'rgb(142,142,147)'; }
 // «awake · idle»; unknown — так и говорим; ОТСУТСТВИЕ activity — «нет заявления»,
 // а не idle и не working (обязательство клиента в доке 15). Приёмка Бориса 17.10:
 // простаивающий пир не подписан «working», занятый — подписан.
-const STATUS_WORD = { live: 'awake', asleep: 'asleep', stopped: 'stopped' };
+const STATUS_WORD = { live: 'awake', booting: 'booting', asleep: 'asleep', stopped: 'stopped' };
 const ACTIVITY_WORD = { working: 'working', idle: 'awake · idle', unknown: 'awake · activity unknown' };
 function runtimeStateWord(rt) {
   if (rt.status === 'live' && typeof rt.activity === 'string') return ACTIVITY_WORD[rt.activity] || 'awake · ' + esc(rt.activity);
@@ -842,7 +846,7 @@ function peerWarnings(p) {
 }
 function glyphFor(rt) {
   const color = runtimeColor(rt.runtime);
-  const cls = 'rdot ' + (rt.status === 'live' ? 'r-live' : rt.status === 'stopped' ? 'r-stopped' : 'r-asleep');
+  const cls = 'rdot ' + (rt.status === 'live' ? 'r-live' : rt.status === 'booting' ? 'r-booting' : rt.status === 'stopped' ? 'r-stopped' : 'r-asleep');
   const warns = runtimeWarnings(rt);
   const title = esc(rt.runtime) + ' — ' + runtimeStateWord(rt) +
     (typeof rt.model === 'string' && rt.model ? ' · ' + esc(rt.model) : '') +
@@ -911,7 +915,7 @@ function renderLegend() {
   // Образцы состояний — с ВИДИМЫМИ подписями (правка владельца: «не подписано, что
   // значат кружки»); подсказки не читаются без наведения. Обе строки собраны одной
   // структурой (.lrow → .lrow), поэтому стоят ровно друг под другом.
-  const samples = [['r-live', 'awake'], ['r-asleep', 'asleep'], ['r-stopped', 'stopped']].map(
+  const samples = [['r-live', 'awake'], ['r-booting', 'booting'], ['r-asleep', 'asleep'], ['r-stopped', 'stopped']].map(
     ([cls, label]) =>
       '<span class="lrow" style="gap:4px"><span class="rdot mono ' + cls + '" title="' + label + '"></span>' + label + '</span>',
   ).join('');
@@ -927,14 +931,15 @@ function renderSysInd() {
   $('sysInd').innerHTML = sys.map(p => {
     const rts = p.runtimes || [];
     const live = rts.some(r => r.status === 'live');
+    const booting = !live && rts.some(r => r.status === 'booting');
     const stopped = rts.length > 0 && rts.every(r => r.status === 'stopped');
     // Зелёный = сессия поднята («working» — только по activity, docs/15). Иначе приглушённый — но НЕ красный: пир вроде
     // voice-notifier остановлен по замыслу, тревожить этим владельца незачем;
     // точную причину несёт подсказка.
     const working = rts.some(r => r.status === 'live' && r.activity === 'working');
-    const title = p.personality + ' — ' + (working ? 'working' : live ? 'awake' : stopped ? 'stopped' : 'asleep');
+    const title = p.personality + ' — ' + (working ? 'working' : live ? 'awake' : booting ? 'booting' : stopped ? 'stopped' : 'asleep');
     return '<button class="sysind" data-peer="' + esc(p.personality) + '" title="' + esc(title) + '">' +
-      '<span class="dot' + (live ? ' on' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
+      '<span class="dot' + (live ? ' on' : booting ? ' boot' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
   }).join('');
   for (const b of $('sysInd').querySelectorAll('.sysind')) {
     b.addEventListener('click', () => selectPeer(b.dataset.peer));

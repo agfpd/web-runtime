@@ -92,3 +92,23 @@ describe('runtime dot — model and warnings (docs/15 runtimes[].model / .warnin
     expect(g2({ runtime: 'opencode', status: 'live', warnings: ['<img src=x onerror=1>'] })).not.toContain('<img')
   })
 })
+
+// ── booting (core 0.4.136, docs/15): supervisor up, ready-gate never passed — NOT live ──
+describe('runtime dot — booting ◐ is its own state, never live', () => {
+  test('booting gets its own half dot and word, not r-live / awake', () => {
+    const g = glyphFor({ runtime: 'codex', status: 'booting' })
+    expect(g).toContain('r-booting')
+    expect(g).not.toContain('r-live')
+    expect(title({ runtime: 'codex', status: 'booting' })).toBe('codex — booting')
+  })
+  test('activity on a booting runtime is not read (no "working" without live)', () => {
+    expect(title({ runtime: 'codex', status: 'booting', activity: 'working' })).toBe('codex — booting')
+  })
+  test('legend shows the booting sample; system indicator distinguishes booting', () => {
+    expect(script).toContain("['r-booting', 'booting']")
+    const fn = extract('renderSysInd')
+    expect(fn).toContain("booting ? 'booting'")
+    expect(fn).toContain("booting ? ' boot'")
+    expect(fn).toContain("!live && rts.some(r => r.status === 'booting')")
+  })
+})
