@@ -138,6 +138,8 @@
   header .meta { color: var(--secondary-label); font-size: 12px; margin-left: auto; display: flex; gap: 11px; align-items: center; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--stopped); vertical-align: middle; margin-right: 4px; }
   .dot.on { background: var(--live); }
+  /* Связь ещё устанавливается: доказательства отказа нет — не красный (0.22.3). */
+  .dot.conn { background: var(--asleep); opacity: .6; }
   main { flex: 1; display: flex; min-height: 0; }
   /* ── sidebar ── */
   #sidebar {
@@ -601,8 +603,8 @@
     <button id="pushBtn" class="iconbtn themebtn" title="notifications" aria-label="notifications" hidden></button>
     <button id="themeBtn" class="iconbtn themebtn" title="theme" aria-label="theme"></button>
     <span id="ownerLabel"></span>
-    <span title="chat stream"><span class="dot" id="dotStream"></span>chat</span>
-    <span title="fleet events"><span class="dot" id="dotFleet"></span>fleet</span>
+    <span id="linkStream" title="chat stream — connecting…"><span class="dot conn" id="dotStream"></span>chat</span>
+    <span id="linkFleet" title="fleet events — connecting…"><span class="dot conn" id="dotFleet"></span>fleet</span>
     <span id="sysInd"></span>
     <span id="daemonLabel"></span>
   </span>
@@ -2008,8 +2010,8 @@ function connectStream() {
   const es = new EventSource('/api/stream' + after);
   esStream = es;
   lastStreamEventAt = Date.now();
-  es.onopen = () => { $('dotStream').classList.add('on'); lastStreamEventAt = Date.now(); };
-  es.onerror = () => $('dotStream').classList.remove('on');
+  es.onopen = () => { setLink('dotStream', 'linkStream', 'chat stream', 'on'); lastStreamEventAt = Date.now(); };
+  es.onerror = () => setLink('dotStream', 'linkStream', 'chat stream', 'off');
   es.addEventListener('hb', () => { lastStreamEventAt = Date.now(); });
   es.addEventListener('message', ev => {
     lastStreamEventAt = Date.now();
@@ -2021,7 +2023,7 @@ const STREAM_STALL_MS = 70_000;
 setInterval(() => {
   const now = Date.now();
   if (esStream && now - lastStreamEventAt > STREAM_STALL_MS) {
-    $('dotStream').classList.remove('on');
+    setLink('dotStream', 'linkStream', 'chat stream', 'off'); // поток замолчал — это обрыв, не подключение
     connectStream();
   }
   if (act.es && act.esPeer && now - act.lastEventAt > STREAM_STALL_MS) {
@@ -2029,10 +2031,20 @@ setInterval(() => {
   }
 }, 15_000);
 
+// Индикатор канала: серый «connecting» до первого onopen, зелёный — открыт,
+// красный — только по onerror (реальный обрыв). Красный до подключения сообщал
+// «нет связи» без доказательства отказа (приёмка Бориса 18.10).
+function setLink(dotId, linkId, label, st) {
+  const d = $(dotId);
+  d.classList.toggle('conn', st === 'conn');
+  d.classList.toggle('on', st === 'on');
+  $(linkId).title = label + ' — ' + (st === 'on' ? 'connected' : st === 'conn' ? 'connecting…' : 'disconnected');
+}
+
 function connectFleetEvents() {
   const es = new EventSource('/api/fleet/events');
-  es.onopen = () => { $('dotFleet').classList.add('on'); scheduleSnapshotRefetch(); };
-  es.onerror = () => $('dotFleet').classList.remove('on');
+  es.onopen = () => { setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); };
+  es.onerror = () => setLink('dotFleet', 'linkFleet', 'fleet events', 'off');
   es.onmessage = () => scheduleSnapshotRefetch();
   for (const kind of ['wake','supervise','stopped','started','delivery','attach','attach-end',
                       'hosted-deliver','session-exit','topic-note','ephemeral-drain']) {
