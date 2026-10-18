@@ -177,6 +177,9 @@ export class OpencodeReducer {
   private openMessages = new Set<string>()
   private openTools = new Set<string>()
   private lastTokens = 0
+  /** Assistant messages that are a context compaction (native summary), not a reply. */
+  private compactions = new Set<string>()
+  private compactShown = false
   /** Session id of the latest line — consumers scope history by it. */
   sessionID: string | null = null
 
@@ -213,6 +216,14 @@ export class OpencodeReducer {
         return this.onPermissionAsked(p, at)
       case 'permission.replied':
         return this.onPermissionReplied(p, at)
+      case 'session.compacted': {
+        // Fallback when the summary part was not seen (e.g. read window cut it).
+        if (this.compactShown) {
+          this.compactShown = false
+          return []
+        }
+        return this.compactStep(`compact:seq${line.seq}`, '', at)
+      }
       case 'runtime.stopped':
       case 'runtime.ready':
         this.closeAllOpen()
@@ -243,6 +254,7 @@ export class OpencodeReducer {
       } else this.pendingUser.delete(info.id)
     }
     if (info.role === 'assistant') {
+      if (info.summary === true || info.mode === 'compaction' || info.agent === 'compaction') this.compactions.add(info.id)
       if (info.time && typeof info.time.completed === 'number') this.openMessages.delete(info.id)
       else this.openMessages.add(info.id)
       const t = info.tokens
@@ -287,6 +299,14 @@ export class OpencodeReducer {
       const inbound = this.deps.inboundFromText(part.text)
       if (inbound) return [{ kind: 'inbound-step', boundary: true, ...stamp, ...inbound }]
       return [{ kind: 'boundary', ...stamp }]
+    }
+    if (this.compactions.has(part.messageID)) {
+      // Claude parity: a compaction summary is not the agent's reply (Claude's
+      // isCompactSummary is excluded). One folded «compact» step carries it.
+      if (part.type !== 'text' || seen.text || !part.time || typeof part.time.end !== 'number') return []
+      seen.text = true
+      this.compactShown = true
+      return this.compactStep(`compact:${part.messageID}`, typeof part.text === 'string' ? part.text : '', at)
     }
     if (part.type === 'text') {
       if (seen.text || part.synthetic || part.ignored) return []
@@ -348,6 +368,15 @@ export class OpencodeReducer {
       })
     }
     return out
+  }
+
+  private compactStep(id: string, summary: string, at?: number): OpencodeRawEvent[] {
+    const stamp = at !== undefined ? { at } : {}
+    const capped = this.deps.capBody(summary)
+    return [
+      { kind: 'tool', ...stamp, callId: id, tool: 'compact', label: 'context compacted' },
+      { kind: 'tool-result', ...stamp, callId: id, output: capped.text, ...(capped.truncated ? { outputTruncated: true } : {}) },
+    ]
   }
 
   private errorStep(id: string, error: unknown, at?: number): OpencodeRawEvent[] {

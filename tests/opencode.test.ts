@@ -100,6 +100,20 @@ describe('OpencodeReducer — tool / text / permission / error shapes', () => {
     expect(e).toMatchObject({ kind: 'inbound-step', boundary: true, from: 'boris', fromRuntime: 'claude', topic: 'opencode-runtime', body: 'Проверь сборку', sentAt: '16:03:46' })
   })
 
+  test('compaction summary is a folded compact step, never the agent reply (Claude parity)', () => {
+    const r = newOpencodeReducer()
+    r.reduce(abi('message.updated', { sessionID: SES, info: { id: 'm_c', role: 'assistant', mode: 'compaction', agent: 'compaction', summary: true, parentID: 'm_u', sessionID: SES, time: { created: 1 } } }))
+    const out = r.reduce(textPart('m_c', 'p_c', '## Objective\n- summary', 7)) as any[]
+    expect(out.map(e => e.kind)).toEqual(['tool', 'tool-result'])
+    expect(out[0]).toMatchObject({ tool: 'compact', label: 'context compacted' })
+    expect(out[1].output).toContain('## Objective')
+    expect(out.some(e => e.kind === 'text')).toBe(false)
+    expect(r.reduce(abi('session.compacted', { sessionID: SES }))).toEqual([]) // no double step
+    // compacted without a seen summary part still leaves a trace
+    const r2 = newOpencodeReducer()
+    expect((r2.reduce(abi('session.compacted', { sessionID: SES })) as any[])[0]).toMatchObject({ kind: 'tool', tool: 'compact' })
+  })
+
   test('user part BEFORE its message.updated is held until the role is known', () => {
     const r = newOpencodeReducer()
     expect(r.reduce(userText('m_u', 'p_u', ENVELOPE))).toEqual([])
