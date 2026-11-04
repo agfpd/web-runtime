@@ -356,7 +356,13 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const control =
     opts.control ??
     (async (peer: string, fleetVerb: string, runtime?: string) => {
-      const r = await fleetPostJson(`/fleet/v1/peers/${peer}/${fleetVerb}`, runtime ? { runtime } : {}, env)
+      // Console controls are explicit owner actions, including emergency recovery
+      // of a stuck turn. Override the core's agent/script busy guard (0.4.162).
+      const body = {
+        ...(runtime ? { runtime } : {}),
+        ...(['new', 'stop'].includes(fleetVerb) ? { force: true } : {}),
+      }
+      const r = await fleetPostJson(`/fleet/v1/peers/${peer}/${fleetVerb}`, body, env)
       return { status: r.status, body: r.body }
     })
   const peerAliases = opts.peerAliases ?? ((peer: string) => readPeerAliases(peer, env))

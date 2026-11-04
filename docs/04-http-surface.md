@@ -25,6 +25,11 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/fleet/snapshot` | GET | pass-through of daemon `GET /fleet/v1/snapshot` |
 | `/api/fleet/events` | GET | SSE pass-through of daemon `GET /fleet/v1/events?replay=N` |
 
+Owner recovery controls override the daemon's busy-turn guard: `new` is sent with
+`force:true`, including from the slash-command surface. `/stop` remains `interrupt`
+across all live runtimes (not the daemon's persistent stop flag); it has no busy
+guard. Other control verbs do not acquire a force override.
+
 ## Approvals (docs/17-approval)
 
 The console is one more FACE of the daemon's approval broker — it does not own the
