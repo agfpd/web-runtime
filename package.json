@@ -1,6 +1,6 @@
 {
   "name": "@agfpd/web-runtime",
-  "version": "0.22.7",
+  "version": "0.22.8",
   "description": "Web runtime-router for IAP peers: the owner's browser console (fleet panel + peer chat).",
   "license": "Apache-2.0",
   "repository": {
@@ -33,7 +33,7 @@
     "release": "npm version patch && git push --follow-tags"
   },
   "devDependencies": {
-    "@agfpd/iapeer": "github:agfpd/iapeer#829c2e736a318d343bd7b6b45c0e073026b9e62a",
+    "@agfpd/iapeer": "0.4.165",
     "@types/bun": "latest",
     "typescript": "latest"
   }
