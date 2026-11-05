@@ -1,0 +1,142 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { HistoryStore, TurnStore, type StoredTurn } from '../src/history.ts'
+import { MessageHub, startConsoleServer } from '../src/server.ts'
+
+const tmp = mkdtempSync(join(tmpdir(), 'web-history-pages-'))
+afterAll(() => rmSync(tmp, { recursive: true, force: true }))
+const turn = (i: number): StoredTurn => ({
+  id: `boris:${i}`, peer: 'boris', runtime: 'codex', startedAt: i, endedAt: i + 1,
+  afterId: 0, durationMs: 1, tokens: null,
+  steps: [{ kind: 'inbound', at: i, from: 'doc', fromRuntime: 'claude', body: `reply ${i}` }],
+})
+
+describe('HTTP history pagination', () => {
+  test('more than 1000 messages / 200 turns: every retained row reachable, even without session cutoffs', async () => {
+    const store = new HistoryStore(join(tmp, 'messages'))
+    const turns = new TurnStore(join(tmp, 'turns'))
+    for (let i = 1; i <= 1002; i++) store.append({ id: i, peer: 'boris', ts: new Date(i).toISOString(), text: `m${i}`, dir: 'in' })
+    for (let i = 1; i <= 402; i++) turns.append(turn(i))
+    const srv = startConsoleServer({ port: 0, owner: 'arthur', hub: new MessageHub(), store, turns,
+      env: { IAPEER_ROOT: tmp, IAPEER_TEST_SANDBOX: '1' }, sessionStarts: () => [], send: async () => ({ ok: true }) })
+    try {
+      const get = (path: string) => fetch(`http://127.0.0.1:${srv.port}${path}`).then(r => r.json()) as Promise<any>
+      const first = await get('/api/messages?peer=boris&scope=sessions')
+      expect(first.messages.length).toBe(1000)
+      expect(first.hasOlder).toBe(true) // used to be false when cutoff=null
+      const rest = await get(`/api/messages?peer=boris&limit=1000&before=${first.messages[0].id}`)
+      expect(rest.messages.map((m: any) => m.id)).toEqual([1, 2])
+      expect(rest.hasOlder).toBe(false)
+      const seen: number[] = []
+      let query = '&scope=sessions'
+      for (let page = 0; page < 4; page++) {
+        const body = await get('/api/turns?peer=boris' + query)
+        seen.unshift(...body.turns.map((t: StoredTurn) => t.startedAt))
+        if (!body.hasOlder) break
+        query = '&before=' + body.turns[0].startedAt
+      }
+      expect(seen).toEqual(Array.from({ length: 402 }, (_, i) => i + 1))
+      const empty = await get('/api/turns?peer=boris&before=1')
+      expect(empty).toEqual({ turns: [], hasOlder: false })
+    } finally { srv.stop(true) }
+  })
+
+  test('empty last sessions still advertise earlier agent-only IAP turns', async () => {
+    const turns = new TurnStore(join(tmp, 'old-turns'))
+    turns.append(turn(100))
+    const srv = startConsoleServer({ port: 0, owner: 'arthur', hub: new MessageHub(), turns,
+      env: { IAPEER_ROOT: tmp, IAPEER_TEST_SANDBOX: '1' }, sessionStarts: () => [1000], send: async () => ({ ok: true }) })
+    try {
+      const page = await fetch(`http://127.0.0.1:${srv.port}/api/turns?peer=boris&scope=sessions`).then(r => r.json()) as any
+      expect(page).toEqual({ turns: [], hasOlder: true })
+    } finally { srv.stop(true) }
+  })
+})
+
+// Execute the shipped client functions with controlled network/DOM seams. This
+// verifies state transitions, not a grep of implementation or a browser smoke.
+const html = readFileSync(join(import.meta.dir, '../src/client.html'), 'utf8')
+const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
+function extract(name: string): string {
+  const start = script.search(new RegExp(`(?:async )?function ${name}\\(`))
+  if (start < 0) throw new Error(`missing ${name}`)
+  let depth = 0
+  for (let i = script.indexOf('{', start); i < script.length; i++) {
+    if (script[i] === '{') depth++
+    else if (script[i] === '}') {
+      depth--
+      if (depth === 0) return script.slice(start, i + 1)
+    }
+  }
+  throw new Error(`unbalanced ${name}`)
+}
+
+function client(fetchJson: (url: string) => Promise<any>) {
+  const state = {
+    selected: 'boris', messages: [], msgIds: new Set(), lastMsgId: 0, turns: {},
+    noOlder: {}, noOlderTurns: {}, olderBefore: {}, olderTurnsBefore: {},
+    loadingOlder: {}, historyError: {}, showAll: {},
+  } as any
+  const log = { scrollHeight: 100, scrollTop: 20 }
+  const renderPeers: string[] = []
+  const functions = ['mergeMessages', 'loadPeerTurns', 'hasOlderHistory', 'loadOlder'].map(extract).join('\n')
+  const api = new Function('state', 'fetchJson', '$', 'renderLog', 'liveTurn', functions + '\nreturn { loadOlder, hasOlderHistory };')(
+    state, fetchJson, () => log, () => renderPeers.push(state.selected), () => null,
+  )
+  return { ...api, state, log, renderPeers }
+}
+
+describe('client history pagination', () => {
+  test('agent-only history with no console messages: older turns and incoming IAP are restored', async () => {
+    const urls: string[] = []
+    const c = client(async url => {
+      urls.push(url)
+      return { status: 200, body: { turns: [turn(100)], hasOlder: false } }
+    })
+    c.state.noOlder.boris = true
+    await c.loadOlder()
+    expect(urls).toEqual(['/api/turns?peer=boris&limit=200'])
+    expect(c.state.turns.boris[0].steps[0].body).toBe('reply 100')
+    expect(c.hasOlderHistory('boris')).toBe(false)
+    expect(c.state.showAll.boris).toBe(true)
+  })
+
+  test('prefetch duplicates do not stop pagination; cursors are independent of SSE rows', async () => {
+    const urls: string[] = []
+    const c = client(async url => {
+      urls.push(url)
+      return { status: 200, body: { messages: [{ id: 20, peer: 'boris' }], hasOlder: true } }
+    })
+    c.state.messages = [{ id: 1, peer: 'boris' }, { id: 20, peer: 'boris' }]
+    c.state.msgIds = new Set([1, 20])
+    c.state.olderBefore.boris = 30
+    c.state.noOlderTurns.boris = true
+    await c.loadOlder()
+    expect(urls[0]).toContain('before=30')
+    expect(c.state.olderBefore.boris).toBe(20)
+    expect(c.state.noOlder.boris).toBe(false)
+    await c.loadOlder()
+    expect(urls[1]).toContain('before=20')
+  })
+
+  test('failures remain retryable, and an in-flight peer switch never re-renders the wrong chat', async () => {
+    let fail = true
+    const c = client(async () => {
+      if (fail) throw new Error('offline')
+      c.state.selected = 'linus'
+      return { status: 200, body: { messages: [], hasOlder: false } }
+    })
+    c.state.noOlderTurns.boris = true
+    await c.loadOlder()
+    expect(c.state.historyError.boris).toBe(true)
+    expect(c.state.loadingOlder.boris).toBe(false)
+    expect(c.state.noOlder.boris).toBeUndefined()
+    fail = false
+    c.renderPeers.length = 0
+    await c.loadOlder()
+    expect(c.renderPeers).toEqual([])
+    expect(c.state.noOlder.boris).toBe(true)
+  })
+})

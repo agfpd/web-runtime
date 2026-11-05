@@ -534,12 +534,15 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             messages,
             sessionStarts: starts,
             cutoff,
-            hasOlder: cutoff !== null && all.length > messages.length,
+            hasOlder: opts.store.query({ peer: peerParam, limit: 1,
+              ...(messages.length ? { before: messages[0]!.id } : {}) }).length > 0,
           })
         }
         if (opts.store) {
           const messages = opts.store.query({ ...(peerParam ? { peer: peerParam } : {}), limit, ...(before !== undefined ? { before } : {}) })
-          return json(200, { messages })
+          const olderBefore = messages[0]?.id ?? before
+          const hasOlder = messages.length > 0 && opts.store.query({ peer: peerParam, limit: 1, before: olderBefore }).length > 0
+          return json(200, { messages, hasOlder })
         }
         let messages = opts.hub.list()
         if (peerParam) messages = messages.filter(m => m.peer === peerParam)
@@ -576,12 +579,15 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
         const peer = url.searchParams.get('peer')?.trim().toLowerCase() ?? ''
         if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
-        if (!opts.turns) return json(200, { turns: [] })
+        if (!opts.turns) return json(200, { turns: [], hasOlder: false })
         // Ходы живут по тем же правилам, что и сообщения: сессионный вид отдаёт
         // только последние две сессии — иначе лента и её блоки разъезжались бы.
         const scope = url.searchParams.get('scope')
+        const beforeRaw = Number(url.searchParams.get('before') ?? '')
+        const before = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined
+        const limit = Number(url.searchParams.get('limit') ?? '') || 200
         let since: number | undefined
-        if (scope === 'sessions') {
+        if (scope === 'sessions' && before === undefined) {
           const starts = (opts.sessionStarts ?? recentSessionStarts)(peer, 2, env)
           if (starts.length) since = starts[starts.length - 1]
         }
@@ -590,9 +596,12 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         // лежащие никуда не делись и попадают в сессионный вид — чистим на чтении,
         // чтобы владелец не видел своё сообщение дважды и в истории.
         const turns = opts.turns
-          .query({ peer, ...(since !== undefined ? { since } : {}) })
+          .query({ peer, limit, ...(since !== undefined ? { since } : {}), ...(before !== undefined ? { before } : {}) })
           .map(t => (isOwnConsoleEnvelope(t.inbound, opts.owner) ? { ...t, inbound: undefined } : t))
-        return json(200, { turns })
+        const olderBefore = turns[0]?.startedAt ?? before
+        const hasOlder = (turns.length > 0 || since !== undefined) && opts.turns.query({ peer, limit: 1,
+          ...(olderBefore !== undefined ? { before: olderBefore } : {}) }).length > 0
+        return json(200, { turns, hasOlder })
       }
 
       // ── activity: per-peer live stream + panel summary (веха 2) ─────────────

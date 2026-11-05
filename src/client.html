@@ -670,7 +670,11 @@ const state = {
   commands: { control: [], aliases: [] }, // for the selected peer
   historyLoaded: Object.create(null),     // peer -> true once fetched
   noOlder: Object.create(null),           // peer -> true when history exhausted
-  loadingOlder: false,
+  noOlderTurns: Object.create(null),
+  olderBefore: Object.create(null),       // independent cursors, never derived from SSE/prefetch
+  olderTurnsBefore: Object.create(null),
+  loadingOlder: Object.create(null),      // per-peer: switching chat cannot strand a request
+  historyError: Object.create(null),
   slashIndex: 0,
   activitySummary: Object.create(null),   // peer -> {busy, tool, label, since}
   lastMsgId: 0,                           // newest message id seen (SSE replay anchor)
@@ -1029,7 +1033,8 @@ async function loadPeerHistory(peer) {
   // из общего префетча loadRecent и из живого SSE — вид обязан держать контракт
   // независимо от происхождения данных (иначе старое протекает мимо фильтра).
   state.cutoff[peer] = typeof body.cutoff === 'number' ? body.cutoff : null;
-  if (!body.hasOlder) state.noOlder[peer] = true;
+  state.noOlder[peer] = body.hasOlder === false;
+  state.olderBefore[peer] = body.messages[0]?.id;
   mergeMessages(body.messages);
   await loadPeerTurns(peer);
   state.historyLoaded[peer] = true;
@@ -1039,9 +1044,13 @@ async function loadPeerHistory(peer) {
 // История ХОДОВ (правка владельца): завершённые блоки работы приходят с сервера —
 // он их собирает и хранит, поэтому лента с блоками восстанавливается после Cmd+R,
 // а не живёт только в пределах вкладки.
-async function loadPeerTurns(peer) {
-  const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + '&scope=sessions');
-  if (status !== 200 || !Array.isArray(body.turns)) return;
+async function loadPeerTurns(peer, older) {
+  const before = state.olderTurnsBefore[peer];
+  const query = older ? '&limit=200' + (before === undefined ? '' : '&before=' + before) : '&scope=sessions';
+  const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + query);
+  if (status !== 200 || !Array.isArray(body.turns)) return false;
+  state.noOlderTurns[peer] = body.hasOlder === false || (older && !body.turns.length);
+  if (body.turns.length) state.olderTurnsBefore[peer] = body.turns[0].startedAt;
   const live = liveTurn(peer);
   const restored = body.turns.map(t => ({
     key: t.id, seq: 0, peer: t.peer, runtime: t.runtime || '',
@@ -1054,24 +1063,46 @@ async function loadPeerTurns(peer) {
   // Живой ход (из SSE-replay) не трогаем — он ещё не записан на диск. Ключи живого
   // и durable — ОДНО пространство id (turnId = id записи): ход, успевший кончиться
   // и записаться, приходит в restored под тем же ключом — durable-истина побеждает.
-  state.turns[peer] = live && !restored.some(r => r.key === live.key) ? [...restored, live] : restored;
+  const merged = new Map((older ? state.turns[peer] || [] : []).map(t => [t.key, t]));
+  for (const t of restored) merged.set(t.key, t);
+  if (live && !merged.has(live.key)) merged.set(live.key, live);
+  state.turns[peer] = [...merged.values()].sort((a, b) => a.startedAt - b.startedAt);
+  return true;
+}
+
+function hasOlderHistory(peer) {
+  return !state.noOlder[peer] || !state.noOlderTurns[peer];
 }
 
 async function loadOlder() {
   const peer = state.selected;
-  if (!peer || state.noOlder[peer]) return;
-  state.showAll[peer] = true; // догрузка раннего подразумевает снятую границу
-  const mine = state.messages.filter(m => m.peer === peer);
-  if (!mine.length) return;
-  const before = mine[0].id;
-  const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&limit=1000&before=' + before);
-  if (status !== 200 || !Array.isArray(body.messages)) return;
-  if (body.messages.length < 1000) state.noOlder[peer] = true;
+  if (!peer || state.loadingOlder[peer]) return;
+  state.loadingOlder[peer] = true;
+  state.showAll[peer] = true;
+  state.historyError[peer] = false;
   const log = $('log');
   const keepFrom = log.scrollHeight - log.scrollTop;
-  if (!mergeMessages(body.messages)) { state.noOlder[peer] = true; return; }
-  renderLog(true);
-  log.scrollTop = log.scrollHeight - keepFrom; // keep the viewport anchored
+  try {
+    if (!state.noOlder[peer]) {
+      const before = state.olderBefore[peer];
+      const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&limit=1000' +
+        (before === undefined ? '' : '&before=' + before));
+      if (status === 200 && Array.isArray(body.messages)) {
+        state.noOlder[peer] = body.hasOlder === false || !body.messages.length;
+        if (body.messages.length) state.olderBefore[peer] = body.messages[0].id;
+        mergeMessages(body.messages); // already-prefetched rows still advance the cursor
+      } else state.historyError[peer] = true;
+    }
+    if (!state.noOlderTurns[peer] && !await loadPeerTurns(peer, true)) state.historyError[peer] = true;
+  } catch {
+    state.historyError[peer] = true;
+  } finally {
+    state.loadingOlder[peer] = false;
+    if (state.selected === peer) {
+      renderLog(true);
+      log.scrollTop = log.scrollHeight - keepFrom;
+    }
+  }
 }
 
 function fmtTs(iso) {
@@ -1165,8 +1196,8 @@ function renderLog(keepScroll) {
   const hiddenByCutoff = all.length - rows.length;
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
-  const older = !state.showAll[sel] && (hiddenByCutoff > 0 || !state.noOlder[sel])
-    ? '<button id="older">show earlier</button>' : '';
+  const older = ((!state.showAll[sel] && hiddenByCutoff > 0) || hasOlderHistory(sel))
+    ? '<button id="older">' + (state.historyError[sel] ? 'could not load earlier history · retry' : 'show earlier') + '</button>' : '';
   // Лента = сообщения И блоки ходов в одной хронологии (правка владельца п.4):
   // ход стоит на СВОЁМ месте — сразу за сообщением, на которое отвечает (afterId),
   // и остаётся там навсегда; завершённые ходы не исчезают и не срываются вниз.
@@ -1200,8 +1231,6 @@ function renderLog(keepScroll) {
     // Раскрыть раннее = снять границу вида для этого пира + догрузить с диска то,
     // чего ещё нет локально. Ничего не удалялось — старое просто было за границей.
     olderBtn.addEventListener('click', () => {
-      state.showAll[sel] = true;
-      renderLog(true);
       loadOlder();
     });
   }
@@ -2130,11 +2159,10 @@ $('log').addEventListener('click', e => {
 // Автодогрузка старших страниц при скролле к верху — только когда владелец УЖЕ
 // раскрыл раннее; иначе сессионная граница держится (не подтягиваем молча).
 $('log').addEventListener('scroll', () => {
-  if (!state.selected || state.loadingOlder || state.noOlder[state.selected]) return;
+  if (!state.selected || state.loadingOlder[state.selected] || !hasOlderHistory(state.selected) || state.historyError[state.selected]) return;
   if (!state.showAll[state.selected]) return;
   if ($('log').scrollTop < 80) {
-    state.loadingOlder = true;
-    loadOlder().finally(() => { state.loadingOlder = false; });
+    loadOlder();
   }
 });
 $('input').addEventListener('input', () => { autosize(); renderSlashMenu(); updateSendState(); });

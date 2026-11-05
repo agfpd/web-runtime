@@ -263,6 +263,8 @@ export interface TurnQuery {
   peer?: string
   /** Отдавать только ходы, начавшиеся не раньше этого момента (сессионный вид). */
   since?: number
+  /** Scroll-up cursor: turns strictly earlier than this start time. */
+  before?: number
   limit?: number
 }
 
@@ -316,7 +318,8 @@ export class TurnStore {
   query(q: TurnQuery = {}): StoredTurn[] {
     const limit = Math.max(1, Math.min(500, q.limit ?? 200))
     return this.turns
-      .filter(t => (q.peer === undefined || t.peer === q.peer) && (q.since === undefined || t.startedAt >= q.since))
+      .filter(t => (q.peer === undefined || t.peer === q.peer) && (q.since === undefined || t.startedAt >= q.since)
+        && (q.before === undefined || t.startedAt < q.before))
       .slice(-limit)
   }
 
