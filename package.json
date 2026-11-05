@@ -32,5 +32,8 @@
   "devDependencies": {
     "@types/bun": "latest",
     "typescript": "latest"
+  },
+  "dependencies": {
+    "@agfpd/iapeer": "github:agfpd/iapeer#95a08490f8f868ce39c0f89413e1ca75fb63ee24"
   }
 }

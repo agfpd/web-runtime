@@ -40,8 +40,7 @@ import {
   BIND_HOST,
 } from './constants.ts'
 import { selfInstall } from './selfInstall.ts'
-import { runSelfConfig, parsePort } from './selfConfig.ts'
-import { writeJsonAtomic } from './fsAtomic.ts'
+import { runSelfConfig, parsePort, patchWebInterface } from './selfConfig.ts'
 import { extractIapEnvelopes, parseIapEnvelope, isIntelligence, type IapEnvelope, type Intelligence } from './envelope.ts'
 import { frameConsoleInbound, iapDeliveryFailureVerdict, iapEnv, runIapSendCommand } from './iapSend.ts'
 import { ActivityEngine } from './activity.ts'
@@ -249,26 +248,6 @@ function ensureCurrentProfile(cwd = process.cwd()): PeerProfile {
 
 function ensureScaffold(cwd = process.cwd()): void {
   mkdirSync(join(cwd, IAPEER_DIR, 'runtimes', RUNTIME), { recursive: true, mode: 0o700 })
-}
-
-/** Set interfaces.web on the LOCAL profile, preserving every other field (RAW
- *  read-merge-write so the foundation-provisioned identity round-trips untouched). */
-function setWebInterface(cwd: string, patch: WebInterface): Record<string, unknown> {
-  const path = peerProfilePath(cwd)
-  const raw = (readJsonFile<Record<string, unknown>>(path) ?? {}) as Record<string, unknown>
-  const interfaces =
-    raw.interfaces && typeof raw.interfaces === 'object' && !Array.isArray(raw.interfaces)
-      ? { ...(raw.interfaces as Record<string, unknown>) }
-      : {}
-  const web =
-    (interfaces as { web?: unknown }).web && typeof (interfaces as { web?: unknown }).web === 'object'
-      ? { ...((interfaces as { web: Record<string, unknown> }).web) }
-      : {}
-  if (patch.port !== undefined) web.port = patch.port
-  ;(interfaces as Record<string, unknown>).web = web
-  const merged = { ...raw, interfaces }
-  writeJsonAtomic(path, merged)
-  return merged
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -572,7 +551,7 @@ async function interfaceCommand(args: string[]): Promise<void> {
   }
   const port = parsePort(portRaw)
   ensureCurrentProfile() // assert the profile exists before patching
-  const merged = setWebInterface(process.cwd(), { port })
+  const merged = patchWebInterface(process.cwd(), port)
   process.stdout.write(`${peerProfilePath(process.cwd())}\n`)
   printJson(merged)
 }

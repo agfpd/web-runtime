@@ -29,10 +29,9 @@
 // the hook is still `configured` (a no-op that confirms state); the runtime then
 // listens on the default port (constants.DEFAULT_PORT).
 
-import { existsSync, readFileSync } from 'fs'
 import { basename, join } from 'path'
+import { patchPeerProfile } from '@agfpd/iapeer/peer-profile'
 import { IAPEER_DIR, NAME_RE, PEER_PROFILE_FILE } from './constants.ts'
-import { writeJsonAtomic } from './fsAtomic.ts'
 
 export interface SelfConfigOptions {
   env?: NodeJS.ProcessEnv
@@ -77,25 +76,35 @@ function peerProfilePath(cwd: string): string {
   return join(cwd, IAPEER_DIR, PEER_PROFILE_FILE)
 }
 
-/** Read the peer profile as a RAW object (no typed coercion) so every foundation-
- *  provisioned field — especially `intelligence` — round-trips untouched. Returns {}
- *  when the file is absent or malformed (nothing to preserve in the malformed case). */
-function readRawProfile(path: string): Record<string, unknown> {
-  if (!existsSync(path)) return {}
-  try {
-    const raw = JSON.parse(readFileSync(path, 'utf8'))
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>
-  } catch {
-    // malformed → start clean (nothing valid to preserve)
-  }
-  return {}
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * The ONLY peer-profile writer of this package (self-config hook + `interface` CLI).
+ * Goes through the core's cooperative patch API: read-modify-write happens inside the
+ * shared <cwd>/.iapeer/.peer-profile.lock on the LATEST bytes, touching only our own
+ * field `interfaces.web.port` (no stale snapshot spread — concurrent writers' fields
+ * survive). Malformed profile / lock timeout → throws, nothing written (fail-closed).
+ * An unchanged profile is not rewritten. Returns the profile as it now stands.
+ */
+export function patchWebInterface(cwd: string, port: number | undefined): Record<string, unknown> {
+  let snapshot: Record<string, unknown> = {}
+  patchPeerProfile(cwd, raw => {
+    if (!isObject(raw.interfaces)) raw.interfaces = {}
+    const interfaces = raw.interfaces as Record<string, unknown>
+    if (!isObject(interfaces.web)) interfaces.web = {}
+    // Only set port when provided — never blank out a value the operator set earlier.
+    if (port !== undefined) (interfaces.web as Record<string, unknown>).port = port
+    snapshot = structuredClone(raw)
+  })
+  return snapshot
 }
 
 /**
  * Configure runtime state for ONE web peer (idempotent). Merges this owner's console
  * binding (port, from env) into <cwd>/.iapeer/peer-profile.json `interfaces.web`,
  * PRESERVING every other field — most importantly the foundation-provisioned
- * `intelligence` (natural). Atomic tmp+rename. Returns what was configured.
+ * `intelligence` (natural). Locked patch via the core API (see patchWebInterface). Returns what was configured.
  */
 export function runSelfConfig(opts: SelfConfigOptions = {}): SelfConfigOutcome {
   const env = opts.env ?? process.env
@@ -103,31 +112,11 @@ export function runSelfConfig(opts: SelfConfigOptions = {}): SelfConfigOutcome {
   const personality = resolvePersonality(env, cwd)
   const profilePath = peerProfilePath(cwd)
 
-  const profile = readRawProfile(profilePath)
-
   // Operator-supplied console binding (env, forwarded by the foundation).
   const portRaw = trimmed(env.WEB_RUNTIME_PORT)
   const port = portRaw === undefined ? undefined : parsePort(portRaw)
 
-  // Merge interfaces.web (preserve any existing web fields). Only set port when
-  // provided — never blank out a value the operator set earlier.
-  const interfaces =
-    profile.interfaces && typeof profile.interfaces === 'object' && !Array.isArray(profile.interfaces)
-      ? { ...(profile.interfaces as Record<string, unknown>) }
-      : {}
-  const web =
-    (interfaces as { web?: unknown }).web && typeof (interfaces as { web?: unknown }).web === 'object'
-      ? { ...((interfaces as { web: Record<string, unknown> }).web) }
-      : {}
-  if (port !== undefined) web.port = port
-  ;(interfaces as Record<string, unknown>).web = web
-
-  // Identity stays the foundation's domain — spread the raw profile FIRST so every
-  // provisioned field (intelligence=natural, personality, runtimes, description, and
-  // any unknown adjacent-contract fields) is preserved; only `interfaces` is replaced.
-  const merged: Record<string, unknown> = { ...profile, interfaces }
-
-  writeJsonAtomic(profilePath, merged)
+  patchWebInterface(cwd, port)
 
   return { personality, profilePath, ...(port !== undefined ? { port } : {}) }
 }
