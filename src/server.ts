@@ -547,7 +547,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         let messages = opts.hub.list()
         if (peerParam) messages = messages.filter(m => m.peer === peerParam)
         if (before !== undefined) messages = messages.filter(m => m.id < before)
-        return json(200, { messages: messages.slice(-Math.max(1, Math.min(1000, limit))) })
+        const page = messages.slice(-Math.max(1, Math.min(1000, limit)))
+        return json(200, { messages: page, hasOlder: messages.length > page.length })
       }
 
       if (path === '/api/stream') {
@@ -585,6 +586,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const scope = url.searchParams.get('scope')
         const beforeRaw = Number(url.searchParams.get('before') ?? '')
         const before = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined
+        const beforeId = url.searchParams.get('beforeId') ?? undefined
         const limit = Number(url.searchParams.get('limit') ?? '') || 200
         let since: number | undefined
         if (scope === 'sessions' && before === undefined) {
@@ -596,11 +598,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         // лежащие никуда не делись и попадают в сессионный вид — чистим на чтении,
         // чтобы владелец не видел своё сообщение дважды и в истории.
         const turns = opts.turns
-          .query({ peer, limit, ...(since !== undefined ? { since } : {}), ...(before !== undefined ? { before } : {}) })
+          .query({ peer, limit, ...(since !== undefined ? { since } : {}), ...(before !== undefined ? { before, beforeId } : {}) })
           .map(t => (isOwnConsoleEnvelope(t.inbound, opts.owner) ? { ...t, inbound: undefined } : t))
         const olderBefore = turns[0]?.startedAt ?? before
         const hasOlder = (turns.length > 0 || since !== undefined) && opts.turns.query({ peer, limit: 1,
-          ...(olderBefore !== undefined ? { before: olderBefore } : {}) }).length > 0
+          ...(olderBefore !== undefined ? { before: olderBefore, beforeId: turns[0]?.id ?? beforeId } : {}) }).length > 0
         return json(200, { turns, hasOlder })
       }
 

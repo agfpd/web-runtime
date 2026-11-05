@@ -244,7 +244,8 @@
      flex-shrink:1 — при переполнении они СЖИМАЮТСЯ вместо прокрутки, ранние
      сообщения схлопываются и до них не долистать. Дети потока не сжимаются. */
   #log > * { flex-shrink: 0; }
-  #older { align-self: center; background: var(--chip-bg); color: var(--tint); border: none; border-radius: 12px; padding: 5px 14px; cursor: pointer; font-size: 13px; display: none; min-height: 32px; }
+  #older, #retryHistory { align-self: center; background: var(--chip-bg); color: var(--tint); border: none; border-radius: 12px; padding: 5px 14px; cursor: pointer; font-size: 13px; min-height: 32px; }
+  #older { display: none; }
   .msg { max-width: 72ch; width: fit-content; padding: 8px 12px; border-radius: 16px; word-break: break-word; }
   /* rich-рендер тел (markdown), санитизированный — см. renderMarkdown */
   .md > p { margin: 0; }
@@ -669,10 +670,13 @@ const state = {
   pendingFiles: [],             // File[] queued in the composer
   commands: { control: [], aliases: [] }, // for the selected peer
   historyLoaded: Object.create(null),     // peer -> true once fetched
+  historyLoading: Object.create(null),
+  historyLoadError: Object.create(null),
   noOlder: Object.create(null),           // peer -> true when history exhausted
   noOlderTurns: Object.create(null),
   olderBefore: Object.create(null),       // independent cursors, never derived from SSE/prefetch
   olderTurnsBefore: Object.create(null),
+  olderTurnsBeforeId: Object.create(null),
   loadingOlder: Object.create(null),      // per-peer: switching chat cannot strand a request
   historyError: Object.create(null),
   slashIndex: 0,
@@ -1016,17 +1020,25 @@ function mergeMessages(list) {
 }
 
 async function loadRecent() {
+  try {
   const { status, body } = await fetchJson('/api/messages?limit=300');
   if (status !== 200 || !Array.isArray(body.messages)) return;
   mergeMessages(body.messages);
+  } catch {
+    // Optional prefetch must not prevent SSE connections or per-peer history retry.
+  }
 }
 
 // Дефолтный вид чата (правка владельца): последняя + предпоследняя сессия пира —
 // «аналог сессии в TUI». Границы вычисляет сервер по транскриптам агента. Старое
 // НЕ удалено: durable-стор цел, доступ — кнопкой «load older» (скролл вверх).
 async function loadPeerHistory(peer) {
+  if (state.historyLoading[peer]) return;
+  state.historyLoading[peer] = true;
+  state.historyLoadError[peer] = false;
+  try {
   const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions');
-  if (status !== 200 || !Array.isArray(body.messages)) return;
+  if (status !== 200 || !Array.isArray(body.messages)) throw new Error('history unavailable');
   state.sessionStarts[peer] = Array.isArray(body.sessionStarts) ? body.sessionStarts : [];
   // Граница вида — сервер посчитал её по транскриптам агента. renderLog применяет
   // её САМ ко всему state.messages: сообщения попадают туда не только отсюда, но и
@@ -1036,9 +1048,14 @@ async function loadPeerHistory(peer) {
   state.noOlder[peer] = body.hasOlder === false;
   state.olderBefore[peer] = body.messages[0]?.id;
   mergeMessages(body.messages);
-  await loadPeerTurns(peer);
+  if (!await loadPeerTurns(peer)) throw new Error('turn history unavailable');
   state.historyLoaded[peer] = true;
-  if (state.selected === peer) renderLog();
+  } catch {
+    state.historyLoadError[peer] = true;
+  } finally {
+    state.historyLoading[peer] = false;
+    if (state.selected === peer) renderLog();
+  }
 }
 
 // История ХОДОВ (правка владельца): завершённые блоки работы приходят с сервера —
@@ -1046,11 +1063,15 @@ async function loadPeerHistory(peer) {
 // а не живёт только в пределах вкладки.
 async function loadPeerTurns(peer, older) {
   const before = state.olderTurnsBefore[peer];
-  const query = older ? '&limit=200' + (before === undefined ? '' : '&before=' + before) : '&scope=sessions';
+  const query = older ? '&limit=200' + (before === undefined ? '' : '&before=' + before +
+    '&beforeId=' + encodeURIComponent(state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions';
   const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + query);
   if (status !== 200 || !Array.isArray(body.turns)) return false;
   state.noOlderTurns[peer] = body.hasOlder === false || (older && !body.turns.length);
-  if (body.turns.length) state.olderTurnsBefore[peer] = body.turns[0].startedAt;
+  if (body.turns.length) {
+    state.olderTurnsBefore[peer] = body.turns[0].startedAt;
+    state.olderTurnsBeforeId[peer] = body.turns[0].id;
+  }
   const live = liveTurn(peer);
   const restored = body.turns.map(t => ({
     key: t.id, seq: 0, peer: t.peer, runtime: t.runtime || '',
@@ -1187,7 +1208,14 @@ function renderLog(keepScroll) {
   if (!sel) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
   // Пока границы сессии не знаем — не рисуем ничего: иначе на миг протекло бы
   // раннее из общего префетча (ровно та утечка, что чиним). Запрос локальный, мс.
-  if (!state.historyLoaded[sel]) { log.innerHTML = '<div class="sysnote">loading…</div>'; return; }
+  if (!state.historyLoaded[sel]) {
+    log.innerHTML = state.historyLoadError[sel]
+      ? '<button id="retryHistory">could not load history · retry</button>'
+      : '<div class="sysnote">loading…</div>';
+    const retry = document.getElementById('retryHistory');
+    if (retry) retry.addEventListener('click', () => { loadPeerHistory(sel); renderLog(true); });
+    return;
+  }
   // Границу вида применяет САМ вид — ко всему, что лежит в state.messages, откуда
   // бы оно ни пришло (сессионный запрос, общий префетч loadRecent, живой SSE).
   const all = state.messages.filter(m => m.peer === sel);

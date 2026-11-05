@@ -30,8 +30,9 @@ browser one more runtime of the owner's single identity:
   to the loopback port. Nothing in this package is ever exposed directly.
 - Every local request is treated as the owner (same trust class as the daemon's own
   tokenless loopback surface). The perimeter auth lives at the tunnel edge.
-- No secrets are stored: the optional daemon bearer (`IAPEER_BEARER_TOKEN`) is read
-  from the environment; there are no tokens of our own.
+- The optional daemon bearer (`IAPEER_BEARER_TOKEN`) is read from the environment.
+  Web Push generates a local VAPID private key and stores subscriptions under the
+  runtime's private state directory (0600 files); protect this state in backups.
 
 ## Install
 
@@ -76,7 +77,15 @@ web-runtime doctor [--json]
 
 ## Current bounds
 
-- Approvals surface, PWA — future phases.
+- Approvals and runtime notices are available in the console. The installable PWA
+  supports Web Push for replies, approvals and notices where the browser permits it;
+  notification permission is requested by the owner's action, not automatically.
+- History is bounded: the server retains up to 5000 messages and 2000 completed
+  turns in memory. The default view shows the latest two sessions; **show earlier**
+  and scroll-up pagination expose the rest of that retained history, including
+  agent-to-agent IAP turns. This is not an unlimited archive.
+- Claude, Codex and OpenCode activity is supported; OpenCode journal paths come
+  from the daemon's Fleet snapshot, not a guessed directory layout.
 
 ## Docs
 

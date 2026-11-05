@@ -9,6 +9,7 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/meta` | GET | `{ owner, runtime, version, daemon: { version, fleet } }` |
 | `/api/health` | GET | fleet discovery verdict (`{ ok, fleet: { base, version } \| null }`) |
 | `/api/messages` | GET | durable history; `?peer=&limit=&before=<id>` (scroll-up pagination) |
+| `/api/turns` | GET | completed turns; `?peer=&limit=&before=<startedAt>&beforeId=<id>` |
 | `/api/stream` | GET | SSE: every recorded message as `event: message` |
 | `/api/send` | POST | JSON `{ peer, message, topic? }` **or** multipart (`peer`, `message`, `topic?`, `files`×N) → deliver from the owner's web identity; slash commands intercepted (below) |
 | `/api/file/<msgId>/<idx>` | GET | download a RECORDED attachment; `?download=1` forces attachment disposition |
@@ -24,6 +25,26 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/approvals/<id>/(approve\|deny)` | POST | `{reason?}` → the owner's decision, stamped with the console as approver |
 | `/api/fleet/snapshot` | GET | pass-through of daemon `GET /fleet/v1/snapshot` |
 | `/api/fleet/events` | GET | SSE pass-through of daemon `GET /fleet/v1/events?replay=N` |
+| `/api/notices` | GET | daemon runtime notices for the owner |
+| `/api/push/key` | GET | Web Push public key (never the private key) |
+| `/api/push/subscribe` | POST | save a browser push subscription |
+| `/api/push/unsubscribe` | POST | remove a browser push subscription |
+
+## History pagination
+
+`/api/messages` returns `{messages, hasOlder}` and `/api/turns` returns
+`{turns, hasOlder}`, oldest first. `scope=sessions&peer=<peer>` restricts the initial
+view to the latest two sessions; an empty session view may still have older rows.
+Follow `hasOlder`, not the page length or whether a page added new client rows:
+SSE or prefetch may already have delivered some of them.
+
+For messages, request the next page with `before=<first message id>` (exclusive).
+For turns, send **both** `before=<first turn startedAt>` and URL-encoded
+`beforeId=<first turn id>`; the ID breaks ties between simultaneous starts.
+Without `beforeId`, `before` retains its strictly-earlier timestamp meaning.
+Message pages cap at 1000 rows, turn pages at 500 (default 200); their cursors and
+exhaustion flags are independent. Dropping `scope=sessions` with no cursor loads
+the newest unrestricted page, useful when the session view was empty.
 
 Owner recovery controls override the daemon's busy-turn guard: `new` is sent with
 `force:true`, including from the slash-command surface. `/stop` remains `interrupt`

@@ -40,6 +40,7 @@ foundation.
 | `WEB_RUNTIME_VOICE_ENDPOINT` | voice provider override (else `voice-provider.json`) | discovery |
 | `WEB_RUNTIME_VOICE_TIMEOUT_MS` | voice provider request timeout | `60000` |
 | `WEB_RUNTIME_TTS_LIMIT` | max chars for sync TTS | `2000` |
+| `WEB_RUNTIME_PUSH_SUBJECT` | VAPID contact URI for newly generated Web Push keys | built-in package contact |
 | `IAPEER_BEARER_TOKEN` | daemon bearer, forwarded on fleet requests | — |
 | `IAPEER_ROOT` | iapeer root override | `~/.iapeer` |
 | `IAPEER_BIN_DIR` | self-install bin dir override | `~/.local/bin` |
@@ -49,8 +50,16 @@ foundation.
 | Path | What |
 |---|---|
 | `history/messages.jsonl` (+`.1`) | durable chat history (rotated append log) |
+| `history/turns.jsonl` (+`.1`) | completed activity/IAP turns (rotated append log) |
 | `inbox/YYYY-MM/` | files uploaded from the browser (attachment sources) |
 | `settings.json` | per-peer console settings (`/activity` toggle) |
+| `vapid.json` | generated Web Push key pair, including the private key (0600) |
+| `push-subscriptions.jsonl` (+`.1`) | browser subscription endpoints and encryption material (0600) |
+
+The history query window is bounded to the latest 5000 messages and 2000 turns
+across peers. Messages rotate at 32 MiB and turns at 64 MiB (one previous file is
+kept). Pagination traverses the retained query window, not every byte in rotated
+files. Removing or changing VAPID keys can invalidate existing push subscriptions.
 
 ## interfaces.web
 

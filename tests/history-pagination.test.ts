@@ -14,6 +14,39 @@ const turn = (i: number): StoredTurn => ({
 })
 
 describe('HTTP history pagination', () => {
+  test('in-memory fallback exposes exhaustion instead of infinite earlier requests', async () => {
+    const hub = new MessageHub()
+    for (let i = 1; i <= 3; i++) hub.record({ peer: 'boris', ts: new Date(i).toISOString(), text: `m${i}`, dir: 'in' })
+    const srv = startConsoleServer({ port: 0, owner: 'arthur', hub,
+      env: { IAPEER_ROOT: tmp, IAPEER_TEST_SANDBOX: '1' }, send: async () => ({ ok: true }) })
+    try {
+      const get = (query: string) => fetch(`http://127.0.0.1:${srv.port}/api/messages?peer=boris${query}`).then(r => r.json()) as Promise<any>
+      expect((await get('&limit=2')).hasOlder).toBe(true)
+      const last = await get('&before=2')
+      expect(last.messages.map((m: any) => m.id)).toEqual([1])
+      expect(last.hasOlder).toBe(false)
+    } finally { srv.stop(true) }
+  })
+  test('out-of-order completion and equal timestamps lose no rows at page boundaries', async () => {
+    const turns = new TurnStore(join(tmp, 'tied-turns'))
+    // Completion order is not start order; multiple runtime endpoints can overlap.
+    for (let i = 402; i >= 1; i--) turns.append({ ...turn(i), startedAt: 100,
+      id: `boris:${String(i).padStart(4, '0')}` })
+    const srv = startConsoleServer({ port: 0, owner: 'arthur', hub: new MessageHub(), turns,
+      env: { IAPEER_ROOT: tmp, IAPEER_TEST_SANDBOX: '1' }, sessionStarts: () => [], send: async () => ({ ok: true }) })
+    try {
+      const seen: string[] = []
+      let query = ''
+      for (let page = 0; page < 4; page++) {
+        const body = await fetch(`http://127.0.0.1:${srv.port}/api/turns?peer=boris${query}`).then(r => r.json()) as any
+        seen.unshift(...body.turns.map((t: StoredTurn) => t.id))
+        if (!body.hasOlder) break
+        const oldest = body.turns[0]
+        query = `&before=${oldest.startedAt}&beforeId=${encodeURIComponent(oldest.id)}`
+      }
+      expect(seen).toEqual(Array.from({ length: 402 }, (_, i) => `boris:${String(i + 1).padStart(4, '0')}`))
+    } finally { srv.stop(true) }
+  })
   test('more than 1000 messages / 200 turns: every retained row reachable, even without session cutoffs', async () => {
     const store = new HistoryStore(join(tmp, 'messages'))
     const turns = new TurnStore(join(tmp, 'turns'))
@@ -77,18 +110,51 @@ function client(fetchJson: (url: string) => Promise<any>) {
   const state = {
     selected: 'boris', messages: [], msgIds: new Set(), lastMsgId: 0, turns: {},
     noOlder: {}, noOlderTurns: {}, olderBefore: {}, olderTurnsBefore: {},
-    loadingOlder: {}, historyError: {}, showAll: {},
+    olderTurnsBeforeId: {}, loadingOlder: {}, historyError: {}, showAll: {},
+    historyLoaded: {}, historyLoading: {}, historyLoadError: {}, sessionStarts: {}, cutoff: {},
   } as any
   const log = { scrollHeight: 100, scrollTop: 20 }
   const renderPeers: string[] = []
-  const functions = ['mergeMessages', 'loadPeerTurns', 'hasOlderHistory', 'loadOlder'].map(extract).join('\n')
-  const api = new Function('state', 'fetchJson', '$', 'renderLog', 'liveTurn', functions + '\nreturn { loadOlder, hasOlderHistory };')(
+  const functions = ['mergeMessages', 'loadRecent', 'loadPeerHistory', 'loadPeerTurns', 'hasOlderHistory', 'loadOlder'].map(extract).join('\n')
+  const api = new Function('state', 'fetchJson', '$', 'renderLog', 'liveTurn', functions + '\nreturn { loadRecent, loadPeerHistory, loadOlder, hasOlderHistory };')(
     state, fetchJson, () => log, () => renderPeers.push(state.selected), () => null,
   )
   return { ...api, state, log, renderPeers }
 }
 
 describe('client history pagination', () => {
+  test('turn requests carry the timestamp tie-breaker from the previous page', async () => {
+    const urls: string[] = []
+    const c = client(async url => {
+      urls.push(url)
+      return { status: 200, body: { turns: [turn(100)], hasOlder: true } }
+    })
+    c.state.noOlder.boris = true
+    await c.loadOlder()
+    await c.loadOlder()
+    expect(urls[1]).toContain('&before=100&beforeId=boris%3A100')
+  })
+  test('failed optional prefetch resolves so stream bootstrap can continue', async () => {
+    const c = client(async () => { throw new Error('offline') })
+    let continued = false
+    await c.loadRecent().then(() => { continued = true })
+    expect(continued).toBe(true)
+  })
+  test('initial message/turn failure is retryable rather than an eternal loading view', async () => {
+    let fail = true
+    const c = client(async url => {
+      if (fail && url.includes('/api/turns')) throw new Error('offline')
+      return { status: 200, body: { messages: [], turns: [], hasOlder: false } }
+    })
+    await c.loadPeerHistory('boris')
+    expect(c.state.historyLoadError.boris).toBe(true)
+    expect(c.state.historyLoading.boris).toBe(false)
+    expect(c.state.historyLoaded.boris).toBeUndefined()
+    fail = false
+    await c.loadPeerHistory('boris')
+    expect(c.state.historyLoadError.boris).toBe(false)
+    expect(c.state.historyLoaded.boris).toBe(true)
+  })
   test('agent-only history with no console messages: older turns and incoming IAP are restored', async () => {
     const urls: string[] = []
     const c = client(async url => {
