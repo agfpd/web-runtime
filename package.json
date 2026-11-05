@@ -14,6 +14,7 @@
   "files": [
     "bin/",
     "src/",
+    "vendor/",
     "scripts/verify-*.ts",
     "docs/*.md",
     "docs/ru/",
@@ -26,14 +27,14 @@
     "doctor": "bun src/cli.ts doctor --json",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
+    "vendor": "bun scripts/vendor-peer-profile.ts",
+    "vendor:check": "bun scripts/vendor-peer-profile.ts --check",
     "verify-install": "bun scripts/verify-install.ts",
     "release": "npm version patch && git push --follow-tags"
   },
   "devDependencies": {
+    "@agfpd/iapeer": "github:agfpd/iapeer#829c2e736a318d343bd7b6b45c0e073026b9e62a",
     "@types/bun": "latest",
     "typescript": "latest"
-  },
-  "dependencies": {
-    "@agfpd/iapeer": "github:agfpd/iapeer#95a08490f8f868ce39c0f89413e1ca75fb63ee24"
   }
 }

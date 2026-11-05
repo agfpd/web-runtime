@@ -58,3 +58,12 @@ describe('peer-profile writers use patchPeerProfile', () => {
     expect(() => statSync(join(cwd, '.iapeer', '.peer-profile.lock'))).toThrow()
   })
 })
+
+describe('shared protocol marker', () => {
+  test('foreign protocol in .peer-profile.protocol → fail closed, no write', () => {
+    const { cwd, path } = peer(JSON.stringify({ personality: 'arthur' }))
+    writeFileSync(join(cwd, '.iapeer', '.peer-profile.protocol'), '999\n')
+    expect(() => patchWebInterface(cwd, 9001)).toThrow(/protocol mismatch/)
+    expect(read(path)).toEqual({ personality: 'arthur' })
+  })
+})

@@ -30,7 +30,7 @@
 // listens on the default port (constants.DEFAULT_PORT).
 
 import { basename, join } from 'path'
-import { patchPeerProfile } from '@agfpd/iapeer/peer-profile'
+import { patchPeerProfile } from '../vendor/peer-profile.js'
 import { IAPEER_DIR, NAME_RE, PEER_PROFILE_FILE } from './constants.ts'
 
 export interface SelfConfigOptions {
