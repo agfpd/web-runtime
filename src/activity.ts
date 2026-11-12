@@ -978,44 +978,65 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
   if (!parse) return null
   const lineParse = parse
   let offset = 0
+  let ino = 0
   try {
-    offset = startAtEof ? statSync(path).size : 0
+    const st = statSync(path)
+    offset = startAtEof ? st.size : 0
+    ino = st.ino
   } catch {
     return null
+  }
+  /** Read complete lines of `file` from `from` up to `size`; returns parsed events and bytes consumed. */
+  const readLines = (file: string, from: number, size: number): { events: RawEvent[]; consumed: number } => {
+    const events: RawEvent[] = []
+    if (size <= from) return { events, consumed: 0 }
+    const buf = Buffer.allocUnsafe(size - from)
+    const fd = openSync(file, 'r')
+    let read: number
+    try {
+      read = readSync(fd, buf, 0, buf.length, from)
+    } finally {
+      closeSync(fd)
+    }
+    const text = buf.toString('utf8', 0, read)
+    const lastNl = text.lastIndexOf('\n')
+    if (lastNl < 0) return { events, consumed: 0 }
+    const consumed = text.slice(0, lastNl + 1)
+    for (const line of consumed.split('\n')) {
+      if (!line.trim()) continue
+      let obj: unknown
+      try {
+        obj = JSON.parse(line)
+      } catch {
+        continue
+      }
+      for (const e of lineParse(obj)) events.push(e)
+    }
+    return { events, consumed: Buffer.byteLength(consumed, 'utf8') }
   }
   return {
     path,
     ...(openWork ? { openWork } : {}),
     poll(): RawEvent[] {
       try {
-        const size = statSync(path).size
-        if (size < offset) offset = 0 // rotated/truncated
-        if (size <= offset) return []
-        const len = size - offset
-        const buf = Buffer.allocUnsafe(len)
-        const fd = openSync(path, 'r')
-        try {
-          readSync(fd, buf, 0, len, offset)
-        } finally {
-          closeSync(fd)
-        }
-        const text = buf.toString('utf8')
-        const lastNl = text.lastIndexOf('\n')
-        if (lastNl < 0) return []
-        const consumed = text.slice(0, lastNl + 1)
-        offset += Buffer.byteLength(consumed, 'utf8')
-        const events: RawEvent[] = []
-        for (const line of consumed.split('\n')) {
-          if (!line.trim()) continue
-          let obj: unknown
+        // Path-based (reopened every poll), so a rename never pins us to the old file.
+        const st = statSync(path)
+        const drained: RawEvent[] = []
+        if (st.ino !== ino) {
+          // Rotated (core docs/20: events.jsonl → events.jsonl.1 before the append that
+          // would cross 8 MiB). Lines appended to the old file after our last poll now
+          // live in `.1` — drain them before restarting the new live file at 0.
+          // The opencode reducer dedups by `seq`, so any re-read is harmless.
           try {
-            obj = JSON.parse(line)
-          } catch {
-            continue
-          }
-          for (const e of lineParse(obj)) events.push(e)
-        }
-        return events
+            const old = statSync(`${path}.1`)
+            if (old.ino === ino) drained.push(...readLines(`${path}.1`, offset, old.size).events)
+          } catch {}
+          ino = st.ino
+          offset = 0
+        } else if (st.size < offset) offset = 0 // truncated in place (not the opencode ABI, but harmless)
+        const { events, consumed } = readLines(path, offset, st.size)
+        offset += consumed
+        return drained.length ? [...drained, ...events] : events
       } catch {
         return []
       }

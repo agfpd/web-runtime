@@ -9,7 +9,9 @@
 //
 // The core is the single producer. We never read the native SQLite DB and never
 // open a second SDK client. Contract obligations implemented here:
-//   • dedup by `seq` (monotonic across restarts; the journal is never rotated);
+//   • dedup by `seq` (monotonic across restarts and rotations);
+//   • rotation (core ≥ 0.4.169): events.jsonl → .1 … .4 at 8 MiB; history reads
+//     .4 … .1 then the live file, the tail reader follows the inode (activity.ts);
 //   • upsert native parts by id (bootstrap snapshots can repeat ids) — every part
 //     is EMITTED at most once per stage (tool start, tool result, final text);
 //   • busy comes from state.status, never from the pane-log mtime;
@@ -436,35 +438,73 @@ export class OpencodeReducer {
 
 // ── whole-journal scans (backfill, cause, session windows) ────────────────────
 
-/** Parse journal lines from a byte window at the end (first, cut line dropped). */
-export function readJournalTail(path: string, maxBytes: number): unknown[] {
-  let text: string
+export const OPENCODE_JOURNAL_GENERATIONS = 4
+
+/** Read the last `maxBytes` of one file as text (a line cut by the window is dropped). */
+function readFileTail(path: string, maxBytes: number): { text: string; size: number } | null {
   try {
     const size = statSync(path).size
-    const from = Math.max(0, size - maxBytes)
+    // one byte earlier: a window starting exactly at a line start keeps that line
+    const from = Math.max(0, size - maxBytes - 1)
     const buf = Buffer.allocUnsafe(size - from)
     const fd = openSync(path, 'r')
+    let read: number
     try {
-      readSync(fd, buf, 0, buf.length, from)
+      read = readSync(fd, buf, 0, buf.length, from)
     } finally {
       closeSync(fd)
     }
-    text = buf.toString('utf8')
+    let text = buf.toString('utf8', 0, read)
     if (from > 0) {
       const nl = text.indexOf('\n')
       text = nl >= 0 ? text.slice(nl + 1) : ''
     }
+    return { text, size }
   } catch {
-    return []
+    return null
+  }
+}
+
+/** Parse journal lines from a byte window at the end of the journal, spanning the
+ *  rotated generations (`.N` … `.1`, then the live file — core docs/20). Lines are
+ *  returned in `seq` order, deduped by `seq` (a rotation racing the scan can show a
+ *  line twice); lines without a numeric `seq` keep their position. */
+export function readJournalTail(path: string, maxBytes: number): unknown[] {
+  const texts: string[] = []
+  let budget = maxBytes
+  for (let g = 0; g <= OPENCODE_JOURNAL_GENERATIONS && budget > 0; g++) {
+    const got = readFileTail(g === 0 ? path : `${path}.${g}`, budget)
+    if (!got) {
+      if (g === 0) continue // live file momentarily absent mid-rename
+      break
+    }
+    texts.unshift(got.text)
+    budget -= got.size
   }
   const out: unknown[] = []
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue
-    try {
-      out.push(JSON.parse(line))
-    } catch {}
-  }
+  let sorted = true
+  let prev = -Infinity
+  for (const text of texts)
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue
+      try {
+        const obj = JSON.parse(line)
+        const seq = (obj as Record<string, unknown>)?.seq
+        if (typeof seq === 'number') {
+          if (seq <= prev) sorted = false
+          prev = Math.max(prev, seq)
+        }
+        out.push(obj)
+      } catch {}
+    }
+  if (sorted) return out
+  const seqOf = (o: unknown) => (o as Record<string, unknown>)?.seq
+  const seen = new Set<number>()
   return out
+    .map((o, i) => ({ o, i, s: seqOf(o) }))
+    .filter(x => typeof x.s !== 'number' || (!seen.has(x.s) && (seen.add(x.s), true)))
+    .sort((x, y) => (typeof x.s === 'number' && typeof y.s === 'number' ? x.s - y.s : x.i - y.i))
+    .map(x => x.o)
 }
 
 /** Session start instants (newest first): the first line time of each distinct

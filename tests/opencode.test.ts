@@ -8,7 +8,7 @@
 //     NOT the producer: live producer acceptance is the core's harness.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -23,7 +23,7 @@ import {
   transcriptPathFor,
   locatePeer,
 } from '../src/activity.ts'
-import { noteFleetSnapshot, opencodeJournalPath, opencodeToolLabel } from '../src/opencode.ts'
+import { noteFleetSnapshot, opencodeJournalPath, opencodeToolLabel, readJournalTail } from '../src/opencode.ts'
 import type { StoredToolStep, StoredTurn } from '../src/history.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-opencode-'))
@@ -328,6 +328,67 @@ describe('journal scans: backfill, cause, sessions', () => {
     appendFileSync(journal, line(abi('runtime.ready', { resumed: false }, { time: 1000, session: 'ses_a' })))
     appendFileSync(journal, line(abi('runtime.stopped', { reason: 'dispose' }, { time: 1500, session: 'ses_a' })))
     appendFileSync(journal, line(abi('runtime.ready', { resumed: true }, { time: 1600, session: 'ses_a' }))) // resume: same session
+    appendFileSync(journal, line(abi('runtime.ready', { resumed: false }, { time: 2000, session: 'ses_b' })))
+    expect(recentSessionStarts('ocpeer', 2, env)).toEqual([2000, 1000])
+  })
+})
+
+describe('journal rotation (core ≥ 0.4.169: events.jsonl → .1 … .4)', () => {
+  const rot = (dir: string, n: number) => {
+    const p = join(dir, 'events.jsonl')
+    for (let g = n; g >= 1; g--) {
+      try { renameSync(g === 1 ? p : `${p}.${g - 1}`, `${p}.${g}`) } catch {}
+    }
+  }
+  const fresh = () => {
+    const dir = mkdtempSync(join(tmp, 'rot-'))
+    return { dir, p: join(dir, 'events.jsonl') }
+  }
+  const texts = (evs: any[]) => evs.filter(e => e.kind === 'text').map(e => e.text)
+  const msgTurn = (m: string, t: string) => [asstMsg(m), textPart(m, `${m}_t`, t, 9), asstMsg(m, 9)]
+
+  test('tail reader drains lines written to the old file after the last poll, then follows the new inode', () => {
+    const { p } = fresh()
+    writeFileSync(p, line(userMsg('u0')))
+    const r = createRichReader(p, 'opencode', false)!
+    r.poll()
+    for (const l of msgTurn('a1', 'before-rotate')) appendFileSync(p, line(l)) // unseen tail of the old file
+    rot(join(p, '..'), 4)
+    for (const l of msgTurn('a2', 'after-rotate')) appendFileSync(p, line(l))
+    expect(texts(r.poll())).toEqual(['before-rotate', 'after-rotate'])
+    expect(r.poll()).toEqual([])
+  })
+
+  test('new live file already larger than the old offset: inode, not size, detects the rotation', () => {
+    const { p } = fresh()
+    writeFileSync(p, line(userMsg('u0')))
+    const r = createRichReader(p, 'opencode', false)!
+    r.poll()
+    rot(join(p, '..'), 4)
+    // the new file outgrows the old offset before the next poll
+    for (let i = 0; i < 5; i++) for (const l of msgTurn(`b${i}`, `new-${i}`)) appendFileSync(p, line(l))
+    expect(texts(r.poll())).toEqual(['new-0', 'new-1', 'new-2', 'new-3', 'new-4'])
+  })
+
+  test('history reads .N … .1 then the live file, in seq order, deduped by seq', () => {
+    const { dir, p } = fresh()
+    const a = abi('runtime.ready', { resumed: false }, { time: 1000, session: 'ses_old' })
+    writeFileSync(p, line(a))
+    rot(dir, 4)
+    const b = abi('runtime.ready', { resumed: false }, { time: 2000, session: 'ses_mid' })
+    writeFileSync(p, line(b))
+    rot(dir, 4)
+    const c = abi('runtime.ready', { resumed: false }, { time: 3000, session: 'ses_new' })
+    writeFileSync(p, line(b) + line(c)) // a racing rotation can show a line twice
+    expect((readJournalTail(p, 1 << 20) as any[]).map(o => o.seq)).toEqual([a.seq, b.seq, c.seq])
+    // the byte budget stops at the live file when it is enough
+    expect((readJournalTail(p, line(c).length) as any[]).map(o => o.seq)).toEqual([c.seq])
+  })
+
+  test('session windows span generations', () => {
+    setupPeer()
+    appendFileSync(journal, line(abi('runtime.ready', { resumed: false }, { time: 1000, session: 'ses_a' })))
+    rot(join(journal, '..'), 4)
     appendFileSync(journal, line(abi('runtime.ready', { resumed: false }, { time: 2000, session: 'ses_b' })))
     expect(recentSessionStarts('ocpeer', 2, env)).toEqual([2000, 1000])
   })
