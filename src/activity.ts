@@ -346,6 +346,22 @@ function stampTime(events: RawEvent[], at: number | undefined): RawEvent[] {
   return events
 }
 
+function codexEventMessage(obj: unknown, itemType: 'UserMessage' | 'AgentMessage'): string {
+  const o = obj as Record<string, any> | null
+  if (o?.type !== 'event_msg') return ''
+  const p = o.payload
+  const legacy = itemType === 'UserMessage' ? 'user_message' : 'agent_message'
+  if (p?.type === legacy && typeof p.message === 'string') return p.message
+  // Codex 0.172.0 emits typed item completions instead of the legacy events.
+  // Ignore model-context response_item/message copies and item-start events.
+  if (p?.type !== 'item_completed' || p.item?.type !== itemType || !Array.isArray(p.item.content)) return ''
+  const textType = itemType === 'UserMessage' ? 'text' : 'Text'
+  return p.item.content
+    .filter((c: any) => c?.type === textType && typeof c.text === 'string' && c.text)
+    .map((c: { text: string }) => c.text)
+    .join('\n')
+}
+
 function codexRichEventsRaw(obj: unknown): RawEvent[] {
   const o = obj as Record<string, any> | null
   const p = o?.payload
@@ -389,18 +405,13 @@ function codexRichEventsRaw(obj: unknown): RawEvent[] {
   if (t === 'tool_search_call') return [{ kind: 'tool', tool: 'tool_search' }]
   if (t === 'image_generation_call') return [{ kind: 'tool', tool: 'image_generation' }]
   if (t === 'reasoning') return [{ kind: 'thinking' }]
-  if (t === 'agent_message' && typeof p.message === 'string' && p.message.trim()) {
-    const capped = capBody(p.message)
+  const reply = codexEventMessage(obj, 'AgentMessage')
+  if (reply.trim()) {
+    const capped = capBody(reply)
     return [{ kind: 'text', text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}) }]
   }
-  if (t === 'user_message' && typeof p.message === 'string') {
-    // Единственный честный носитель входящего у codex (0.15.0: не путается ни с
-    // developer-доктриной, ни с bootstrap, ни с дублем response_item/message).
-    // Конверт на нём может быть и причиной хода — boundary, маршрут за движком.
-    const inb = inboundFromNativeInput(p.message)
-    if (inb) return [{ kind: 'inbound-step', boundary: true, ...inb }]
-    return []
-  }
+  const inbound = inboundFromNativeInput(codexEventMessage(obj, 'UserMessage'))
+  if (inbound) return [{ kind: 'inbound-step', boundary: true, ...inbound }]
   if (t === 'token_count') {
     const v = p.info?.last_token_usage?.input_tokens
     if (typeof v === 'number' && v > 0) return [{ kind: 'tokens', tokens: v }]
@@ -849,8 +860,8 @@ export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BA
 //   • claude — the boundary line IS a `type:'user'` message whose content carries
 //     the envelope (string, or an [image,text] array). Read it directly.
 //   • codex  — the boundary is `event_msg/task_started`; the envelope arrives a few
-//     lines LATER as `event_msg/user_message` (payload.message). We key on THAT type
-//     alone: it fires exactly once per real user input and is never a developer /
+//     lines LATER as an `event_msg` (legacy `user_message` or a typed
+//     `item_completed/UserMessage`). We key on those rather than developer /
 //     doctrine line (which may QUOTE an <iap> example — e.g. the peer's own system
 //     prompt), never the `environment_context` bootstrap, and never the duplicate
 //     `response_item/message` carrier. Choosing the wrong line would mint a phantom
@@ -860,14 +871,11 @@ export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BA
 // truncates, structurally-invalid false starts resync.
 
 /** Плоский текст носителя-строки для поиска конверта. claude: message.content —
- *  строка или массив блоков (берём text-блоки); codex: только payload.message. */
+ *  строка или массив блоков (берём text-блоки); codex: native UserMessage event. */
 function inboundCarrierText(obj: unknown, runtime: string): string {
   const o = obj as Record<string, any> | null
   if (!o) return ''
-  if (runtime === 'codex') {
-    const p = o.payload
-    return p && p.type === 'user_message' && typeof p.message === 'string' ? p.message : ''
-  }
+  if (runtime === 'codex') return codexEventMessage(o, 'UserMessage')
   if (o.type !== 'user') return ''
   const content = o.message?.content
   if (typeof content === 'string') return content
@@ -949,7 +957,7 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
   const bi = lastBoundaryIndex(parsed, runtime)
   if (bi < 0) return undefined
   if (runtime === 'codex') {
-    // Конверт — на первой user_message-строке ОТ границы и дальше (task_started идёт
+    // Конверт — на первой native UserMessage-строке ОТ границы и дальше (task_started идёт
     // до неё). Пропускаем bootstrap/developer-строки, у которых конверта нет.
     for (let i = bi; i < parsed.length; i++) {
       const got = inboundFromNativeInput(inboundCarrierText(parsed[i], 'codex'))
