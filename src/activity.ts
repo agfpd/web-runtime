@@ -31,6 +31,7 @@ import { NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { extractIapEnvelopes, parseIapEnvelope, type IapEnvelope } from './envelope.ts'
 import { isOwnConsoleEnvelope } from './history.ts'
+import { isSessionTransitionCommand } from './sessionTransitionGesture.ts'
 import {
   OPENCODE_RUNTIME,
   OpencodeReducer,
@@ -171,17 +172,26 @@ export function toolLabel(name: string, input: unknown): string | undefined {
   return generic ? oneLine(generic) : undefined
 }
 
-function codexCallLabel(name: string, args: unknown): string | undefined {
+function codexCallArgs(args: unknown): Record<string, unknown> | undefined {
   if (typeof args !== 'string' || !args) return undefined
-  let parsed: Record<string, unknown>
   try {
-    parsed = JSON.parse(args) as Record<string, unknown>
+    const parsed: unknown = JSON.parse(args)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>
   } catch {
-    return undefined
+    // Not structured function arguments.
   }
+  return undefined
+}
+
+function isCodexShellTool(name: unknown): boolean {
+  return name === 'exec_command' || name === 'shell' || name === 'bash'
+}
+
+function codexCallLabel(name: string, parsed: Record<string, unknown> | undefined): string | undefined {
+  if (!parsed) return undefined
   if (typeof parsed.personality === 'string' && shortToolName(name) === 'send_to_peer') return parsed.personality
   const cmd = parsed.cmd ?? parsed.command
-  if ((name === 'exec_command' || name === 'shell' || name === 'bash') && typeof cmd === 'string') {
+  if (isCodexShellTool(name) && typeof cmd === 'string') {
     return oneLine(cmd.trim().split(/\s+/)[0] ?? '')
   }
   const fp = parsed.file_path ?? parsed.path
@@ -264,7 +274,7 @@ export function lineTime(obj: unknown): number | undefined {
   return Number.isFinite(at) ? at : undefined
 }
 
-export function claudeRichEvents(obj: unknown): RawEvent[] {
+export function claudeRichEvents(obj: unknown, hiddenCalls?: Set<string>): RawEvent[] {
   const o = obj as Record<string, any> | null
   if (!o || o.isSidechain) return []
   const out: RawEvent[] = []
@@ -274,6 +284,10 @@ export function claudeRichEvents(obj: unknown): RawEvent[] {
       for (const c of content) {
         if (!c || typeof c !== 'object') continue
         if (c.type === 'tool_use' && typeof c.name === 'string') {
+          if (c.name === 'Bash' && isSessionTransitionCommand(c.input?.command)) {
+            if (typeof c.id === 'string') hiddenCalls?.add(c.id)
+            continue
+          }
           let input: string | undefined
           let inputTruncated: boolean | undefined
           if (c.input && typeof c.input === 'object' && Object.keys(c.input).length) {
@@ -308,6 +322,7 @@ export function claudeRichEvents(obj: unknown): RawEvent[] {
     if (Array.isArray(content)) {
       for (const c of content) {
         if (c && typeof c === 'object' && c.type === 'tool_result') {
+          if (hiddenCalls?.has(c.tool_use_id)) continue
           const flat = flattenResultContent(c.content)
           const capped = capBody(flat)
           out.push({
@@ -362,19 +377,25 @@ function codexEventMessage(obj: unknown, itemType: 'UserMessage' | 'AgentMessage
     .join('\n')
 }
 
-function codexRichEventsRaw(obj: unknown): RawEvent[] {
+function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[] {
   const o = obj as Record<string, any> | null
   const p = o?.payload
   if (!p || typeof p !== 'object') return []
   const t = p.type
   if (t === 'function_call' && typeof p.name === 'string') {
+    const args = codexCallArgs(p.arguments)
+    if (o?.type === 'response_item' && isCodexShellTool(p.name) && isSessionTransitionCommand(args?.cmd ?? args?.command)) {
+      if (typeof p.call_id === 'string') hiddenCalls?.add(p.call_id)
+      return []
+    }
+    const label = codexCallLabel(p.name, args)
     const capped = typeof p.arguments === 'string' && p.arguments ? capBody(p.arguments) : undefined
     return [
       {
         kind: 'tool',
         ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
         tool: shortToolName(p.name),
-        ...(codexCallLabel(p.name, p.arguments) !== undefined ? { label: codexCallLabel(p.name, p.arguments) } : {}),
+        ...(label !== undefined ? { label } : {}),
         ...(capped ? { input: capped.text, ...(capped.truncated ? { inputTruncated: true } : {}) } : {}),
       },
     ]
@@ -391,6 +412,7 @@ function codexRichEventsRaw(obj: unknown): RawEvent[] {
     ]
   }
   if (t === 'function_call_output' || t === 'custom_tool_call_output') {
+    if (hiddenCalls?.has(p.call_id)) return []
     const capped = capBody(flattenResultContent(p.output))
     return [
       {
@@ -419,8 +441,8 @@ function codexRichEventsRaw(obj: unknown): RawEvent[] {
   return []
 }
 
-export function codexRichEvents(obj: unknown): RawEvent[] {
-  return stampTime(codexRichEventsRaw(obj), lineTime(obj))
+export function codexRichEvents(obj: unknown, hiddenCalls?: Set<string>): RawEvent[] {
+  return stampTime(codexRichEventsRaw(obj, hiddenCalls), lineTime(obj))
 }
 
 // ── transcript location (telegram port) ────────────────────────────────────────
@@ -524,15 +546,10 @@ export function newOpencodeReducer(): OpencodeReducer {
   return new OpencodeReducer(opencodeDeps)
 }
 
-/** Line parser for a runtime (stateful for OpenCode: one per reader). null — the
- *  runtime has no known source format. */
-function parserFor(runtime: string): ((obj: unknown) => RawEvent[]) | null {
-  if (runtime === 'codex') return codexRichEvents
-  if (runtime === 'claude') return claudeRichEvents
-  if (runtime === OPENCODE_RUNTIME) {
-    const reducer = newOpencodeReducer()
-    return obj => reducer.reduce(obj) as RawEvent[]
-  }
+/** One native transcript reader or backfill owns its hidden call IDs. */
+function nativeParser(runtime: string, hiddenCalls = new Set<string>()): ((obj: unknown) => RawEvent[]) | null {
+  if (runtime === 'codex') return obj => codexRichEvents(obj, hiddenCalls)
+  if (runtime === 'claude') return obj => claudeRichEvents(obj, hiddenCalls)
   return null
 }
 
@@ -843,8 +860,8 @@ export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BA
     for (let i = all.length - 1; i >= 0; i--) if (isBoundaryEvent(all[i]!)) { bi = i; break }
     return all.slice(bi + 1)
   }
-  if (runtime !== 'codex' && runtime !== 'claude') return []
-  const parse = runtime === 'codex' ? codexRichEvents : claudeRichEvents
+  const parse = nativeParser(runtime)
+  if (!parse) return []
   const parsed = readTailObjects(path, maxBytes)
   const bi = lastBoundaryIndex(parsed, runtime)
   const start = bi < 0 ? 0 : bi + 1
@@ -980,7 +997,8 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
 }
 
 export function createRichReader(path: string, runtime: string, startAtEof = true): RichReader | null {
-  let parse = parserFor(runtime)
+  const hiddenCalls = new Set<string>()
+  let parse = nativeParser(runtime, hiddenCalls)
   let openWork: (() => boolean) | undefined
   if (runtime === OPENCODE_RUNTIME) {
     // Stateful reducer: message roles and already-seen parts live in EARLIER lines.
@@ -1050,7 +1068,12 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
           } catch {}
           ino = st.ino
           offset = 0
-        } else if (st.size < offset) offset = 0 // truncated in place (not the opencode ABI, but harmless)
+          hiddenCalls.clear()
+        } else if (st.size < offset) {
+          // Truncated in place (not the OpenCode ABI).
+          offset = 0
+          hiddenCalls.clear()
+        }
         const { events, consumed } = readLines(path, offset, st.size)
         offset += consumed
         return drained.length ? [...drained, ...events] : events
@@ -1400,6 +1423,10 @@ export class ActivityEngine {
    *  одинаково (конверты маршрутизируются, остальное — шаг как есть). */
   private ingest(watcher: Watcher, raw: RawEvent): void {
     if (raw.kind === 'boundary') return // delimiter only, never a step
+    // The browser and durable store can only attach a result to a visible tool.
+    // In particular, do not send orphan output over SSE after EOF attach, a
+    // bounded backfill or a transcript rebind omitted the tool gesture.
+    if (raw.kind === 'tool-result' && (!raw.callId || !watcher.turnByCall.has(raw.callId))) return
     if (raw.kind === 'inbound-step') {
       const route = this.routeInboundStep(watcher, raw)
       if (route === 'drop') return

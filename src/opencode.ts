@@ -21,6 +21,7 @@
 
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'fs'
 import { isAbsolute, join } from 'path'
+import { isSessionTransitionCommand } from './sessionTransitionGesture.ts'
 
 export const OPENCODE_RUNTIME = 'opencode'
 export const OPENCODE_SCHEMA = 1
@@ -131,6 +132,7 @@ export interface OpencodeReducerDeps {
 
 interface PartSeen {
   tool?: boolean
+  hiddenTool?: boolean
   result?: boolean
   text?: boolean
   thinking?: boolean
@@ -342,6 +344,9 @@ export class OpencodeReducer {
     else this.openTools.add(part.id)
     // `pending` carries a still-streaming raw input: wait for running/terminal.
     if (st.status === 'pending') return []
+    if (!seen.tool && part.tool === 'bash' && isSessionTransitionCommand(st.input?.command)) seen.hiddenTool = true
+    // Future snapshots (including terminal results) are the same tool part.
+    if (seen.hiddenTool) return []
     const out: OpencodeRawEvent[] = []
     const stamp = at !== undefined ? { at } : {}
     if (!seen.tool) {
