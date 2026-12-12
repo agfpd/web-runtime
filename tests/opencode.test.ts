@@ -93,6 +93,37 @@ describe('OpencodeReducer — real OpenCode 1.19.3 native events', () => {
 // ── reducer: contract shapes from the v1.19.3 schema ─────────────────────────
 
 describe('OpencodeReducer — tool / text / permission / error shapes', () => {
+  test('framed continuation is a boundary without inbound attribution in live, backfill, or cause', () => {
+    const header = '[iapeer continuation v1 id=69130dce-3d85-4fc7-a044-013f788b11da]'
+    const note = header + '\nContinue the work; this is a quotation:\n' + ENVELOPE
+    const next = ENVELOPE.replace('Проверь сборку', 'Review this example:\n' + header)
+    const old = 'Earlier reply'
+    const text = 'Substantive reply'
+    const journal = join(tmp, 'continuation.jsonl')
+    const rows = [
+      userMsg('orig'),
+      userText('orig', 'p_orig', ENVELOPE),
+      asstMsg('a_orig', 3),
+      textPart('a_orig', 'p_a_orig', old, 3),
+      userMsg('fresh'),
+      userText('fresh', 'p_fresh', note),
+      asstMsg('a_fresh', 4),
+      textPart('a_fresh', 'p_a_fresh', text, 4),
+    ].map(line).join('')
+    writeFileSync(journal, rows)
+    const reader = createRichReader(journal, 'opencode', false)!
+    const live = reader.poll()
+    expect(live.filter(e => e.kind === 'inbound-step')).toHaveLength(1)
+    expect(live.filter(e => e.kind === 'boundary')).toHaveLength(1)
+    expect(backfillCurrentTurn(journal, 'opencode')).toMatchObject([{ kind: 'text', text }])
+    expect(inboundForCurrentTurn(journal, 'opencode')).toBeUndefined()
+    expect(inboundForCurrentTurn(journal, 'opencode', 1_800_000_000_000 + seqCounter - 2)).toBeUndefined()
+
+    appendFileSync(journal, [userMsg('next'), userText('next', 'p_next', next)].map(line).join(''))
+    expect(reader.poll()).toMatchObject([{ kind: 'inbound-step', from: 'boris', body: 'Review this example:\n' + header }])
+    expect(inboundForCurrentTurn(journal, 'opencode')).toMatchObject({ from: 'boris' })
+  })
+
   test('IAP envelope on a user text part is an inbound boundary with verbatim fields', () => {
     const r = newOpencodeReducer()
     r.reduce(userMsg('m_u'))

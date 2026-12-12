@@ -22,6 +22,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { isSessionTransitionCommand } from './sessionTransitionGesture.ts'
+import type { StoredInbound } from './history.ts'
 
 export const OPENCODE_RUNTIME = 'opencode'
 export const OPENCODE_SCHEMA = 1
@@ -126,7 +127,7 @@ export type OpencodeRawEvent =
 
 export interface OpencodeReducerDeps {
   capBody: (v: string) => { text: string; truncated: boolean }
-  inboundFromText: (text: string) => Record<string, unknown> | undefined
+  inboundFromNativeInput: (text: string) => StoredInbound | undefined
   shortToolName: (name: string) => string
 }
 
@@ -305,7 +306,7 @@ export class OpencodeReducer {
       if (typeof part.text !== 'string') return []
       seen.user = true
       this.errorsThisTurn.clear()
-      const inbound = this.deps.inboundFromText(part.text)
+      const inbound = this.deps.inboundFromNativeInput(part.text)
       if (inbound) return [{ kind: 'inbound-step', boundary: true, ...stamp, ...inbound }]
       return [{ kind: 'boundary', ...stamp }]
     }

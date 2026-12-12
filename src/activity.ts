@@ -538,7 +538,7 @@ export const OBSERVABLE_RUNTIMES = ['claude', 'codex', OPENCODE_RUNTIME] as cons
 
 const opencodeDeps = {
   capBody,
-  inboundFromText: (text: string) => inboundFromText(text) as unknown as Record<string, unknown> | undefined,
+  inboundFromNativeInput,
   shortToolName,
 }
 
