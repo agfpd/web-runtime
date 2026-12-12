@@ -103,6 +103,14 @@ History is DURABLE: a JSONL append log at
 predecessor kept, tail loaded on boot — ids continue across restarts). The in-memory
 ring backs SSE fan-out; queries go to the store.
 
+For Claude and Codex, iapeer frames a `self-fresh --message` native input with
+`[iapeer continuation v1 id=<UUID>]` as its first line, followed by LF and the
+note. Web excludes that input from inbound IAP bubbles and activity events even
+if the note quotes a complete IAP envelope. The native turn and its assistant
+output are not suppressed. A marker quoted inside an ordinary IAP delivery
+does not hide it. This requires a core that emits the v1 header; web does not
+infer the type from old trailing markers or rewrite already persisted turns.
+
 ## Attachments
 
 - **Browser → peer**: multipart `files` are persisted into
