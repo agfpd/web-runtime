@@ -1,0 +1,115 @@
+--- a/scripts/proof-continuation-web.ts
++++ b/scripts/proof-continuation-web.ts
+@@ -26,7 +26,13 @@
+ const assert = (condition: unknown, detail: string) => { if (!condition) throw new Error(detail) }
+
+ const event = (type: string, value: unknown) => `event: ${type}\ndata: ${JSON.stringify(value)}\n\n`
+-let requestNo = 0, rotated = false, replied = false, controlRan = false
++const maintenanceDescription = 'MAINTENANCE_TOOL_DESCRIPTION_PROOF'
++const refuseCommand = [exe, 'self-fresh', '--on-next-input'].map(arg).join(' ')
++const refusal = 'other work is unfinished'
++const workMarker = 'NEIGHBOR_WORK_PROOF'
++const workCommand = `printf '%s' '${workMarker} quotes iapeer self-fresh'`
++const expectGesture = process.argv.includes('--expect-gesture')
++let requestNo = 0, refused = false, worked = false, rotated = false, replied = false, controlRan = false
+ const provider = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+   const path = new URL(req.url).pathname
+   const body: any = await req.json().catch(() => ({}))
+@@ -35,10 +41,13 @@
+   const id = ++requestNo, payload = JSON.stringify(body)
+   const toolCapable = JSON.stringify(body.tools ?? []).includes(runtime === 'claude' ? '"Bash"' : '"exec_command"')
+   let command: string | undefined
+-  if (toolCapable && !rotated && payload.includes(original)) { rotated = true; command = rotateCommand }
++  if (toolCapable && !refused && payload.includes('WARMUP_PROOF')) { refused = true; command = refuseCommand }
++  else if (toolCapable && refused && !worked && payload.includes('WARMUP_PROOF')) { worked = true; command = workCommand }
++  else if (toolCapable && !rotated && payload.includes(original)) { rotated = true; command = rotateCommand }
+   else if (toolCapable && !replied && payload.includes('[iapeer continuation v1 id=') && payload.includes('CONTINUE_PROOF')) { replied = true; command = replyCommand }
+   else if (toolCapable && !controlRan && payload.includes(followed)) { controlRan = true; command = 'printf PROOF_FOLLOWUP_TOOL' }
+   const text = `PROBE_DONE_${id}`
++  const description = command === refuseCommand || command === rotateCommand ? maintenanceDescription : 'Ordinary probe command'
+   if (runtime === 'codex') {
+     const item = command
+       ? { type: 'function_call', id: `fc_${id}`, call_id: `call_${id}`, name: 'exec_command', arguments: JSON.stringify({ cmd: command, yield_time_ms: 15000 }) }
+@@ -48,7 +57,7 @@
+       event('response.output_item.done', { type: 'response.output_item.done', output_index: 0, item }) +
+       event('response.completed', { type: 'response.completed', response }), { headers: { 'content-type': 'text/event-stream' } })
+   }
+-  const block = command ? { type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input: { command, timeout: 60000, description: 'Continuity stand action' } } : { type: 'text', text }
++  const block = command ? { type: 'tool_use', id: `toolu_${id}`, name: 'Bash', input: { command, timeout: 60000, description } } : { type: 'text', text }
+   const message = { id: `msg_${id}`, type: 'message', role: 'assistant', model: body.model ?? 'claude-sonnet-4-5', content: [block],
+     stop_reason: command ? 'tool_use' : 'end_turn', stop_sequence: null, usage: { input_tokens: 100, output_tokens: 10 } }
+   if (!body.stream) return Response.json(message)
+@@ -174,7 +183,10 @@
+     assert(result.ok, 'Web ingress refused: ' + JSON.stringify(result))
+   }
+   await send('WARMUP_PROOF')
+-  await deadline('first native terminal turn', () => activity.some(e => JSON.stringify(e).includes('turn-end')))
++  await deadline('ordinary neighboring shell output on Web SSE', () => activity.some(e =>
++    e.kind === 'tool-result' && e.output?.includes(workMarker)))
++  const workResult = activity.find(e => e.kind === 'tool-result' && e.output?.includes(workMarker))
++  await deadline('first native terminal turn', () => activity.some(e => e.kind === 'turn-end' && e.turnId === workResult.turnId))
+   const prior = token()
+   await send(original)
+   const transition = await deadline('native continuation and Web reply', () => {
+@@ -187,7 +199,7 @@
+   // sent during the reply tool, Web can legitimately group it into that turn.
+   await deadline('Web closed the continuation turn', () => activity.some(e => e.kind === 'turn-end' && Date.parse(e.ts) >= replyTs))
+   const header = `[iapeer continuation v1 id=${transition.id}]`
+-  const followup = Bun.spawn([exe, 'send', peer, '--from', 'codex-relay', '--topic', topic, '--message', followed + '\n' + header], { env, stdout: 'pipe', stderr: 'pipe' })
++  const followup = Bun.spawn([exe, 'send', peer, '--from', 'codex-relay', '--topic', topic, '--message', followed + '\n' + header + '\nLiteral quote: iapeer self-fresh --on-next-input'], { env, stdout: 'pipe', stderr: 'pipe' })
+   assert(await followup.exited === 0, 'follow-up IAP failed: ' + await new Response(followup.stderr).text())
+   const nativeRows = await deadline('ordinary relay IAP in native transcript', () => {
+     const rows = nativeInputs()
+@@ -245,7 +257,51 @@
+   writeFileSync(join(out, `${runtime}.web.json`), JSON.stringify({ report, messages, turns,
+     events: activity.filter(e => attributed(e) || e.kind === 'turn-start'),
+     replyEvents: stream.filter(e => JSON.stringify(e).includes(reply)) }, null, 2) + '\n')
+-  console.log(JSON.stringify(report))
++  const noWrap = (s: string) => s.replaceAll('\\n', '\n')
++  const rows = read(old[0]!.file).split('\n').flatMap(line => {
++    try { return [JSON.parse(line)] } catch { return [] }
++  })
++  let directCallId: string | undefined
++  let directOutput: string | undefined
++  for (const row of rows) {
++    if (runtime === 'claude') {
++      const blocks = row.message?.content
++      if (!Array.isArray(blocks)) continue
++      for (const block of blocks) {
++        if (block.type === 'tool_use' && block.name === 'Bash' && block.input?.command === refuseCommand) directCallId = block.id
++        if (directCallId && block.type === 'tool_result' && block.tool_use_id === directCallId) directOutput = noWrap(JSON.stringify(block.content))
++      }
++    } else {
++      const p = row.payload
++      if (row.type !== 'response_item') continue
++      if (p?.type === 'function_call' && p.name === 'exec_command' && JSON.parse(p.arguments).cmd === refuseCommand) directCallId = p.call_id
++      if (directCallId && p?.type === 'function_call_output' && p.call_id === directCallId) directOutput = noWrap(JSON.stringify(p.output))
++    }
++  }
++  assert(directCallId && directOutput?.includes(refusal), 'native refused self-fresh tool result not proven: ' + directOutput)
++  const isDirect = (e: any) => e.kind === 'tool' && (
++    e.input?.includes('self-fresh') && !e.input?.includes(workMarker) || e.label === maintenanceDescription)
++  const directLive = activity.filter(isDirect)
++  const directResultLive = activity.filter(e => e.kind === 'tool-result' && e.callId === directCallId)
++  const durable = allTurns.turns.flatMap((t: any) => t.steps)
++  const directStored = durable.filter((s: any) => isDirect({ ...s, kind: 'tool' }))
++  const workStored = durable.filter((s: any) => s.output?.includes(workMarker))
++  const workLive = activity.filter(e => e.kind === 'tool-result' && e.output?.includes(workMarker))
++  const controls = { runtime, binSHA256: report.binSHA256, webActivitySHA256, expectGesture,
++    nativeRefusedCallId: directCallId, nativeRefusedResult: directOutput?.includes(refusal),
++    maintenanceToolSSE: directLive.length, maintenanceResultSSE: directResultLive.length,
++    maintenanceStepsStored: directStored.length, maintenanceResultStored: directStored.some((s: any) => s.output?.includes(refusal)),
++    ordinaryToolResultSSE: workLive.length, ordinaryToolResultStored: workStored.length,
++    quotedIapSSE: activity.some(e => attributed(e) && e.body.includes(followed) && e.body.includes('Literal quote: iapeer self-fresh')),
++    quotedIapStored: hasTurnInput(turns, 'Literal quote: iapeer self-fresh'), replyRows: replies.length }
++  writeFileSync(join(out, `${runtime}.activity.json`), JSON.stringify(controls, null, 2) + '\n', { mode: 0o600 })
++  console.log(JSON.stringify({ report, controls }))
++  assert(workLive.length > 0 && workStored.length === 1 && controls.quotedIapSSE && controls.quotedIapStored && replies.length === 1,
++    'ordinary tool, quoted IAP, or reply was lost')
++  assert(expectGesture
++    ? directLive.length > 0 && directResultLive.some(e => e.output.includes(refusal)) && controls.maintenanceResultStored
++    : directLive.length === 0 && directResultLive.length === 0 && directStored.length === 0,
++    'unexpected maintenance visibility: ' + JSON.stringify(controls))
+   assert(report.relayParser === !expectGap && report.relayInTurns === !expectGap, 'unexpected native relay attribution')
+   // The pane/activity turn floor can mask the parser bug (e.g. on Claude rebind).
+   // The A control must prove false attribution on the same real native row.

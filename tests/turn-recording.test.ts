@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, utimesSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { ActivityEngine, backfillCurrentTurn } from '../src/activity.ts'
+import { ActivityEngine, backfillCurrentTurn, type ActivityEvent } from '../src/activity.ts'
 import type { StoredToolStep, StoredTurn } from '../src/history.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-turnrec-'))
@@ -51,6 +51,7 @@ describe('ActivityEngine → onTurnComplete (проводка записи хо�
   test('ход с тулами записывается: шаги, тела, длительность, якорь afterId', async () => {
     setup()
     const recorded: StoredTurn[] = []
+    const live: ActivityEvent[] = []
     const engine = new ActivityEngine({
       env: { ...env, HOME: home } as NodeJS.ProcessEnv,
       listPeers: () => ['tester'],
@@ -60,11 +61,14 @@ describe('ActivityEngine → onTurnComplete (проводка записи хо�
     try {
       // пир «занят»: pane-log только что тронут → движок откроет ход
       touch(paneLog, 0)
-      const unsub = engine.subscribe('tester', () => {})
+      const unsub = engine.subscribe('tester', e => live.push(e))
       await sleep(700) // тик движка (500мс) откроет ход: pane-log свежий
       // пир работает: два инструмента с телами
       appendFileSync(transcript, toolLine('t1', 'Bash', { command: 'bun test', description: 'Run tests' }))
       appendFileSync(transcript, resultLine('t1', '93 pass 0 fail'))
+      // On EOF attach/rebind the source call may be outside the observed
+      // window. Its orphan output cannot be rendered and must not go to SSE.
+      appendFileSync(transcript, resultLine('unseen', 'detached tool output'))
       appendFileSync(transcript, toolLine('t2', 'Read', { file_path: '/x/client.html' }))
       touch(paneLog, 0)
       await sleep(700) // тик прочитает хвост транскрипта
@@ -74,6 +78,7 @@ describe('ActivityEngine → onTurnComplete (проводка записи хо�
       unsub()
 
       expect(recorded.length).toBe(1)
+      expect(live.filter(e => e.kind === 'tool-result').map(e => e.callId)).toEqual(['t1'])
       const turn = recorded[0]
       expect(turn.peer).toBe('tester')
       expect(turn.afterId).toBe(42) // якорь в хронологии ленты

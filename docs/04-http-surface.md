@@ -86,6 +86,27 @@ design: full bodies are owner-only behind the tunnel gate. The `/activity off` t
 disables a peer's stream. Live runtime resolution: `iapeer live-runtime` verb
 (TTL-cached) with a pane-mtime fallback.
 
+Direct native shell calls to `iapeer self-fresh` are session maintenance, not
+activity steps. The console hides the call and its paired result before SSE and
+turn storage. It matches the structured command of the native shell tool, not
+its description, output, or neighboring text. Commands that quote `self-fresh`,
+MCP tools, wrappers, and compound shell commands remain visible. This does not
+remove steps already persisted by an older Web runtime.
+
+Run the isolated native Activity A/B (macOS, installed iapeer dependencies and
+native CLI clients):
+
+```sh
+python3 scripts/proof-continuation-activity.py "$HOME/Projects/iapeer" "/tmp/web-activity-proof-$(date +%s)"
+```
+
+The harness compares Web `4875764` with this checkout against a disposable
+core `f0e76e7`. A refused park produces a real native tool result without
+retiring the old session; the probe also executes an ordinary shell command,
+a successful continuation, and a real follow-up IAP quoting `self-fresh`.
+It checks SSE and stored turns, not just parsing. The model endpoint is
+loopback-only; this does not exercise browser rendering or Cloudflare Access.
+
 ## Voice (веха 3)
 
 Provider discovery: `<IAPEER_ROOT>/voice-provider.json` (voice-connect registration
