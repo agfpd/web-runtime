@@ -326,14 +326,14 @@ export function claudeRichEvents(obj: unknown): RawEvent[] {
     // резюме компакции ЦИТИРУЕТ прошлые конверты — фантомный входящий (класс
     // ложных носителей из доки ядра по activity).
     if (!o.isMeta && !o.isCompactSummary && isTurnBoundary(o, 'claude')) {
-      const inb = inboundFromText(inboundCarrierText(o, 'claude'))
+      const inb = inboundFromNativeInput(inboundCarrierText(o, 'claude'))
       if (inb) out.push({ kind: 'inbound-step', boundary: true, ...inb })
     }
   } else if (o.type === 'queue-operation' && o.operation === 'enqueue' && typeof o.content === 'string') {
     // Пир ЗАНЯТ — доставка встала в очередь: mid-turn входящий по построению
     // (замер 17.07: ответ doc'а boris'у лёг enqueue-строкой, user-строки нет).
     // Берём ТОЛЬКО enqueue: remove и attachment/queued_command несут то же тело.
-    const inb = inboundFromText(o.content)
+    const inb = inboundFromNativeInput(o.content)
     if (inb) out.push({ kind: 'inbound-step', ...inb })
   }
   return stampTime(out, lineTime(obj))
@@ -397,7 +397,7 @@ function codexRichEventsRaw(obj: unknown): RawEvent[] {
     // Единственный честный носитель входящего у codex (0.15.0: не путается ни с
     // developer-доктриной, ни с bootstrap, ни с дублем response_item/message).
     // Конверт на нём может быть и причиной хода — boundary, маршрут за движком.
-    const inb = inboundFromText(p.message)
+    const inb = inboundFromNativeInput(p.message)
     if (inb) return [{ kind: 'inbound-step', boundary: true, ...inb }]
     return []
   }
@@ -905,6 +905,15 @@ export function inboundFromText(text: string): StoredInbound | undefined {
   return inbound
 }
 
+// Core frames self-fresh --message before the arbitrary note. Check the first
+// line of the native carrier, not the embedded IAP body or a suffix marker.
+// The native turn boundary and assistant output still belong in history.
+const FRESH_CONTINUATION_HEADER = /^\[iapeer continuation v1 id=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\]\n/
+
+function inboundFromNativeInput(text: string): StoredInbound | undefined {
+  return FRESH_CONTINUATION_HEADER.test(text) ? undefined : inboundFromText(text)
+}
+
 /** Конверт-причина ТЕКУЩЕГО хода из хвоста транскрипта (undefined — ход начат не по
  *  IAP: владелец написал в pane сам, /new без обёртки, либо конверт ещё не дописан).
  *
@@ -943,7 +952,7 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
     // Конверт — на первой user_message-строке ОТ границы и дальше (task_started идёт
     // до неё). Пропускаем bootstrap/developer-строки, у которых конверта нет.
     for (let i = bi; i < parsed.length; i++) {
-      const got = inboundFromText(inboundCarrierText(parsed[i], 'codex'))
+      const got = inboundFromNativeInput(inboundCarrierText(parsed[i], 'codex'))
       if (got) return got
     }
     return undefined
@@ -953,13 +962,13 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
       if (!isTurnBoundary(parsed[i], 'claude')) continue
       const at = lineTime(parsed[i])
       if (at === undefined || at < sinceMs) continue
-      const got = inboundFromText(inboundCarrierText(parsed[i], 'claude'))
+      const got = inboundFromNativeInput(inboundCarrierText(parsed[i], 'claude'))
       if (got) return got
     }
     return undefined
   }
   // claude без опоры: конверт на самой строке-границе.
-  return inboundFromText(inboundCarrierText(parsed[bi], 'claude'))
+  return inboundFromNativeInput(inboundCarrierText(parsed[bi], 'claude'))
 }
 
 export function createRichReader(path: string, runtime: string, startAtEof = true): RichReader | null {
