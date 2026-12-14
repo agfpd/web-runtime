@@ -1900,11 +1900,11 @@ async function sendCurrent() {
       form.append('peer', peer);
       form.append('message', text);
       for (const f of files) form.append('files', f, f.name);
-      res = await fetchJson('/api/send', { method: 'POST', body: form });
+      res = await fetchJson('/api/send', { method: 'POST', headers: { 'X-Iapeer-Peer': peer }, body: form });
     } else {
       res = await fetchJson('/api/send', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'X-Iapeer-Peer': peer, 'content-type': 'application/json' },
         body: JSON.stringify({ peer, message: text }),
       });
     }
@@ -2018,11 +2018,12 @@ async function sttAndSend(blob) {
     const form = new FormData();
     const file = new File([blob], 'voice.' + recExt(), { type: blob.type });
     form.append('file', file);
-    const { status, body } = await fetchJson('/api/voice/stt', { method: 'POST', body: form });
+    form.append('peer', peer);
+    const { status, body } = await fetchJson('/api/voice/stt', { method: 'POST', headers: { 'X-Iapeer-Peer': peer }, body: form });
     if (status === 200 && body.ok && body.text) {
       const res = await fetchJson('/api/send', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'X-Iapeer-Peer': peer, 'content-type': 'application/json' },
         body: JSON.stringify({ peer, message: '🎤 [voice] ' + body.text }),
       });
       if (!(res.status === 200 && res.body.ok)) showSendError(res.body.error || 'send failed');
@@ -2409,9 +2410,10 @@ async function decideApproval(id, decision) {
   const btns = $('approvals').querySelectorAll('[data-id="' + CSS.escape(id) + '"]');
   for (const b of btns) if (b.tagName === 'BUTTON') b.disabled = true;
   const reason = state.apvReason[id] || '';
+  const peer = (state.approvals || []).find(a => a.id === id)?.personality;
   const { status, body } = await fetchJson('/api/approvals/' + encodeURIComponent(id) + '/' + decision, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...(peer ? { 'X-Iapeer-Peer': peer } : {}) },
     body: JSON.stringify(decision === 'deny' && reason ? { reason } : {}),
   });
   if (status === 200 && body.ok) {

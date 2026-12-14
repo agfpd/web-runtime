@@ -21,6 +21,7 @@
 
 import { closeSync, openSync, readFileSync, readSync, statSync } from 'fs'
 import { isAbsolute, join } from 'path'
+import { AssessmentTrace } from './assessment.ts'
 import { isSessionTransitionCommand } from './sessionTransitionGesture.ts'
 import type { StoredInbound } from './history.ts'
 
@@ -123,7 +124,7 @@ export type OpencodeRawEvent =
   | { kind: 'tokens'; at?: number; tokens: number }
   | { kind: 'inbound-step'; at?: number; boundary?: boolean; [k: string]: unknown }
   /** Turn boundary without an IAP envelope (owner typed into the attached TUI). */
-  | { kind: 'boundary'; at?: number }
+  | { kind: 'boundary'; at?: number; assessment?: boolean }
 
 export interface OpencodeReducerDeps {
   capBody: (v: string) => { text: string; truncated: boolean }
@@ -173,6 +174,7 @@ export function opencodeToolLabel(tool: string, input: unknown, title?: string):
  *  per reader; it must see the journal in order. */
 export class OpencodeReducer {
   lastSeq = 0
+  private parents = new Map<string, string>()
   private roles = new Map<string, 'user' | 'assistant'>()
   private seen = new Map<string, PartSeen>()
   /** User parts that arrived before their message's role was known. */
@@ -191,6 +193,7 @@ export class OpencodeReducer {
   private errorsThisTurn = new Set<string>()
   /** Session id of the latest line — consumers scope history by it. */
   sessionID: string | null = null
+  readonly trace = new AssessmentTrace()
 
   constructor(private deps: OpencodeReducerDeps) {}
 
@@ -212,8 +215,25 @@ export class OpencodeReducer {
     if (line.seq <= this.lastSeq) return [] // replay / re-read: dedup by seq
     this.lastSeq = line.seq
     if (typeof line.sessionID === 'string') this.sessionID = line.sessionID
+    this.trace.bind(line.sessionID)
     const at = typeof line.time === 'number' ? line.time : undefined
     const p = (line.properties ?? {}) as Record<string, any>
+    if (line.type === 'message.updated' && p.info?.role === 'assistant') {
+      // A role announcement can precede its parent's text. Resolve ancestry
+      // again on each part instead of freezing an early classification.
+      if (typeof p.info.parentID === 'string') this.parents.set(p.info.id, p.info.parentID)
+      if (this.trace.suppress(this.parents.get(p.info.id) ?? p.info.id)) {
+        this.roles.set(p.info.id, 'assistant')
+        this.pendingUser.delete(p.info.id)
+        return []
+      }
+    } else if (line.type === 'message.part.updated') {
+      const part = p.part
+      // Text may precede its role announcement. Let onPart buffer it.
+      if ((part?.type !== 'text' || this.roles.get(part?.messageID) === 'assistant') &&
+          this.trace.suppress(this.parents.get(part?.messageID) ?? part?.messageID)) return []
+    } else if (line.type !== 'message.updated' && line.type !== 'runtime.ready' && line.type !== 'runtime.stopped' &&
+               this.trace.suppress(this.parents.get(p.messageID) ?? p.messageID)) return []
     switch (line.type) {
       case 'message.updated':
         return this.onMessage(p.info, at)
@@ -306,6 +326,8 @@ export class OpencodeReducer {
       if (typeof part.text !== 'string') return []
       seen.user = true
       this.errorsThisTurn.clear()
+      this.trace.input(part.text, at, part.messageID)
+      if (this.trace.id) return [{ kind: 'boundary', assessment: true, ...stamp }]
       const inbound = this.deps.inboundFromNativeInput(part.text)
       if (inbound) return [{ kind: 'inbound-step', boundary: true, ...stamp, ...inbound }]
       return [{ kind: 'boundary', ...stamp }]

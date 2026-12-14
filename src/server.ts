@@ -47,6 +47,7 @@ import {
 } from './commands.ts'
 import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
 import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voice.ts'
+import { WebIngress, assessmentRoot } from './assessment.ts'
 import { recentSessionStarts } from './activity.ts'
 import { ICON_APPLE180, ICON_I192, ICON_I512, ICON_MASKABLE512, iconBytes } from './icons.ts'
 import type { ActivityEngine } from './activity.ts'
@@ -374,7 +375,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const recordSystem = (peer: string, text: string): ConsoleMessage =>
     opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text })
 
-  return Bun.serve({
+  const ingress = new WebIngress(assessmentRoot(env))
+  const server = Bun.serve({
     hostname: BIND_HOST,
     port: opts.port,
     // The console proxies a long-lived SSE stream; never idle-kill it server-side.
@@ -385,6 +387,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       const url = new URL(req.url)
       const path = url.pathname
       const method = req.method.toUpperCase()
+      // The owner gate is upstream of this loopback-only listener. Count even
+      // if upload/body parsing, STT, validation or downstream delivery fails.
+      if (method === 'POST' && (path === '/api/send' || path === '/api/voice/stt')) {
+        ingress.input(req.headers.get('x-iapeer-peer') ?? undefined)
+      }
 
       // ── client ─────────────────────────────────────────────────────────────
       if (path === '/' || path === '/index.html') {
@@ -686,6 +693,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           topic = typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim() : undefined
         }
 
+        if (peer) ingress.input(peer)
         if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
         if (!message.trim() && files.length === 0) return json(400, { error: 'empty message' })
         if (message.length > MESSAGE_LIMIT) {
@@ -811,6 +819,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       if (commandMatch) {
         if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
         const peer = commandMatch[1]
+        ingress.input(peer)
         let body: Record<string, unknown>
         try {
           body = (await req.json()) as Record<string, unknown>
@@ -873,6 +882,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         } catch (err) {
           return json(400, { error: `invalid multipart body: ${err instanceof Error ? err.message : String(err)}` })
         }
+        ingress.input(String(form.get('peer') ?? '').trim().toLowerCase())
         const file = form.get('file')
         if (!(file instanceof File) || !file.size) return json(400, { error: 'missing audio file' })
         if (file.size > maxUploadBytes) return json(400, { error: `audio too large (${file.size} > ${maxUploadBytes})` })
@@ -926,6 +936,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       const approvalDecision = path.match(/^\/api\/approvals\/([A-Za-z0-9_.:-]{1,128})\/(approve|deny)$/)
       if (approvalDecision) {
         if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
+        ingress.input(req.headers.get('x-iapeer-peer') ?? undefined)
         const [, id, decision] = approvalDecision
         let body: Record<string, unknown> = {}
         try {
@@ -962,7 +973,12 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const r = await fleetGetJson('/fleet/v1/snapshot', env)
         if (r.status === 200) {
           try {
-            noteFleetSnapshot(JSON.parse(r.body)) // fresher OpenCode private dirs for the activity engine
+            const snapshot = JSON.parse(r.body)
+            noteFleetSnapshot(snapshot)
+            if (opts.activity) {
+              opts.activity.projectFleet(snapshot)
+              return json(200, snapshot)
+            }
           } catch {}
         }
         return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
@@ -988,4 +1004,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       return json(404, { error: `unknown path ${path}` })
     },
   })
+  ingress.beat()
+  const stop = server.stop.bind(server)
+  server.stop = close => {
+    ingress.stop()
+    return stop(close)
+  }
+  return server
 }

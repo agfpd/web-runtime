@@ -213,3 +213,35 @@ infer the type from old trailing markers or rewrite already persisted turns.
 Both streams send `retry: 3000` and comment heartbeats (`: hb`) every 25 s; the fleet
 pass-through preserves the daemon's own `id:`/`event:` framing (at-least-once, dedup
 on the client per the fleet contract).
+
+## Optional assessment v1 observation
+
+The owner-only gate must precede the loopback listener. When
+`<IAPEER_ROOT>/state/iapeer/assessment-v1/enabled.json` contains
+`{"v":1,"enabled":true}`, one running Web bridge maintains
+`ingress/web.json` under that directory. Enable before starting the bridge.
+Disable is detected at the next heartbeat or input. There is no separate
+observer service or network endpoint.
+
+- POST send, STT, peer control and approval decisions count on arrival, not on
+  successful routing. The bundled client supplies `X-Iapeer-Peer` for early
+  attribution; it is an observation hint, **not** a routing or authentication
+  input. Older clients provide peer attribution when the body becomes readable.
+  Without a target only the global clock advances. GET, automatic refresh,
+  push registration and playback do not count.
+- UTC milliseconds only: `updatedMs`, `healthySinceMs`, `lastUserMs` and
+  `byPeer` maxima. No message bodies. Heartbeats every 15 seconds; missing,
+  unhealthy (zero start) or stale (>45 seconds) observation is not silence.
+  A restart, gap or failed write starts a new observation interval. If storage
+  cannot even invalidate the previous file the consumer must enforce expiry.
+  A failed observation never rejects a send.
+- An active record for the endpoint and native session covers wake before
+  submit. Native user input beginning with the exact assessment v1 UUID frame
+  and LF owns the hidden work thereafter; quoting the frame inside IAP does
+  not. The activity reader filters before replay, summary and turn storage.
+  The panel omits a hidden working claim, not process lifecycle or warnings.
+  Fleet events remain diagnostic invalidations. Real approvals are not muted.
+- Native replay is bounded by the transcript/journal tail. Attribution relies
+  on retained input and parent/turn records; after a real input, unparented
+  ambiguous output stays visible rather than swallowing the real reply.
+  This does not rewrite previously stored turns or native logs.
