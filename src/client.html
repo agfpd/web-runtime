@@ -446,6 +446,11 @@
   #notices.open #ntc-actions { display: block; }
   #ntc-clear { background: none; border: none; color: var(--tint); cursor: pointer; font-size: 12px; padding: 4px 0; min-height: 26px; }
   .ntc { padding: 8px 12px; border-bottom: 1px solid var(--separator); border-left: 3px solid var(--stopped); }
+  .ntc.delivery.recovered { border-left-color: var(--live); }
+  #notices.recovered .ntc-dot { background: var(--live); }
+  .delivery .ntc-sum { font-weight: 600; }
+  .delivery-counts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px 8px; font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .delivery-id { color: var(--secondary-label); font-size: 11px; margin-top: 5px; overflow-wrap: anywhere; }
   .ntc:last-child { border-bottom: none; }
   .ntc-row { display: flex; align-items: baseline; gap: 6px; }
   .ntc-sum { flex: 1; min-width: 0; font-size: 12.5px; word-break: break-word; }
@@ -2106,7 +2111,7 @@ function setLink(dotId, linkId, label, st) {
 
 function connectFleetEvents() {
   const es = new EventSource('/api/fleet/events');
-  es.onopen = () => { setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); };
+  es.onopen = () => { setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
   es.onerror = () => setLink('dotFleet', 'linkFleet', 'fleet events', 'off');
   es.onmessage = () => scheduleSnapshotRefetch();
   for (const kind of ['wake','supervise','stopped','started','delivery','attach','attach-end',
@@ -2253,7 +2258,11 @@ const NTC_DISMISS_KEY = 'console-notices-dismissed';
 
 /** Ключ карточки по ДОКУМЕНТИРОВАННЫМ полям, не по id: id не переживает рестарт
  *  демона (§4.5), а «скрыл» должен переживать. */
+function isDeliveryNotice(n) {
+  return n.kind === 'notifier-undelivered' || n.kind === 'delivery-audit-gap';
+}
 function noticeKey(n) {
+  if (isDeliveryNotice(n)) return n.kind + ':' + n.id;
   return [n.personality, n.runtime, n.kind, n.errorType, n.model].join('|');
 }
 
@@ -2270,20 +2279,49 @@ function saveDismissed(d) {
 function isDismissed(n) {
   const d = state.ntcDismissed[noticeKey(n)];
   if (!d) return false;
+  if (isDeliveryNotice(n)) return n.revision <= d.revision;
   if ((n.count || 1) > (d.count || 1)) return false;
   if ((n.lastMs || n.createdMs || 0) > (d.lastMs || 0)) return false;
   return true;
 }
 
 function dismissNotice(n) {
-  state.ntcDismissed[noticeKey(n)] = { count: n.count || 1, lastMs: n.lastMs || n.createdMs || Date.now() };
+  state.ntcDismissed[noticeKey(n)] = isDeliveryNotice(n) ? { revision: n.revision } : { count: n.count || 1, lastMs: n.lastMs || n.createdMs || Date.now() };
   saveDismissed(state.ntcDismissed);
   renderNotices();
 }
 
+const deliveryHighWater = new Map();
+let noticeRequest = 0, noticeApplied = 0;
+
 async function loadNotices() {
-  const { status, body } = await fetchJson('/api/notices');
-  const list = (status === 200 && Array.isArray(body.notices)) ? body.notices : [];
+  const seq = ++noticeRequest;
+  let result;
+  try { result = await fetchJson('/api/notices', { cache: 'no-store' }); }
+  catch { return; }
+  const valid = result.status === 200 && Array.isArray(result.body?.notices);
+  const rows = valid ? result.body.notices : [];
+  // Only the newest successful snapshot controls membership. A slow older
+  // request may still carry a higher revision of an existing incident.
+  const latest = valid && seq > noticeApplied;
+  if (latest) noticeApplied = seq;
+  const previous = state.notices || [];
+  const members = latest ? rows : previous;
+  for (const n of rows) {
+    if (!isDeliveryNotice(n)) continue;
+    const old = deliveryHighWater.get(n.id);
+    if (!old || n.revision > old.revision) deliveryHighWater.set(n.id, n);
+  }
+  const list = [];
+  const included = new Set();
+  for (const n of members) {
+    if (!isDeliveryNotice(n)) {
+      if (valid) list.push(n);
+    } else if (!included.has(n.id)) {
+      included.add(n.id);
+      list.push(deliveryHighWater.get(n.id));
+    }
+  }
   // Заметность новой немоты: пульс на свёрнутой шапке, если появился ключ,
   // которого мы ещё не видели.
   const known = state.ntcSeen;
@@ -2297,6 +2335,14 @@ async function loadNotices() {
   renderNotices(fresh);
 }
 
+function deliveryTitle(n) {
+  if (n.kind === 'delivery-audit-gap') return 'Delivery audit gap';
+  if (n.recovered) return 'Notifier delivery recovered';
+  if (n.counts.waiting) return 'Notifier delivery delayed';
+  if (n.counts.unknown) return 'Notifier delivery unconfirmed';
+  return 'Notifier delivery incomplete';
+}
+
 function renderNotices(fresh) {
   const box = $('notices');
   const visible = (state.notices || []).filter(n => !isDismissed(n));
@@ -2305,7 +2351,13 @@ function renderNotices(fresh) {
 
   const plural = visible.length === 1 ? 'peer went silent'
     : 'peers went silent';
-  const title = visible.length === 1
+  const deliveries = visible.filter(n => isDeliveryNotice(n));
+  box.classList.toggle('recovered', visible.every(n => isDeliveryNotice(n) && n.recovered));
+  const title = deliveries.length
+    ? (visible.length === 1 ? deliveryTitle(deliveries[0])
+      : visible.length + ' notices · ' + (deliveries.some(n => n.kind === 'delivery-audit-gap') ? 'delivery audit gap'
+        : deliveries.length + ' delivery incident' + (deliveries.length === 1 ? '' : 's')))
+    : visible.length === 1
     ? `${visible[0].personality || 'peer'} went silent — ${visible[0].errorType || 'API error'}`
     : `${visible.length} ${plural}`;
   box.querySelector('.ntc-title').textContent = title;
@@ -2315,6 +2367,17 @@ function renderNotices(fresh) {
   }
 
   $('ntc-list').innerHTML = visible.map(n => {
+    if (isDeliveryNotice(n)) {
+      const c = n.counts;
+      return '<div class="ntc delivery' + (n.recovered ? ' recovered' : '') + '" data-key="' + esc(noticeKey(n)) + '" data-revision="' + n.revision + '">' +
+        '<div class="ntc-row"><span class="ntc-sum">' + deliveryTitle(n) + '</span>' +
+        '<button class="ntc-x" data-dismiss="' + esc(n.id) + '" title="dismiss — not a fix, just ‘seen’">✕</button></div>' +
+        (n.kind === 'delivery-audit-gap' ? '<div class="delivery-id">Delivery records are incomplete.</div>' :
+        '<div class="delivery-counts"><span>Waiting: ' + c.waiting + '</span><span>Unknown: ' + c.unknown +
+        '</span><span>Expired: ' + c.expired + '</span><span>Accepted: ' + c.accepted + '</span></div>') +
+        (Number.isSafeInteger(n.unclassified) ? '<div class="delivery-id">Of these, cause unknown: ' + n.unclassified + '</div>' : '') +
+        '<div class="delivery-id mono">' + esc(n.id) + '</div></div>';
+    }
     const times = (n.count || 1) > 1 ? '<span class="ntc-count">×' + n.count + '</span>' : '';
     // Обязанность §4.2 — здесь и живёт честность про время сброса.
     const reset = typeof n.resetsAtMs === 'number'

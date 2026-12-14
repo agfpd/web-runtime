@@ -47,6 +47,7 @@ import {
 } from './commands.ts'
 import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
 import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voice.ts'
+import { isDeliveryKind, incident, webNotices, type IncidentIndex } from './notifierNotice.ts'
 import { WebIngress, assessmentRoot } from './assessment.ts'
 import { recentSessionStarts } from './activity.ts'
 import { ICON_APPLE180, ICON_I192, ICON_I512, ICON_MASKABLE512, iconBytes } from './icons.ts'
@@ -375,6 +376,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const recordSystem = (peer: string, text: string): ConsoleMessage =>
     opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text })
 
+  const incidents: IncidentIndex = new Map()
   const ingress = new WebIngress(assessmentRoot(env))
   const server = Bun.serve({
     hostname: BIND_HOST,
@@ -900,17 +902,18 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       //
       // Notice — НЕ аппрув: он односторонний, его никто не ждёт, резолвить нечего
       // (док 19 §1). Поэтому здесь ТОЛЬКО чтение — POST'а нет ни у ядра, ни у нас.
-      if (path === '/api/notices') {
-        if (method !== 'GET') return json(405, { error: 'method not allowed' })
-        const r = await fleetGetJson('/fleet/v1/notices', env)
-        return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
-      }
-
       const noticeItem = path.match(/^\/api\/notices\/([A-Za-z0-9_.:-]{1,128})$/)
-      if (noticeItem) {
+      if (path === '/api/notices' || noticeItem) {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
-        const r = await fleetGetJson(`/fleet/v1/notices/${encodeURIComponent(noticeItem[1])}`, env)
-        return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
+        const suffix = noticeItem ? '/' + encodeURIComponent(noticeItem[1]) : ''
+        const r = await fleetGetJson('/fleet/v1/notices' + suffix, env)
+        if (r.status !== 200) return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
+        try {
+          const body = JSON.parse(r.body)
+          if (Array.isArray(body.notices)) body.notices = webNotices(body.notices, incidents)
+          if (isDeliveryKind(body.notice?.kind)) body.notice = incident(body.notice, incidents)
+          return json(200, body)
+        } catch { return json(502, { error: 'invalid notice board' }) }
       }
 
       // ── approvals: консоль как полноценная поверхность approval-контура ─────
@@ -975,11 +978,10 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           try {
             const snapshot = JSON.parse(r.body)
             noteFleetSnapshot(snapshot)
-            if (opts.activity) {
-              opts.activity.projectFleet(snapshot)
-              return json(200, snapshot)
-            }
-          } catch {}
+            if (Array.isArray(snapshot.notices)) snapshot.notices = webNotices(snapshot.notices, incidents)
+            opts.activity?.projectFleet(snapshot)
+            return json(200, snapshot)
+          } catch { return json(502, { error: 'invalid fleet snapshot' }) }
         }
         return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
       }

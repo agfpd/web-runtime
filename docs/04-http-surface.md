@@ -25,7 +25,8 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/approvals/<id>/(approve\|deny)` | POST | `{reason?}` → the owner's decision, stamped with the console as approver |
 | `/api/fleet/snapshot` | GET | pass-through of daemon `GET /fleet/v1/snapshot` |
 | `/api/fleet/events` | GET | SSE pass-through of daemon `GET /fleet/v1/events?replay=N` |
-| `/api/notices` | GET | daemon runtime notices for the owner |
+| `/api/notices` | GET | owner notices; delivery incidents reduced to safe aggregates |
+| `/api/notices/<id>` | GET | one owner notice; same delivery projection |
 | `/api/push/key` | GET | Web Push public key (never the private key) |
 | `/api/push/subscribe` | POST | save a browser push subscription |
 | `/api/push/unsubscribe` | POST | remove a browser push subscription |
@@ -251,3 +252,27 @@ observer service or network endpoint.
   on retained input and parent/turn records; after a real input, unparented
   ambiguous output stays visible rather than swallowing the real reply.
   This does not rewrite previously stored turns or native logs.
+
+## Delivery incidents
+
+`notifier-undelivered` is distinct from an API error. The board, detail and
+snapshot expose only the owner incident ID (`nu-` + lowercase UUID), kind,
+audience, revision, recovery flag, timestamps and waiting/unknown/expired/
+accepted counters. Optional `unclassified` is a subset of those counters,
+not a fifth outcome. The separate `delivery-audit-gap` (gap UUID, revision
+one) means records are incomplete; it has no counters or success/failure
+verdict. It gets its own static card and never modifies an incident.
+There is no raw task, error, model or peer description.
+A recovery requires explicit confirmation and only accepted work. Expiry,
+missing rows and transport errors are not recovery.
+
+Fleet `notice-raised` is only an invalidation. The browser reads the board
+on connect, after reconnect, on a hint and during normal polling. The bridge and the page each track the highest revision per ID independently
+of HTTP completion order. The daemon remains authoritative for membership
+and persistence across restarts. Dismissal applies to a revision, not future updates.
+The bridge silently seeds existing IDs, then attempts at most one neutral
+Web Push per newly observed open incident or audit gap. Revisions, including
+recovery, do not push. The bridge claims the ID before sending in
+`runtimes/web/notice-push.json` (IDs and retention times only, two days,
+renewed daily while observed). Failure to persist suppresses the push,
+not the board. No notice action sends a message or retries work.

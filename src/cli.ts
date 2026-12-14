@@ -47,6 +47,7 @@ import { ActivityEngine } from './activity.ts'
 import { activityEnabled, listRegistryPeers } from './commands.ts'
 import { HistoryStore, TurnStore, historyFilePath, turnsFilePath } from './history.ts'
 import { DEFAULT_PUSH_SUBJECT, loadOrCreateVapid, vapidFileNote } from './push.ts'
+import { isDeliveryKind, webNotices } from './notifierNotice.ts'
 import { PushDispatcher, SubscriptionStore, subscriptionsFilePath } from './pushService.ts'
 import { fleetGetJson } from './fleet.ts'
 import { noteFleetSnapshot } from './opencode.ts'
@@ -458,9 +459,15 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     } catch {
       return
     }
-    const live = new Set(items.map(noticeKey))
+    items = webNotices(items)
+    const live = new Set(items.filter(n => !isDeliveryKind(n.kind)).map(noticeKey))
     for (const k of pushedNotices) if (!live.has(k)) pushedNotices.delete(k) // TTL истёк
     for (const item of items) {
+      if (isDeliveryKind(item.kind)) {
+        // Stable IDs survive a board gap. Seeding and updates are silent.
+        await pushes.onNotice(item as any, !noticesSeeded).catch(() => {})
+        continue
+      }
       const key = noticeKey(item)
       if (pushedNotices.has(key)) continue
       pushedNotices.add(key)

@@ -14,6 +14,8 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'fs'
 import { dirname, join } from 'path'
+import { writeJsonAtomic } from './fsAtomic.ts'
+import { GAP, isDeliveryKind, incident } from './notifierNotice.ts'
 import { RUNTIME } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { previewText, sendPush, type PushMessage, type PushSubscriptionJson, type VapidKeys } from './push.ts'
@@ -192,6 +194,30 @@ export class PushDispatcher {
     })
   }
 
+  // Claim before network I/O. Only opaque IDs and retention deadlines go
+  // to disk. Cover the terminal TTL and renew long-running incidents daily.
+  private seenIncidents?: Map<string, number>
+  private claimIncident(id: string): boolean {
+    const now = Date.now()
+    const day = 86_400_000
+    const file = join(resolveIapeerRoot(this.env), 'runtimes', RUNTIME, 'notice-push.json')
+    try {
+      if (!this.seenIncidents) {
+        const rows = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
+        this.seenIncidents = new Map<string, number>(rows)
+      }
+      const until = this.seenIncidents.get(id)
+      if (until && until > now + day) return false
+      for (const [key, expiry] of this.seenIncidents) if (expiry <= now) this.seenIncidents.delete(key)
+      this.seenIncidents.set(id, now + 2 * day)
+      writeJsonAtomic(file, [...this.seenIncidents])
+      return until === undefined
+    } catch {
+      this.log('push.notice.claim.failed', {})
+      return false
+    }
+  }
+
   /** Пир онемел (док 19) → пуш. Обязанность №2 контракта: НЕТ resetsAtMs ⇒ честно
    *  «время сброса неизвестно». Подставлять 5h/7d из статуслайна НЕЛЬЗЯ — это
    *  другой лимит (замер ядра при мёртвом fable: 5h 11%, wk 66%). Правдоподобное
@@ -206,7 +232,25 @@ export class PushDispatcher {
     model?: string
     resetsAtMs?: number
     count?: number
-  }): Promise<void> {
+    audience?: string
+    counts?: unknown
+    recovered?: boolean
+    revision?: number
+  }, seed = false): Promise<void> {
+    if (isDeliveryKind(n.kind)) {
+      const item = incident(n)
+      if (!item || !this.claimIncident(item.id) || seed) return
+      if (item.kind !== GAP && !(item.counts.waiting || item.counts.unknown)) return
+      if (readPushSettings(this.env).enabled === false || !this.opts.store.size()) return
+      await this.broadcast({
+        title: item.kind === GAP ? 'Delivery audit gap'
+          : item.counts.waiting ? 'Notifier delivery delayed' : 'Notifier delivery unconfirmed',
+        body: item.kind === GAP ? 'Delivery records are incomplete.' : 'Open the console for delivery status.',
+        url: '/',
+        tag: 'notice-' + item.id,
+      })
+      return
+    }
     const settings = readPushSettings(this.env)
     if (settings.enabled === false) return
     if (!this.opts.store.size()) return

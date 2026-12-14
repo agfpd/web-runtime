@@ -30,6 +30,7 @@ const REAL_CLAUDE_NOTICE = {
 }
 
 const daemon = Bun.serve({
+  hostname: '127.0.0.1',
   port: 0,
   fetch: req => {
     const url = new URL(req.url)
@@ -153,7 +154,7 @@ describe('доска notices — «скрыл» не должен глушить
   }
   const mk = new Function(
     `const state = { ntcDismissed: {} };
-     ${extract('noticeKey')}; ${extract('isDismissed')};
+     ${extract('isDeliveryNotice')}; ${extract('noticeKey')}; ${extract('isDismissed')};
      return { state, noticeKey, isDismissed };`,
   ) as () => { state: any; noticeKey: (n: any) => string; isDismissed: (n: any) => boolean }
 
@@ -188,5 +189,64 @@ describe('доска notices — «скрыл» не должен глушить
     state.ntcDismissed[noticeKey(notice)] = { count: 1, lastMs: 1000 }
     expect(isDismissed({ ...notice, personality: 'linus' })).toBe(false)
     expect(isDismissed({ ...notice, errorType: 'overloaded' })).toBe(false)
+  })
+})
+
+describe('notifier delivery incidents', () => {
+  const delivery = {
+    kind: 'notifier-undelivered', audience: 'owner', id: 'nu-11111111-1111-4111-8111-111111111111',
+    revision: 1, recovered: false, counts: { waiting: 1, unknown: 0, expired: 0, accepted: 0 },
+    content: 'PRIVATE', summary: 'PRIVATE', errorType: 'PRIVATE', filename: 'PRIVATE', model: 'PRIVATE',
+  }
+  const second = 'nu-22222222-2222-4222-8222-222222222222'
+  const terminal = { ...delivery, revision: 8, recovered: true, counts: { waiting: 0, unknown: 0, expired: 0, accepted: 5 } }
+  const old = REAL_CLAUDE_NOTICE
+
+  test('max revision per ID; extra fields never leave the board; old notices unchanged', async () => {
+    const { webNotices, incident } = await import('../src/notifierNotice.ts')
+    const list = webNotices([delivery, old, terminal, { ...delivery, id: second }, delivery, terminal])
+    expect(list).toHaveLength(3)
+    expect(list[0]).toMatchObject({ revision: 8, recovered: true })
+    expect(list[1]).toBe(old)
+    expect(list[2].id).toBe(second)
+    expect(JSON.stringify(list)).not.toContain('PRIVATE')
+    expect(incident({ ...terminal, counts: { ...terminal.counts, expired: 1 } })).toMatchObject({ recovered: false })
+    expect(incident({ ...delivery, unclassified: 1 })).toMatchObject({ counts: delivery.counts, unclassified: 1 })
+    expect(incident({ ...delivery, unclassified: 2 })).not.toHaveProperty('unclassified')
+    for (const patch of [{ audience: 'operator' }, { id: 'PRIVATE' }, { revision: 0 }, { revision: 1.5 },
+      { counts: { ...delivery.counts, waiting: -1 } }, { counts: { ...delivery.counts, accepted: 'PRIVATE' } }])
+      expect(incident({ ...delivery, ...patch })).toBeNull()
+  })
+
+  test('one neutral banner per new open ID, silence on seed, terminal, duplicate and late revision', async () => {
+    const store = new SubscriptionStore(join(tmp, 'only-in-test.jsonl'))
+    store.upsert({ endpoint: 'https://fixture.invalid', keys: { auth: 'never', p256dh: 'used' } })
+    const out: any[] = []
+    const dispatcher = new PushDispatcher({ store, keys, env, fetchImpl: (() => { throw Error('no network') }) as any })
+    dispatcher.broadcast = async m => { out.push(m); return { sent: 0, gone: 0, failed: 0 } }
+    const seed = { ...delivery, id: 'nu-33333333-3333-4333-8333-333333333333' }
+    await dispatcher.onNotice(seed, true)
+    await dispatcher.onNotice({ ...seed, revision: 2 })
+    const ended = { ...terminal, id: 'nu-44444444-4444-4444-8444-444444444444' }
+    await dispatcher.onNotice(ended)
+    await dispatcher.onNotice({ ...delivery, id: ended.id })
+    expect(out).toEqual([])
+    await Promise.all(Array.from({ length: 100 }, (_, i) => dispatcher.onNotice({ ...delivery, revision: i + 1 })))
+    await dispatcher.onNotice(terminal)
+    await dispatcher.onNotice({ ...delivery, id: second })
+    expect(out.map(m => m.tag)).toEqual(['notice-' + delivery.id, 'notice-' + second])
+    const gap = { ...delivery, kind: 'delivery-audit-gap', id: delivery.id.replace('nu-', 'gap-') }
+    const { webNotices } = await import('../src/notifierNotice.ts')
+    const safe = webNotices([gap, gap])
+    expect(safe).toEqual([{ kind: gap.kind, id: gap.id, audience: 'owner', revision: 1 }])
+    await dispatcher.onNotice(gap)
+    await dispatcher.onNotice(gap)
+    expect(out[2].title).toBe('Delivery audit gap')
+    const restarted = new PushDispatcher({ store, keys, env })
+    restarted.broadcast = dispatcher.broadcast
+    await restarted.onNotice(gap)
+    await restarted.onNotice(delivery)
+    expect(out).toHaveLength(3)
+    expect(JSON.stringify(out)).not.toMatch(/PRIVATE|went silent|reset|API error/)
   })
 })
