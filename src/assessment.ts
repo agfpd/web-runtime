@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, unlinkSync } from 'fs'
+import { chmodSync, existsSync, lstatSync, readFileSync, unlinkSync } from 'fs'
+import { createConnection } from 'node:net'
 import { join } from 'path'
 import { NAME_RE } from './constants.ts'
 import { writeJsonAtomic } from './fsAtomic.ts'
@@ -36,6 +37,8 @@ export class WebIngress {
   private file: string
   private loaded = false
   private stopped = false
+  private listener?: Bun.UnixSocketListener<string | null>
+  private probing = false
 
   constructor(private root: string, private now = Date.now) {
     this.file = join(root, 'ingress', 'web.json')
@@ -61,9 +64,13 @@ export class WebIngress {
     this.last = Math.max(this.last, ms)
   }
 
+  private snapshot(now: number) {
+    return { v: 1, source: 'web', updatedMs: now, healthySinceMs: this.since,
+      lastUserMs: this.last, byPeer: this.byPeer }
+  }
+
   private publish(now: number) {
-    writeJsonAtomic(this.file, { v: 1, source: 'web', updatedMs: now, healthySinceMs: this.since,
-      lastUserMs: this.last, byPeer: this.byPeer })
+    writeJsonAtomic(this.file, this.snapshot(now))
     this.updated = now
   }
 
@@ -74,22 +81,88 @@ export class WebIngress {
     }
   }
 
+  /** A probe is not a heartbeat. Never restore from disk or advance
+   * updated/since here: a recent file can outlive a failed publication. */
+  private reply(line: string): string {
+    const q = JSON.parse(line)
+    if (q?.v !== 1 || typeof q.nonce !== 'string' || !uuid.test(q.nonce)) return ''
+    const now = this.now()
+    if (this.stopped || !this.loaded || !enabled(this.root) ||
+        now < this.updated || now - this.updated > 45_000) this.since = 0
+    return JSON.stringify({ ...this.snapshot(now), nonce: q.nonce }) + '\n'
+  }
+
+  private listen() {
+    if (this.listener || this.probing) return
+    const unix = join(this.root, 'web.sock')
+    if (Buffer.byteLength(unix) >= 104) throw new Error('assessment socket path too long')
+    if (existsSync(unix)) {
+      // A crashed process leaves its socket behind. Never unlink a live
+      // endpoint, another uid's file, a symlink or a replacement inode.
+      const prev = lstatSync(unix)
+      if (!prev.isSocket() || prev.uid !== process.getuid?.()) return
+      const probe = createConnection(unix)
+      this.probing = true
+      probe.setTimeout(1000, () => probe.destroy())
+      probe.once('connect', () => probe.destroy())
+      probe.once('close', () => { this.probing = false })
+      probe.once('error', (err: NodeJS.ErrnoException) => {
+        // Bun on macOS reports ENOENT for a stale socket even when
+        // lstat still sees the same socket inode after the failed connect.
+        if ((err.code !== 'ECONNREFUSED' && err.code !== 'ENOENT') || !this.timer || this.stopped) return
+        try {
+          const cur = lstatSync(unix)
+          if (cur.dev !== prev.dev || cur.ino !== prev.ino || !cur.isSocket()) return
+          unlinkSync(unix)
+          this.probing = false
+          this.beat()
+        } catch {}
+      })
+      return
+    }
+    const mask = process.umask(0o177)
+    try {
+      const listener = Bun.listen<string | null>({ unix, socket: {
+        open(s) { s.data = ''; s.timeout(1) },
+        timeout(s) { s.terminate() },
+        error(s) { s.terminate() },
+        data: (s, bytes) => {
+          if (s.data === null || s.data.length + bytes.length > 256) return s.terminate()
+          s.data += bytes.toString('utf8')
+          const nl = s.data.indexOf('\n')
+          if (nl < 0) return
+          try {
+            const answer = nl === s.data.length - 1 ? this.reply(s.data) : ''
+            s.data = null
+            s.end(answer)
+          } catch { s.terminate() }
+        },
+      } })
+      try {
+        chmodSync(unix, 0o600)
+        listener.unref()
+        this.listener = listener
+      } catch (e) { listener.stop(true); throw e }
+    } finally { process.umask(mask) }
+  }
+
   beat(peer?: string, user = false) {
     if (this.stopped) return
     const now = this.now()
-    if (!enabled(this.root)) {
-      if (this.timer) this.pause()
-      return
-    }
-    this.timer ??= setInterval(() => this.beat(), 15_000).unref()
+    if (!this.timer && !enabled(this.root)) return
+    // Once observing, advance memory before even checking the opt-in file.
     if (user) {
       this.last = Math.max(this.last, now)
       if (peer && NAME_RE.test(peer)) this.merge(peer, now)
     }
+    if (this.timer && !enabled(this.root)) return this.pause()
+    this.timer ??= setInterval(() => this.beat(), 15_000).unref()
+    try { this.listen() } catch { this.since = 0 }
     try {
       if (this.loaded && !existsSync(this.file)) this.since = 0
       if (!this.loaded) this.restore()
-      if (!this.since || now < this.updated || now - this.updated > 45_000) this.since = now
+      if (!this.listener) this.since = 0
+      else if (!this.since || now < this.updated || now - this.updated > 45_000) this.since = now
       this.publish(now)
     } catch {
       this.since = 0
@@ -102,6 +175,8 @@ export class WebIngress {
   private pause() {
     clearInterval(this.timer)
     this.timer = undefined
+    this.listener?.stop(true)
+    this.listener = undefined
     if (this.loaded) this.invalidate(this.now())
     this.loaded = false
   }

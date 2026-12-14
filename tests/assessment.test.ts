@@ -1,6 +1,6 @@
 import { test, expect, afterEach } from 'bun:test'
-import { appendFileSync, mkdtempSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, unlinkSync } from 'fs'
-import { tmpdir } from 'os'
+import { appendFileSync, chmodSync, mkdtempSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, unlinkSync } from 'fs'
+import { createConnection } from 'node:net'
 import { dirname, join } from 'path'
 import { assessmentId, assessmentRoot, WebIngress } from '../src/assessment.ts'
 import { startConsoleServer, MessageHub } from '../src/server.ts'
@@ -14,7 +14,7 @@ function put(path: string, value: unknown) {
   writeFileSync(path, JSON.stringify(value) + '\n')
 }
 function sandbox() {
-  const home = mkdtempSync(join(tmpdir(), 'web-assessment-'))
+  const home = mkdtempSync('/tmp/web-assessment-')
   dirs.push(home)
   const env = { HOME: home, IAPEER_ROOT: join(home, 'root'), WEB_RUNTIME_IAPEER_BIN: '/usr/bin/false' }
   const root = assessmentRoot(env)
@@ -241,3 +241,75 @@ for (const runtime of ['codex', 'claude', 'opencode']) {
     } finally { engine.stop() }
   })
 }
+
+function probe(path: string, nonce = id): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const s = createConnection(path)
+    let reply = ''
+    s.setTimeout(1000, () => s.destroy(new Error('timeout')))
+    s.on('connect', () => {
+      s.write('{"v":1,')
+      setTimeout(() => s.write('"nonce":"' + nonce + '"}\n'), 2)
+    })
+    s.on('data', data => reply += data.toString())
+    s.on('error', reject)
+    s.on('end', () => resolve(reply))
+  })
+}
+
+test('live Unix challenge defeats a fresh but unwritable healthy heartbeat', async () => {
+  const { root, file, read, enable } = sandbox()
+  const path = join(root, 'web.sock')
+  let now = 100
+  const w = new WebIngress(root, () => now)
+  enable()
+  w.beat()
+  try {
+    expect(statSync(path).isSocket()).toBeTrue()
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+    const before = read()
+    expect(before.healthySinceMs).toBe(100)
+    now = 101
+    expect(await probe(path)).toBe(JSON.stringify({ ...before, updatedMs: now, nonce: id }) + '\n')
+    expect(await probe(path, 'bad')).toBe('')
+    chmodSync(dirname(file), 0o500)
+    try {
+      now = 102
+      w.input('relay')
+      expect(read()).toEqual(before)
+      now = 103
+      expect(JSON.parse(await probe(path))).toEqual({ ...before, updatedMs: 103, nonce: id,
+        healthySinceMs: 0, lastUserMs: 102, byPeer: { relay: 102 } })
+      expect(read()).toEqual(before)
+    } finally { chmodSync(dirname(file), 0o700) }
+    now = 104
+    w.beat()
+    expect(JSON.parse(await probe(path))).toMatchObject({ healthySinceMs: 104, lastUserMs: 102 })
+    now += 45001
+    expect(JSON.parse(await probe(path)).healthySinceMs).toBe(0)
+    w.beat()
+    unlinkSync(join(root, 'enabled.json'))
+    expect(JSON.parse(await probe(path)).healthySinceMs).toBe(0)
+    w.beat()
+    expect(existsSync(path)).toBeFalse()
+  } finally { w.stop() }
+})
+
+test('socket refuses oversized UTF-8 paths, preserves unrelated files', () => {
+  const { root, enable, read } = sandbox()
+  enable()
+  const path = join(root, 'web.sock')
+  writeFileSync(path, 'unrelated')
+  const w = new WebIngress(root)
+  w.beat()
+  expect(read().healthySinceMs).toBe(0)
+  w.stop()
+  expect(readFileSync(path, 'utf8')).toBe('unrelated')
+  const long = join(root, 'я'.repeat(30))
+  put(join(long, 'enabled.json'), { v: 1, enabled: true })
+  const other = new WebIngress(long)
+  other.beat()
+  expect(existsSync(join(long, 'web.sock'))).toBeFalse()
+  expect(JSON.parse(readFileSync(join(long, 'ingress/web.json'), 'utf8')).healthySinceMs).toBe(0)
+  other.stop()
+})

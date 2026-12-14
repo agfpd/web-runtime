@@ -233,8 +233,14 @@ observer service or network endpoint.
   `byPeer` maxima. No message bodies. Heartbeats every 15 seconds; missing,
   unhealthy (zero start) or stale (>45 seconds) observation is not silence.
   A restart, gap or failed write starts a new observation interval. If storage
-  cannot even invalidate the previous file the consumer must enforce expiry.
+  cannot even invalidate the previous file the live check still vetoes use.
   A failed observation never rejects a send.
+- A fresh file alone is insufficient. Immediately before wake and submit the
+  core also challenges `web.sock` (Unix, mode 0600, full path <104 UTF-8 bytes).
+  One JSON line `{"v":1,"nonce":"<lowercase UUID>"}` per connection returns
+  the in-memory heartbeat fields plus that nonce. The probe stamps its own
+  reply time, never refreshes the file or repairs health. Missing, invalid,
+  timed out (1 s) or unhealthy live replies must veto assessment.
 - An active record for the endpoint and native session covers wake before
   submit. Native user input beginning with the exact assessment v1 UUID frame
   and LF owns the hidden work thereafter; quoting the frame inside IAP does
