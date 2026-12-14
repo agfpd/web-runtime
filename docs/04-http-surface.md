@@ -276,3 +276,9 @@ recovery, do not push. The bridge claims the ID before sending in
 `runtimes/web/notice-push.json` (IDs and retention times only, two days,
 renewed daily while observed). Failure to persist suppresses the push,
 not the board. No notice action sends a message or retries work.
+
+The same stable-ID rules cover `monitor-silent` (`ms-` + UUID). Revision 1
+reports a stale or unavailable iapeer-monitor log. Revision 2 confirms it
+is updating again. The card shows static text, no delivery counts. Only a
+newly observed alert can push; restoration and restarts are silent. The
+source of both states is Doc via Fleet, never a local inference by Web.

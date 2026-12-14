@@ -15,7 +15,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'fs'
 import { dirname, join } from 'path'
 import { writeJsonAtomic } from './fsAtomic.ts'
-import { GAP, isDeliveryKind, incident } from './notifierNotice.ts'
+import { GAP, MONITOR, DELIVERY, isNotifierKind, incident } from './notifierNotice.ts'
 import { RUNTIME } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { previewText, sendPush, type PushMessage, type PushSubscriptionJson, type VapidKeys } from './push.ts'
@@ -237,15 +237,17 @@ export class PushDispatcher {
     recovered?: boolean
     revision?: number
   }, seed = false): Promise<void> {
-    if (isDeliveryKind(n.kind)) {
+    if (isNotifierKind(n.kind)) {
       const item = incident(n)
       if (!item || !this.claimIncident(item.id) || seed) return
-      if (item.kind !== GAP && !(item.counts.waiting || item.counts.unknown)) return
+      if (item.kind === MONITOR && item.recovered) return
+      if (item.kind === DELIVERY && !(item.counts.waiting || item.counts.unknown)) return
       if (readPushSettings(this.env).enabled === false || !this.opts.store.size()) return
       await this.broadcast({
-        title: item.kind === GAP ? 'Delivery audit gap'
+        title: item.kind === MONITOR ? 'iapeer-monitor' : item.kind === GAP ? 'Delivery audit gap'
           : item.counts.waiting ? 'Notifier delivery delayed' : 'Notifier delivery unconfirmed',
-        body: item.kind === GAP ? 'Delivery records are incomplete.' : 'Open the console for delivery status.',
+        body: item.kind === MONITOR ? 'Журнал iapeer-monitor не обновляется более 10 минут или недоступен'
+          : item.kind === GAP ? 'Delivery records are incomplete.' : 'Open the console for delivery status.',
         url: '/',
         tag: 'notice-' + item.id,
       })

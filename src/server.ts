@@ -47,7 +47,7 @@ import {
 } from './commands.ts'
 import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
 import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voice.ts'
-import { isDeliveryKind, incident, webNotices, type IncidentIndex } from './notifierNotice.ts'
+import { isNotifierKind, incident, webNotices, type IncidentIndex } from './notifierNotice.ts'
 import { WebIngress, assessmentRoot } from './assessment.ts'
 import { recentSessionStarts } from './activity.ts'
 import { ICON_APPLE180, ICON_I192, ICON_I512, ICON_MASKABLE512, iconBytes } from './icons.ts'
@@ -911,7 +911,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         try {
           const body = JSON.parse(r.body)
           if (Array.isArray(body.notices)) body.notices = webNotices(body.notices, incidents)
-          if (isDeliveryKind(body.notice?.kind)) body.notice = incident(body.notice, incidents)
+          if (isNotifierKind(body.notice?.kind)) body.notice = incident(body.notice, incidents)
           return json(200, body)
         } catch { return json(502, { error: 'invalid notice board' }) }
       }

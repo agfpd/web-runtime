@@ -23,6 +23,9 @@ function notice(revision: number, waiting: number, unknown = 0, expired = 0, acc
     counts: { waiting, unknown, expired, accepted }, count: 1, unclassified: revision < 3 ? 1 : 0,
     summary: 'Waiting: ' + waiting, content: 'UNSAFE_FIXTURE', diagnostic: 'UNSAFE_FIXTURE' }
 }
+const monitor = { kind: 'monitor-silent', audience: 'owner', personality: 'notifier', runtime: 'notifier',
+  id: first.replace('nu-', 'ms-'), errorType: 'monitor_silent', revision: 1, recovered: false,
+  createdMs: start, expiresMs: 8640000000000000, content: 'UNSAFE_FIXTURE' }
 const legacy = { kind: 'peer-mute', id: 'n99', personality: 'legacy', runtime: 'claude',
   errorType: 'rate_limit', count: 2, summary: 'Legacy test', content: 'Legacy details' }
 
@@ -172,6 +175,16 @@ async function check(before: boolean) {
       await page.reload()
       await page.locator('#ntc-head').click()
       assert.deepEqual((await frame('gap-dismissed')).revisions, ['2'])
+      await update([monitor, monitor])
+      const silent = await frame('monitor')
+      assert.deepEqual(silent.revisions, ['1'])
+      assert.match(silent.cards[0], /Журнал iapeer-monitor не обновляется более 10 минут или недоступен/)
+      assert.doesNotMatch(silent.cards[0], /Waiting|Accepted|reset time|cause unknown/)
+      await update([{ ...monitor, recovered: true, revision: 2, expiresMs: start + 86400000 }, monitor])
+      await update([monitor])
+      const restored = await frame('restored')
+      assert.deepEqual(restored.revisions, ['2'])
+      assert.match(restored.cards[0], /Журнал iapeer-monitor снова обновляется/)
       await update([legacy])
       assert.match((await frame('legacy')).title, /legacy went silent/)
       await page.locator('.ntc-more').click()

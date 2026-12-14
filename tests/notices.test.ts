@@ -154,7 +154,7 @@ describe('доска notices — «скрыл» не должен глушить
   }
   const mk = new Function(
     `const state = { ntcDismissed: {} };
-     ${extract('isDeliveryNotice')}; ${extract('noticeKey')}; ${extract('isDismissed')};
+     ${extract('isNotifierNotice')}; ${extract('noticeKey')}; ${extract('isDismissed')};
      return { state, noticeKey, isDismissed };`,
   ) as () => { state: any; noticeKey: (n: any) => string; isDismissed: (n: any) => boolean }
 
@@ -247,6 +247,20 @@ describe('notifier delivery incidents', () => {
     await restarted.onNotice(gap)
     await restarted.onNotice(delivery)
     expect(out).toHaveLength(3)
+    const silent = { ...delivery, kind: 'monitor-silent', id: delivery.id.replace('nu-', 'ms-') }
+    const restored = { ...silent, revision: 2, recovered: true }
+    expect(webNotices([silent, restored, silent])).toEqual([
+      { kind: silent.kind, id: silent.id, audience: 'owner', revision: 2, recovered: true },
+    ])
+    expect(webNotices([{ ...silent, recovered: true }, { ...restored, revision: 3 }])).toEqual([])
+    await dispatcher.onNotice(silent)
+    const afterRestart = new PushDispatcher({ store, keys, env })
+    afterRestart.broadcast = dispatcher.broadcast
+    await afterRestart.onNotice(silent)
+    await afterRestart.onNotice(restored)
+    await afterRestart.onNotice({ ...restored, id: second.replace('nu-', 'ms-') })
+    expect(out).toHaveLength(4)
+    expect(out[3].body).toContain('Журнал iapeer-monitor')
     expect(JSON.stringify(out)).not.toMatch(/PRIVATE|went silent|reset|API error/)
   })
 })

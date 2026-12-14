@@ -2258,11 +2258,11 @@ const NTC_DISMISS_KEY = 'console-notices-dismissed';
 
 /** Ключ карточки по ДОКУМЕНТИРОВАННЫМ полям, не по id: id не переживает рестарт
  *  демона (§4.5), а «скрыл» должен переживать. */
-function isDeliveryNotice(n) {
-  return n.kind === 'notifier-undelivered' || n.kind === 'delivery-audit-gap';
+function isNotifierNotice(n) {
+  return n.kind === 'notifier-undelivered' || n.kind === 'delivery-audit-gap' || n.kind === 'monitor-silent';
 }
 function noticeKey(n) {
-  if (isDeliveryNotice(n)) return n.kind + ':' + n.id;
+  if (isNotifierNotice(n)) return n.kind + ':' + n.id;
   return [n.personality, n.runtime, n.kind, n.errorType, n.model].join('|');
 }
 
@@ -2279,14 +2279,14 @@ function saveDismissed(d) {
 function isDismissed(n) {
   const d = state.ntcDismissed[noticeKey(n)];
   if (!d) return false;
-  if (isDeliveryNotice(n)) return n.revision <= d.revision;
+  if (isNotifierNotice(n)) return n.revision <= d.revision;
   if ((n.count || 1) > (d.count || 1)) return false;
   if ((n.lastMs || n.createdMs || 0) > (d.lastMs || 0)) return false;
   return true;
 }
 
 function dismissNotice(n) {
-  state.ntcDismissed[noticeKey(n)] = isDeliveryNotice(n) ? { revision: n.revision } : { count: n.count || 1, lastMs: n.lastMs || n.createdMs || Date.now() };
+  state.ntcDismissed[noticeKey(n)] = isNotifierNotice(n) ? { revision: n.revision } : { count: n.count || 1, lastMs: n.lastMs || n.createdMs || Date.now() };
   saveDismissed(state.ntcDismissed);
   renderNotices();
 }
@@ -2308,14 +2308,14 @@ async function loadNotices() {
   const previous = state.notices || [];
   const members = latest ? rows : previous;
   for (const n of rows) {
-    if (!isDeliveryNotice(n)) continue;
+    if (!isNotifierNotice(n)) continue;
     const old = deliveryHighWater.get(n.id);
     if (!old || n.revision > old.revision) deliveryHighWater.set(n.id, n);
   }
   const list = [];
   const included = new Set();
   for (const n of members) {
-    if (!isDeliveryNotice(n)) {
+    if (!isNotifierNotice(n)) {
       if (valid) list.push(n);
     } else if (!included.has(n.id)) {
       included.add(n.id);
@@ -2335,7 +2335,8 @@ async function loadNotices() {
   renderNotices(fresh);
 }
 
-function deliveryTitle(n) {
+function notifierTitle(n) {
+  if (n.kind === 'monitor-silent') return n.recovered ? 'iapeer-monitor · restored' : 'iapeer-monitor · log alert';
   if (n.kind === 'delivery-audit-gap') return 'Delivery audit gap';
   if (n.recovered) return 'Notifier delivery recovered';
   if (n.counts.waiting) return 'Notifier delivery delayed';
@@ -2351,15 +2352,22 @@ function renderNotices(fresh) {
 
   const plural = visible.length === 1 ? 'peer went silent'
     : 'peers went silent';
-  const deliveries = visible.filter(n => isDeliveryNotice(n));
-  box.classList.toggle('recovered', visible.every(n => isDeliveryNotice(n) && n.recovered));
-  const title = deliveries.length
-    ? (visible.length === 1 ? deliveryTitle(deliveries[0])
-      : visible.length + ' notices · ' + (deliveries.some(n => n.kind === 'delivery-audit-gap') ? 'delivery audit gap'
-        : deliveries.length + ' delivery incident' + (deliveries.length === 1 ? '' : 's')))
-    : visible.length === 1
-    ? `${visible[0].personality || 'peer'} went silent — ${visible[0].errorType || 'API error'}`
-    : `${visible.length} ${plural}`;
+  const incidents = visible.filter(isNotifierNotice);
+  box.classList.toggle('recovered', visible.every(n => isNotifierNotice(n) && n.recovered));
+  let title;
+  if (!incidents.length) {
+    title = visible.length === 1
+      ? `${visible[0].personality || 'peer'} went silent — ${visible[0].errorType || 'API error'}`
+      : `${visible.length} ${plural}`;
+  } else if (visible.length === 1) {
+    title = notifierTitle(incidents[0]);
+  } else {
+    const monitors = incidents.filter(n => n.kind === 'monitor-silent');
+    const label = monitors.length ? 'iapeer-monitor'
+      : incidents.some(n => n.kind === 'delivery-audit-gap') ? 'delivery audit gap'
+      : incidents.length + ' delivery incident' + (incidents.length === 1 ? '' : 's');
+    title = visible.length + ' notices · ' + label;
+  }
   box.querySelector('.ntc-title').textContent = title;
   if (fresh) {
     box.classList.add('fresh');
@@ -2367,12 +2375,14 @@ function renderNotices(fresh) {
   }
 
   $('ntc-list').innerHTML = visible.map(n => {
-    if (isDeliveryNotice(n)) {
+    if (isNotifierNotice(n)) {
       const c = n.counts;
       return '<div class="ntc delivery' + (n.recovered ? ' recovered' : '') + '" data-key="' + esc(noticeKey(n)) + '" data-revision="' + n.revision + '">' +
-        '<div class="ntc-row"><span class="ntc-sum">' + deliveryTitle(n) + '</span>' +
+        '<div class="ntc-row"><span class="ntc-sum">' + notifierTitle(n) + '</span>' +
         '<button class="ntc-x" data-dismiss="' + esc(n.id) + '" title="dismiss — not a fix, just ‘seen’">✕</button></div>' +
-        (n.kind === 'delivery-audit-gap' ? '<div class="delivery-id">Delivery records are incomplete.</div>' :
+        (n.kind === 'monitor-silent' ? '<div class="delivery-id">' +
+          (n.recovered ? 'Журнал iapeer-monitor снова обновляется' : 'Журнал iapeer-monitor не обновляется более 10 минут или недоступен') + '</div>' :
+        n.kind === 'delivery-audit-gap' ? '<div class="delivery-id">Delivery records are incomplete.</div>' :
         '<div class="delivery-counts"><span>Waiting: ' + c.waiting + '</span><span>Unknown: ' + c.unknown +
         '</span><span>Expired: ' + c.expired + '</span><span>Accepted: ' + c.accepted + '</span></div>') +
         (Number.isSafeInteger(n.unclassified) ? '<div class="delivery-id">Of these, cause unknown: ' + n.unclassified + '</div>' : '') +
