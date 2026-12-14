@@ -246,7 +246,7 @@ export class PushDispatcher {
       await this.broadcast({
         title: item.kind === MONITOR ? 'iapeer-monitor' : item.kind === GAP ? 'Delivery audit gap'
           : item.counts.waiting ? 'Notifier delivery delayed' : 'Notifier delivery unconfirmed',
-        body: item.kind === MONITOR ? 'Журнал iapeer-monitor не обновляется более 10 минут или недоступен'
+        body: item.kind === MONITOR ? 'The iapeer-monitor log has not updated for over 10 minutes or is unavailable'
           : item.kind === GAP ? 'Delivery records are incomplete.' : 'Open the console for delivery status.',
         url: '/',
         tag: 'notice-' + item.id,

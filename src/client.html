@@ -2381,7 +2381,7 @@ function renderNotices(fresh) {
         '<div class="ntc-row"><span class="ntc-sum">' + notifierTitle(n) + '</span>' +
         '<button class="ntc-x" data-dismiss="' + esc(n.id) + '" title="dismiss — not a fix, just ‘seen’">✕</button></div>' +
         (n.kind === 'monitor-silent' ? '<div class="delivery-id">' +
-          (n.recovered ? 'Журнал iapeer-monitor снова обновляется' : 'Журнал iapeer-monitor не обновляется более 10 минут или недоступен') + '</div>' :
+          (n.recovered ? 'The iapeer-monitor log is updating again' : 'The iapeer-monitor log has not updated for over 10 minutes or is unavailable') + '</div>' :
         n.kind === 'delivery-audit-gap' ? '<div class="delivery-id">Delivery records are incomplete.</div>' :
         '<div class="delivery-counts"><span>Waiting: ' + c.waiting + '</span><span>Unknown: ' + c.unknown +
         '</span><span>Expired: ' + c.expired + '</span><span>Accepted: ' + c.accepted + '</span></div>') +

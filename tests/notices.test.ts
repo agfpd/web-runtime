@@ -260,7 +260,7 @@ describe('notifier delivery incidents', () => {
     await afterRestart.onNotice(restored)
     await afterRestart.onNotice({ ...restored, id: second.replace('nu-', 'ms-') })
     expect(out).toHaveLength(4)
-    expect(out[3].body).toContain('Журнал iapeer-monitor')
+    expect(out[3].body).toContain('The iapeer-monitor log')
     expect(JSON.stringify(out)).not.toMatch(/PRIVATE|went silent|reset|API error/)
   })
 })
