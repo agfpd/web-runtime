@@ -789,13 +789,13 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #unreadTotal:not(:empty){display:inline-block;background:var(--label);color:var(--bg);font:500 13px/18px system-ui;min-width:22px;padding:0 5px;border-radius:18px}
   #peerAvatar {border:3px solid color-mix(in srgb,var(--label) 16%,var(--bg))}
   html:not(.short) #log {top:0;padding-top:calc(var(--head-h) + 6px);padding-bottom:10px;scroll-padding-top:var(--head-h)}
-  #log .msg {font:400 16px/21.4px system-ui,sans-serif;padding:5px 10px 6px;max-width:min(92%,calc(100% - 32px));position:relative}
+  #log .msg {contain:layout;font:400 16px/21.4px system-ui,sans-serif;padding:5px 10px 6px;max-width:min(92%,calc(100% - 32px));position:relative}
   #log .msg.in {border-bottom-left-radius:8px;background:color-mix(in srgb,var(--label) 10%,var(--bg))}
   #log .msg.in+.in {border-top-left-radius:8px}
-  #log .msg.in:not(:has(+ .in)):before,#log .msg.out:not(:has(+ .out)):before {
+  #log .msg.in:not(.grouped):before,#log .msg.out:not(.grouped):before {
     content:"";position:absolute;bottom:0;left:-5px;background:inherit;width:17px;height:13px;clip-path:polygon(30% 0,100% 65%,75% 90%,45% 98%,0 100%,17% 85%,27% 55%)
   }
-  #log .msg.out:not(:has(+ .out)):before{left:auto;right:-5px;transform:scaleX(-1)}
+  #log .msg.out:not(.grouped):before{left:auto;right:-5px;transform:scaleX(-1)}
   #log .msg .mmeta {font-size:10.5px;line-height:13px;opacity:1}
   #log .msg.out .mmeta {color:white}
   #log .msg.in .mmeta {color:color-mix(in srgb,var(--label) 62%,var(--bg))}
@@ -1949,6 +1949,12 @@ $('log').addEventListener('click',e=>{
 
 // The receipt queue is a suffix, never part of chronological turn ordering.
 // An optimistic send or a transport verdict need not replace every message.
+// The tail depends only on the next sibling. Avoid a reverse :has(+ …)
+// dependency across hundreds of bubbles when the pending suffix changes.
+function groupRow(row){
+  const next=row.nextElementSibling;
+  row.classList.toggle('grouped',!!next && ['in','out'].some(dir=>row.classList.contains(dir)&&next.classList.contains(dir)));
+}
 function paintPending(keepScroll,confirmed) {
   const peer=state.selected, log=$('log');
   if(!peer || !state.historyLoaded[peer] || !log.querySelector('.msg:not(.pending)')){
@@ -1958,7 +1964,9 @@ function paintPending(keepScroll,confirmed) {
   for(const card of log.querySelectorAll(':scope > .pending'))card.remove();
   const html=(confirmed?renderMessage(confirmed,false):'')+
     state.pending.filter(p=>p.peer===peer).map(renderPending).join('');
+  const start=log.lastElementChild;
   log.insertAdjacentHTML('beforeend',html);
+  for(let row=start||log.firstElementChild;row;row=row.nextElementSibling)groupRow(row);
   preserveReading();
 }
 function atLedgerEnd(m){
@@ -1972,6 +1980,7 @@ function atLedgerEnd(m){
   const last=ledgerOrder(rows,state.turns[peer]||[]).at(-1);
   return last?.kind==='msg' && last.ref===m.id;
 }
+const paintedRows = new WeakMap();
 function renderLog(keepScroll) {
   const same=chatLog.dataset.peer===state.selected;
   if(same)syncReading();
@@ -2023,11 +2032,33 @@ function renderLog(keepScroll) {
   );
   // Порядок — единым чистым правилом (ledgerOrder: хронология событий), запиненным тестом.
   const items = ledgerOrder(rows, turnsShown);
-  const body = items.map(i => (i.kind === 'msg' ? msgHtml.get(i.ref) : renderTurnHtml(i))).join('');
-  log.innerHTML = older + (items.length
-    ? body
+  // Keep an identical prefix of already rendered history. Never reuse a
+  // turn (it can hold a temporary disclosure), a pending row, or a live
+  // typewriter. Match the exact projected markup as well as the peer.
+  const chunks = items.map(i => i.kind === 'msg' ? msgHtml.get(i.ref) : renderTurnHtml(i));
+  let kept=0, node=same ? log.firstElementChild : null;
+  if (node && node.matches('#older,#retryActions,.sysnote[role=status]')) {
+    node.remove(); node=log.firstElementChild;
+  }
+  while (node && kept<items.length && items[kept].kind==='msg') {
+    const row=node.classList.contains('sdiv') ? node.nextElementSibling : node;
+    if(!row || row.dataset.row!==String(items[kept].ref) || paintedRows.get(row)!==chunks[kept])break;
+    node=row.nextElementSibling; kept++;
+  }
+  const rest=(items.length ? chunks.slice(kept).join('')
     : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>'))
     + pend.map(renderPending).join('');
+  if (!kept) log.innerHTML=older+rest;
+  else {
+    while(node){const next=node.nextElementSibling;node.remove();node=next}
+    if(older)log.insertAdjacentHTML('afterbegin',older);
+    if(rest)log.insertAdjacentHTML('beforeend',rest);
+  }
+  for(const row of log.querySelectorAll(':scope > [data-row],:scope > .pending')) {
+    groupRow(row);
+    const id=Number(row.dataset.row);
+    if(!paintedRows.has(row) && msgHtml.has(id))paintedRows.set(row,msgHtml.get(id));
+  }
   document.getElementById('retryActions')?.addEventListener('click',()=>{loadPeerHistory(sel);renderLog(true)});
   if(state.recovery.get(sel)?.failed){
     const retry=document.createElement('button');
@@ -2183,6 +2214,7 @@ function appendLive(m) {
     return;
   }
   log.insertAdjacentHTML('beforeend', renderMessage(m, true));
+  if(log.lastElementChild?.previousElementSibling)groupRow(log.lastElementChild.previousElementSibling);
   // Typewriter — только для простого текста: rich-разметку печатать посимвольно
   // нельзя (это HTML), она показывается сразу. Честно и без имитации.
   if (m.dir === 'in' && m.kind !== 'system' && m.text && !/[`*_~#\[\n>]/.test(m.text)) {
