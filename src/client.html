@@ -1644,6 +1644,7 @@ function checkingStatus(p,active) {
   if (p.peer!==state.selected) return;
   const button=document.querySelector('.pending[data-chat-id="'+p.chatId+'"] .check-send');
   if (button) {
+    button.parentElement.querySelector('.check-result').textContent=active?'Checking…':p.checkResult||'';
     button.disabled=active;
     button.textContent=active?'Checking…':'Check status';
   }
@@ -1653,6 +1654,9 @@ async function checkAttempt(p) {
   checkingStatus(p,true);
   try {
     const result=await fetchJson('/api/send-status?peer='+encodeURIComponent(p.peer)+'&id='+p.chatId,{cache:'no-store'});
+    const reply=result.body;
+    p.checkResult=result.status===200 && reply?.peer===p.peer && reply.chatId===p.chatId && reply.status==='unknown'
+      ? 'Checked: no confirmation yet.' : 'Check failed. Delivery still unknown.';
     if (result.status!==200 || !setVerdict(p,result.body) || p.status==='rejected') return;
     // A status receipt carries no message text. Do not invent a history row.
     const page=await fetchJson('/api/messages?peer='+encodeURIComponent(p.peer)+'&scope=sessions',{cache:'no-store'});
@@ -1783,7 +1787,7 @@ $('pendingConfirm').onclick=e=>{
 };
 function renderPending(p) {
   const label={sending:'Sending…',unknown:'Delivery unknown · not resent',rejected:'Not sent',recorded:'Command recorded',delivered:'Sent'}[p.status];
-  const button=p.status==='unknown' ? '<button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button> '+
+  const button=p.status==='unknown' ? '<span role="status" class="check-result">'+esc(p.checking?'Checking…':p.checkResult||'')+'</span><button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button> '+
       (p.text || p.originalFiles?.length ? '<button type="button" class="copy-send">Copy to draft</button> ' : '')+
       '<button type="button" class="dismiss-send">Dismiss</button>'
     : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
