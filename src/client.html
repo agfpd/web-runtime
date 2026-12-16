@@ -936,7 +936,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
 </dialog>
 <dialog id="fileChoice" aria-label="Attach">
   <button id="pickPhoto">Photo</button><button id="pickOriginal">Original file</button>
-  <p>Original files keep metadata. Up to 20 files, 50 MiB total. Downloads may time out after 3 minutes.</p>
+  <p>Up to 20 photos or 20 files, 50 MiB total. Original files keep metadata. Downloads may time out after 3 minutes.</p>
   <button id="cancelPicker">Cancel</button>
 </dialog>
 <dialog id="viewer" aria-label="Photo"><button id="closePhoto">Close</button><img id="viewerPhoto" alt="Your photo"></dialog>
@@ -1132,7 +1132,7 @@ function transportFailure(e,signal){
 }
 
 async function fetchJson(path, opts) {
-  const phase=window.gateReady!==true?null:path==='/api/send-files'?'file':path==='/api/send'?(opts?.body instanceof FormData?'photo':'text'):
+  const phase=window.gateReady!==true?null:path==='/api/upload-commit'?(opts.headers['X-Upload-Kind']==='file'?'file':'photo'):path==='/api/send-files'?'file':path==='/api/send'?(opts?.body instanceof FormData?'photo':'text'):
     path==='/api/voice/stt'?'voice':path.startsWith('/api/send-status?')?'receipt':null;
   const start=performance.now();
   // Bound reads, including a stalled response body. Never retry a mutation.
@@ -1833,6 +1833,73 @@ function uncertain(p) {
   checkAttempt(p);
   setTimeout(()=>{ if (p.status==='unknown' && state.pending.includes(p)) checkAttempt(p); },5000);
 }
+// Only staged bytes can be retried. Entering commit is irreversible even on
+// connection loss. The same UUID and captured peer bind every part and receipt.
+const staged=new WeakMap();
+async function stageUpload(p,opts,original,controller){
+  const family=receiptScope, signal=controller.signal;
+  const check=()=>{
+    signal.throwIfAborted();
+    if(!document.getElementById('input')||!state.pending.includes(p)||receiptScope!==family||!allowed(p.peer))throw Error();
+  };
+  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  async function ready(){
+    check();
+    while(gateLocked()||document.hidden||navigator.onLine===false){await delay(250);check()}
+  }
+  const req=new Request(location.origin+'/api/send',{method:'POST',body:opts.body});
+  const boundary=req.headers.get('Content-Type').split('boundary=')[1];
+  const blob=await req.blob();
+  check();
+  const sha=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+  const headers={'X-Owner':'1','X-Chat-ID':p.chatId,'X-Session-Family':family,'X-Iapeer-Peer':p.peer,
+    'X-Upload-Kind':original?'file':'photo','X-Upload-Boundary':boundary,'X-Upload-Size':String(blob.size),
+    'X-Upload-SHA256':Array.from(new Uint8Array(sha),b=>b.toString(16).padStart(2,'0')).join(''),
+    'Content-Type':'application/json'};
+  const common={method:'POST',redirect:'error',cache:'no-store',headers,body:'{}'};
+  const phase=original?'file':'photo';
+  let started=false;
+  try{
+    for(let offset=0;offset<blob.size;){
+      const chunk=blob.slice(offset,offset+524288);
+      for(let attempt=0;;attempt++){
+        await ready();
+        const t=performance.now(), ctl=new AbortController();
+        const abort=()=>ctl.abort(signal.reason);
+        signal.addEventListener('abort',abort,{once:true});
+        const timer=setTimeout(()=>ctl.abort(new DOMException('Deadline','TimeoutError')),20000);
+        let status,body,reason;
+        try{
+          started=true;
+          ({status,body}=await fetchJson('/api/upload-part',{...common,body:chunk,signal:ctl.signal,
+            headers:{...headers,'Content-Type':'application/octet-stream','X-Upload-Offset':String(offset)}}));
+          reason=status;
+        }catch(e){reason=transportFailure(e,ctl.signal)}
+        finally{clearTimeout(timer);signal.removeEventListener('abort',abort)}
+        window.gateHealth(phase,reason,performance.now()-t);
+        check();
+        if(status===200&&body?.next===offset+chunk.size){offset=body.next;break}
+        p.reason='Upload · '+healthLabel(reason);
+        if(attempt>=2||(status && status!==408 && status<500))throw Error();
+        await delay(300*(attempt+1));
+      }
+      p.reason='Uploading '+Math.floor(100*offset/blob.size)+'%';
+      const node=document.querySelector('.pending[data-chat-id="'+p.chatId+'"] .upload-progress');
+      if(node)node.textContent=p.reason;
+    }
+    await ready();
+    check();
+    staged.delete(p);
+    p.reason='Submitting…';
+    repaintAttempt(p);
+    return await fetchJson('/api/upload-commit',{...common,signal});
+  }finally{
+    if(started&&staged.has(p)&&receiptScope===family&&!gateLocked()){
+      const cancel=new AbortController(),timer=setTimeout(()=>cancel.abort(),5000);
+      fetch('/api/upload-cancel',{...common,signal:cancel.signal}).catch(()=>{}).finally(()=>clearTimeout(timer));
+    }
+  }
+}
 async function submitAttempt(p,opts,originalFiles=false) {
   if(vault){
     try{await sealAttempt(p)}
@@ -1847,20 +1914,20 @@ async function submitAttempt(p,opts,originalFiles=false) {
   }
   opts.headers['X-Chat-ID']=p.chatId;
   opts.redirect='error';
-  // Gate allows 90s for multipart and up to 20s for the origin. A
-  // deadline means unknown delivery, never permission to repeat a POST.
   const upload=!full && p.files>0;
   const controller=upload?new AbortController():null;
   if(controller)opts.signal=controller.signal;
+  const parts=upload&&feature('chunks');
+  if(parts){staged.set(p,controller);p.reason='Preparing upload…';repaintAttempt(p)}
   const timer=setTimeout(()=>{
     if(controller){
       p.reason=(originalFiles?'File':'Photo')+' send · deadline exceeded';
       controller.abort(new DOMException('Deadline','TimeoutError'));
     }
-    uncertain(p);
-  },originalFiles?210000:upload?120000:15000);
+    if(!staged.has(p))uncertain(p);
+  },upload?240000:15000);
   try {
-    const {status,body}=await fetchJson(originalFiles?'/api/send-files':'/api/send',opts);
+    const {status,body}=parts?await stageUpload(p,opts,originalFiles,controller):await fetchJson(originalFiles?'/api/send-files':'/api/send',opts);
     if (!$('input')) return;
     if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)
         && typeof body.message.text==='string') {
@@ -1871,6 +1938,14 @@ async function submitAttempt(p,opts,originalFiles=false) {
     if(!full)p.reason=(originalFiles?'File send':upload?'Photo send':'Message send')+' · '+(status===200?'unconfirmed response':healthLabel(status));
     uncertain(p);
   } catch(e) {
+    if(staged.delete(p)){
+      if($('input')&&state.pending.includes(p)){
+        const error=controller.signal.aborted?(controller.signal.reason?.name==='TimeoutError'?'Upload timed out':'Upload canceled'):
+          (p.reason?.startsWith('Upload ·')?p.reason:'Upload interrupted');
+        setVerdict(p,{peer:p.peer,chatId:p.chatId,status:'rejected',error:error+' · not submitted'});
+      }
+      return;
+    }
     if(!full)p.reason=(originalFiles?'File send':upload?'Photo send':'Message send')+' · '+healthLabel(transportFailure(e,opts.signal));
     uncertain(p);
   }
@@ -1947,20 +2022,21 @@ $('pendingConfirm').onclick=e=>{
 function renderPending(p) {
   const label={sending:'✓ Sending…',unknown:'? Delivery unknown · not resent',rejected:'! Not sent',recorded:'Command recorded',delivered:'✓✓ Server confirmed'}[p.status];
   const stamp=p.at ? esc(fmtTs(p.at))+' ' : '';
-  const button=p.status==='unknown' ? '<span role="status" class="check-result">'+esc(p.checking?'Checking…':p.checkResult||'')+'</span><button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button> '+
+  const button=staged.has(p)?'<button type="button" class="cancel-upload">Cancel upload</button>':p.status==='unknown' ? '<span role="status" class="check-result">'+esc(p.checking?'Checking…':p.checkResult||'')+'</span><button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button> '+
       (p.text || p.originalFiles?.length ? '<button type="button" class="copy-send">Copy to draft</button> ' : '')+
       '<button type="button" class="dismiss-send">Dismiss</button>'
     : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
   const help=p.status==='unknown'?'No confirmation. It may still arrive. Sending again could duplicate it.':p.status==='rejected'?'This attempt was rejected. Edit the draft to make a new attempt.':'';
   const badge=help?'<button type="button" class="pending-status">'+label+'</button><span hidden class="status-help">'+help+'</span>':label;
   return '<div class="msg out pending '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
-    '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Attachment not stored; reselect if needed · ':''):'')+stamp+badge+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
+    '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Attachment not stored; reselect if needed · ':''):'')+stamp+badge+(staged.has(p)?' · <span class="upload-progress">'+esc(p.reason)+'</span>':p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
 }
 $('log').addEventListener('click',e=>{
   const card=e.target.closest('.pending[data-chat-id]');
   if (!card) return;
   const p=state.pending.find(x=>x.peer===state.selected && x.chatId===card.dataset.chatId);
   if (!p) return;
+  if(e.isTrusted&&e.target.closest('.cancel-upload'))staged.get(p)?.abort();
   if(e.target.closest('.pending-status')){
     const explanation=card.querySelector('.status-help');
     explanation.hidden=!explanation.hidden;return;
@@ -3159,8 +3235,8 @@ async function addPhotos(list,peer,epoch){
   }
   if(state.pendingFiles.some(f=>originals.has(f))){showSendError('Send photos and original files separately',true);return}
   const next=state.pendingFiles.concat(Array.from(list));
-  if(next.length>4){showSendError('Up to 4 photos',true);return}
-  if(next.reduce((n,f)=>n+f.size,0)>10485760){showSendError('Photos exceed 10 MiB total',true);return}
+  if(next.length>20){showSendError('Up to 20 photos',true);return}
+  if(next.reduce((n,f)=>n+f.size,0)>52428800){showSendError('Photos exceed 50 MiB total',true);return}
   if($('input').value.trimStart().startsWith('/')){showSendError('Commands cannot include attachments',true);return}
   checking=true; updateSendState();renderChips();
   try{
@@ -3287,7 +3363,7 @@ $('attachBtn').onclick=()=>{hideMenu();
   window.gateHealth('picker','open',0);makePicker().click()};
 function photos(m){
   if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return '';
-  return m.photos.slice(0,4).map((id,i)=>{
+  return m.photos.slice(0,20).map((id,i)=>{
     if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))return '';
     const url='/api/photo/'+encodeURIComponent(m.peer)+'/'+m.chatId+'/'+i+'/'+id;
     return '<button type="button" class="att open-photo"><img class="photo" src="'+url+'" alt="Photo '+(i+1)+'" referrerpolicy="no-referrer" loading="lazy"></button>';
