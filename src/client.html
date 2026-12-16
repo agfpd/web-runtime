@@ -666,6 +666,13 @@
     html.short #composerWrap { padding-top: 2px; padding-bottom: calc(2px + var(--safe-b)); }
     html.short #input { max-height: 40px; }
     html.short #chips { padding-block: 1px; }
+    /* При низкой клавиатурной области отдельная строка вложений вместе
+       с ошибкой съедала почти весь журнал. Оставляем горизонтальный скролл. */
+    @media (min-width: 540px) {
+      html.short body:not(.recording) #island { display: flex; align-items: center; }
+      html.short #chips { flex: 0 0 30%; min-width: 0; }
+      html.short #composer { flex: 1; min-width: 0; }
+    }
     html.short #sendError { padding-bottom: 1px; }
     html.short #slashMenu { max-height: max(38px, calc(var(--visible) - var(--comp-h) - 48px)); }
     html.short #log { padding-block: 2px; }

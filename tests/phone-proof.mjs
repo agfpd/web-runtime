@@ -1,4 +1,4 @@
-// node tests/phone-proof.mjs /path/to/playwright-core http://127.0.0.1:PORT/phone-check/ /tmp/prefix [chromium]
+// node tests/phone-proof.mjs /path/to/playwright-core http://127.0.0.1:PORT/phone-check/ /tmp/prefix [webkit|chromium] [baseline]
 import { resolve } from 'node:path'
 const [,,pw,url,out,engine='webkit']=process.argv
 if(new URL(url).hostname!=='127.0.0.1') throw Error('Loopback preview only')
@@ -56,6 +56,21 @@ try{
   await measure('land')
   await keyboard(192,65)
   console.log('offset',await page.evaluate(()=>[document.querySelector('header').getBoundingClientRect().top,document.querySelector('#composerWrap').getBoundingClientRect().bottom]))
+  await page.setViewportSize({width:667,height:375})
+  await keyboard(157)
+  await page.evaluate(()=>{
+    addFiles(Array.from({length:8},(_,i)=>new File(['abc'],'attachment'.repeat(16)+i+'.txt')))
+    showSendError('Example error '.repeat(45))
+  })
+  await pause()
+  await measure('short')
+  if(process.argv[6]!=='baseline' && !await page.evaluate(()=>{
+    const q=s=>document.querySelector(s)
+    return q('#log').clientHeight>=36 && q('#input').clientWidth>=120 &&
+      document.activeElement===q('#input') && q('#composerWrap').getBoundingClientRect().bottom<=158 &&
+      document.documentElement.scrollWidth<=innerWidth
+  })) throw Error('Low landscape viewport lost log, focus or composer')
+  await page.evaluate(()=>{state.pendingFiles=[];renderChips();showSendError('')})
   await page.setViewportSize({width:320,height:568})
   await keyboard(305)
   await measure('narrow')
