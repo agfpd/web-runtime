@@ -1461,9 +1461,21 @@ function setVerdict(p,body) {
   repaintAttempt(p);
   return true;
 }
+function gateLocked() {
+  return window.gateReady===true && (document.body.inert || document.body.style.visibility==='hidden');
+}
+function checkingStatus(p,active) {
+  p.checking=active;
+  if (p.peer!==state.selected) return;
+  const button=document.querySelector('.pending[data-chat-id="'+p.chatId+'"] .check-send');
+  if (button) {
+    button.disabled=active;
+    button.textContent=active?'Checking…':'Check status';
+  }
+}
 async function checkAttempt(p) {
-  if (!document.getElementById('input') || p.checking || !state.pending.includes(p) || p.status==='rejected') return;
-  p.checking=true;
+  if (gateLocked() || !document.getElementById('input') || p.checking || !state.pending.includes(p) || p.status==='rejected') return;
+  checkingStatus(p,true);
   try {
     const result=await fetchJson('/api/send-status?peer='+encodeURIComponent(p.peer)+'&id='+p.chatId,{cache:'no-store'});
     if (result.status!==200 || !setVerdict(p,result.body) || p.status==='rejected') return;
@@ -1471,7 +1483,7 @@ async function checkAttempt(p) {
     const page=await fetchJson('/api/messages?peer='+encodeURIComponent(p.peer)+'&scope=sessions',{cache:'no-store'});
     const m=page.status===200 && page.body?.messages?.find(x=>matches(x,p));
     if (m && state.pending.includes(p)) appendLive(m);
-  } finally { p.checking=false; }
+  } finally { checkingStatus(p,false); }
 }
 function checkPending() {
   for (const p of state.pending) if (p.peer===state.selected && p.status!=='sending') checkAttempt(p);
@@ -1502,7 +1514,7 @@ async function submitAttempt(p,opts) {
 }
 function renderPending(p) {
   const label={sending:'Sending…',unknown:'Delivery unknown · not resent',rejected:'Not sent',recorded:'Command recorded',delivered:'Sent'}[p.status];
-  const button=p.status==='unknown' ? '<button type="button" class="check-send">Check status</button>'
+  const button=p.status==='unknown' ? '<button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button>'
     : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
   return '<div class="msg out pending '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
     '<span class="mmeta">'+(p.files ? p.files+' file(s) · ':'')+label+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
@@ -1598,7 +1610,7 @@ function renderChatHeader() {
     $('warnList').classList.remove('open');
     return;
   }
-  pill.style.visibility = 'visible';
+  pill.style.removeProperty('visibility'); // inherit the session lock
   $('chatPeer').textContent = state.selected;
   $('peerAvatar').textContent = state.selected.charAt(0);
   const p = state.peers.find(x => x.personality === state.selected);
@@ -1835,6 +1847,7 @@ function disconnectActivity() {
 }
 
 function connectActivity(peer) {
+  if (gateLocked()) return;
   disconnectActivity();
   // Живой ход НЕ выбрасываем: replay-кольцо движка пересоберёт его НА МЕСТЕ по
   // turnId (handleActivity), а реплей запечатанного хода молча гасится там же.
@@ -2191,6 +2204,7 @@ setInterval(() => {
 // ── activity summary (панель: «чем занят») ─────────────────────────────────────
 let summaryStream;
 function connectActivitySummary() {
+  if (gateLocked()) return;
   summaryStream?.close();
   const es = summaryStream = new EventSource('/api/activity/summary');
   es.addEventListener('summary', ev => {
@@ -2649,6 +2663,14 @@ function suspend(){
 }
 window.addEventListener('pagehide',suspend);
 window.addEventListener('gate-suspend',suspend);
+// The gate reopens streams after verifying the same session family. Only
+// reconcile receipts here; a transport failure never authorizes another POST.
+window.addEventListener('gate-resume',()=>{
+  if (full || gateLocked() || !receiptScope) return;
+  backgroundAt=0;
+  scheduleViewport();
+  checkPending();
+});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()});
 $('lab-logout').addEventListener('click',suspend,true);
 function autosize() {
@@ -2693,6 +2715,7 @@ async function speakMessage(btn, mid) {
 let esStream = null;
 let lastStreamEventAt = 0;
 function connectStream() {
+  if (gateLocked()) return;
   if (esStream) { try { esStream.close(); } catch {} esStream = null; }
   const after = state.lastMsgId > 0 ? '?after=' + state.lastMsgId : '';
   const es = new EventSource('/api/stream' + after);
@@ -2731,6 +2754,7 @@ function setLink(dotId, linkId, label, st) {
 
 let fleetStream;
 function connectFleetEvents() {
+  if (gateLocked()) return;
   fleetStream?.close();
   const es = fleetStream = new EventSource('/api/fleet/events');
   es.onopen = () => { setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
@@ -3423,6 +3447,7 @@ async function bootstrap(){
 document.addEventListener('DOMContentLoaded',bootstrap,{once:true});
 let backgroundAt = 0;
 function resumeConsole() {
+  if (gateLocked()) return;
   if (!receiptScope || document.hidden || !backgroundAt) return;
   const elapsed = Date.now() - backgroundAt;
   backgroundAt = 0;
