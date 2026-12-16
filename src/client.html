@@ -726,6 +726,9 @@ body:not([data-access]) > :is(header,main),body[data-access] #accessStatus,
 body:not([data-access=gate]) #lab-logout {display:none!important}
 #accessStatus {color:var(--label);padding:calc(32px + env(safe-area-inset-top)) 16px}
 #accessStatus button {font:inherit;padding:12px}
+body:not([data-access=gate]) #healthBtn{display:none}
+#healthBtn{color:var(--tint);background:none;font:inherit;border:none;min-height:44px;cursor:pointer;flex:none}
+#healthRows{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -756,6 +759,7 @@ body:not([data-access=gate]) #lab-logout {display:none!important}
     <div id="pendingWarning" role="alert" hidden>Some pending messages could not be recovered or cleared. Check history before sending.</div>
     <div id="peers"></div>
     <div id="legend"></div>
+    <button id="healthBtn" type="button">Connection details</button>
   </div>
   <div id="chat">
     <div id="chatHeader">
@@ -786,6 +790,12 @@ body:not([data-access=gate]) #lab-logout {display:none!important}
     </div>
   </div>
 </main>
+<dialog id="healthDialog" aria-labelledby="healthTitle">
+  <strong id="healthTitle">Connection details</strong>
+  <p>Local counts only · up to 3 minutes. HTTP status is not proof of delivery.</p>
+  <div id="healthRows"></div>
+  <button type="button" id="healthClose">Close</button>
+</dialog>
 <dialog id="pushDialog" aria-labelledby="pushTitle">
   <strong id="pushTitle">Notifications</strong>
   <p id="pushDescription"></p>
@@ -931,19 +941,77 @@ const IMAGE_EXT = new Set(['png','jpg','jpeg','gif','webp','avif']);
 const AUDIO_EXT = new Set(['ogg','oga','opus','mp3','m4a','wav','aac','flac']);
 const VIDEO_EXT = new Set(['mp4','webm','mov']);
 
+// OwnerGate only. Bounded aggregates for this page, never a request trace.
+// Accept only enumerated phases/outcomes. Do not retain an error, request,
+// response, timestamp per action, identity, or free-form label.
+const healthRows=new Map();
+const healthPhases={access:'Access check',receipt:'Delivery check',photo:'Photo send',text:'Message send',voice:'Voice upload / recognition'};
+const healthNames={timeout:'deadline exceeded',aborted:'aborted',offline:'browser offline',network:'network error',invalid:'invalid response'};
+function expireHealth(){
+  for(const [key,row] of healthRows)if(row.until<=Date.now())healthRows.delete(key);
+}
+function healthLabel(result){
+  if(Number.isInteger(result)&&result>=100&&result<=599){
+    const hint={408:'request timeout',413:'too large',429:'busy or rate limited'}[result];
+    return 'HTTP '+result+(hint?' · '+hint:'');
+  }
+  return typeof result==='string' && Object.hasOwn(healthNames,result)?healthNames[result]:null;
+}
+function renderHealth(){
+  const list=$('healthRows');
+  if(!list)return;
+  list.textContent=Array.from(healthRows.values(),row=>
+    row.name+' × '+row.count+' · max '+row.max+' ms').join('\n') || 'No recent checks';
+}
+window.gateHealth=function(phase,result,ms){
+  if(window.gateReady!==true || typeof phase!=='string' || !Object.hasOwn(healthPhases,phase) ||
+     !Number.isFinite(ms) || ms<0 || !$('healthDialog'))return;
+  const label=healthLabel(result);
+  if(!label)return;
+  expireHealth();
+  const name=healthPhases[phase]+' · '+label;
+  const row=healthRows.get(name)||{name,count:0,max:0,until:Date.now()+180000};
+  row.count++;
+  row.max=Math.max(row.max,Math.round(ms));
+  if(!healthRows.has(name)&&healthRows.size>=24)healthRows.delete(healthRows.keys().next().value);
+  healthRows.set(name,row);
+  if($('healthDialog').open)renderHealth();
+};
+$('healthBtn').onclick=()=>{
+  if(full || gateLocked())return;
+  expireHealth();renderHealth();$('healthDialog').showModal();
+};
+$('healthClose').onclick=()=>$('healthDialog').close();
+$('healthDialog').onclose=()=>{if($('healthRows'))$('healthRows').textContent=''};
+setInterval(()=>{
+  if(!healthRows.size)return;
+  expireHealth();
+  if($('healthDialog')?.open)renderHealth();
+},15000);
+function transportFailure(e,signal){
+  if(signal?.reason?.name==='TimeoutError'||e?.name==='TimeoutError')return 'timeout';
+  if(signal?.aborted||e?.name==='AbortError')return 'aborted';
+  return navigator.onLine===false?'offline':'network';
+}
+
 async function fetchJson(path, opts) {
+  const phase=window.gateReady!==true?null:path==='/api/send'?(opts?.body instanceof FormData?'photo':'text'):
+    path==='/api/voice/stt'?'voice':path.startsWith('/api/send-status?')?'receipt':null;
+  const start=performance.now();
   // Bound reads, including a stalled response body. Never retry a mutation.
   const read = !opts?.method || opts.method === 'GET';
   const controller = read ? new AbortController() : null;
-  const timer = read ? setTimeout(() => controller.abort(), 12000) : null;
+  const timer = read ? setTimeout(() => controller.abort(new DOMException("Deadline","TimeoutError")), 12000) : null;
   let res, text;
   try {
     res = await fetch(path, read ? { ...opts, signal: controller.signal } : opts);
     text = await res.text();
   } catch (e) {
+    if(phase)window.gateHealth(phase,transportFailure(e,controller?.signal||opts?.signal),performance.now()-start);
     if (!read) throw e;
     return { status: 0, body: { error: 'connection unavailable' } };
   } finally { clearTimeout(timer); }
+  if(phase)window.gateHealth(phase,res.status,performance.now()-start);
   let body = null;
   try {
     body = JSON.parse(text);
@@ -1543,7 +1611,7 @@ function setVerdict(p,body) {
     if(vault)sealAttempt(p,true).catch(storageWarning);
     p.reason=typeof body.error==='string' ? body.error : '';
   } else if (['delivered','recorded'].includes(body.status) && Number.isSafeInteger(body.messageId)) {
-    p.status=body.status;
+    p.status=body.status;p.reason='';
   } else return false;
   repaintAttempt(p);
   return true;
@@ -1596,7 +1664,18 @@ async function submitAttempt(p,opts) {
   }
   opts.headers['X-Chat-ID']=p.chatId;
   opts.redirect='error';
-  const timer=setTimeout(()=>uncertain(p),15000);
+  // Gate allows 90s for multipart and up to 20s for the origin. A
+  // deadline means unknown delivery, never permission to repeat a POST.
+  const upload=!full && p.files>0;
+  const controller=upload?new AbortController():null;
+  if(controller)opts.signal=controller.signal;
+  const timer=setTimeout(()=>{
+    if(controller){
+      p.reason='Photo send · deadline exceeded';
+      controller.abort(new DOMException('Deadline','TimeoutError'));
+    }
+    uncertain(p);
+  },upload?120000:15000);
   try {
     const {status,body}=await fetchJson('/api/send',opts);
     if (!state.pending.includes(p)) return;
@@ -1606,8 +1685,12 @@ async function submitAttempt(p,opts) {
       return;
     }
     if ((status===200||status===422) && body?.ok===false && body.status==='rejected' && setVerdict(p,body)) return;
+    if(!full)p.reason=(upload?'Photo send':'Message send')+' · '+(status===200?'unconfirmed response':healthLabel(status));
     uncertain(p);
-  } catch { uncertain(p); }
+  } catch(e) {
+    if(!full)p.reason=(upload?'Photo send':'Message send')+' · '+healthLabel(transportFailure(e,opts.signal));
+    uncertain(p);
+  }
   finally { clearTimeout(timer); }
 }
 function renderPending(p) {
@@ -2726,7 +2809,7 @@ async function transcribe(r){
   r.chunks.length=0;
   if(!audio.size){cancelRecording('Empty recording · not sent');return}
   voiceHint('Transcribing…');
-  r.timeout=setTimeout(()=>r.abort.abort(),60000);
+  r.timeout=setTimeout(()=>r.abort.abort(new DOMException('Deadline','TimeoutError')),full?60000:155000);
   try{
     const form=new FormData();
     form.append('peer',r.peer);form.append('file',audio,full?(mp4?'voice.m4a':r.mime.includes('ogg')?'voice.ogg':'voice.weba'):mp4?'voice.mp4':'voice.webm');
