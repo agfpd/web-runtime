@@ -1314,7 +1314,9 @@ function mergeMessages(list) {
 
 async function loadRecent() {
   try {
-  const { status, body } = await fetchJson('/api/messages?limit=300');
+  // The sidebar uses fleet state, not history. Seed the SSE replay
+  // cursor without downloading every chat before one is selected.
+  const { status, body } = await fetchJson(state.meta?.messagePage===40?'/api/messages?limit=1':'/api/messages?limit=300');
   if (status !== 200 || !Array.isArray(body.messages)) return;
   mergeMessages(body.messages);
   } catch {
@@ -1330,11 +1332,11 @@ async function loadPeerHistory(peer) {
   state.historyLoading[peer] = true;
   state.historyLoadError[peer] = false;
   try {
-  const [{ status, body }, gotTurns] = await Promise.all([
-    fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions'),
-    loadPeerTurns(peer),
-  ]);
-  if (status !== 200 || !Array.isArray(body.messages)) throw new Error('history unavailable');
+  // Never use unscoped prefetch to infer the visible session boundary.
+  const messages=fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions'+(state.meta?.messagePage===40?'&limit=40':''));
+  const actions=loadPeerTurns(peer).catch(()=>false);
+  const {status,body}=await messages;
+  if (status !== 200 || !Array.isArray(body.messages)) {await actions;throw new Error('history unavailable')}
   state.sessionStarts[peer] = Array.isArray(body.sessionStarts) ? body.sessionStarts : [];
   // Граница вида — сервер посчитал её по транскриптам агента. renderLog применяет
   // её САМ ко всему state.messages: сообщения попадают туда не только отсюда, но и
@@ -1344,8 +1346,12 @@ async function loadPeerHistory(peer) {
   state.noOlder[peer] = body.hasOlder === false;
   state.olderBefore[peer] = body.messages[0]?.id;
   mergeMessages(body.messages);
-  if (!gotTurns) throw new Error('turn history unavailable');
-  state.historyLoaded[peer] = true;
+  if(body.messages.length){
+    state.historyLoaded[peer]=true;
+    if(state.selected===peer)renderLog();
+  }
+  if(!await actions)throw new Error('turn history unavailable');
+  state.historyLoaded[peer]=true;
   } catch {
     state.historyLoadError[peer] = true;
   } finally {
@@ -1360,7 +1366,7 @@ async function loadPeerHistory(peer) {
 async function loadPeerTurns(peer, older) {
   const before = state.olderTurnsBefore[peer];
   const query = older ? '&limit=200' + (before === undefined ? '' : '&before=' + before +
-    '&beforeId=' + encodeURIComponent(state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions';
+    '&beforeId=' + encodeURIComponent(state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(state.meta?.turnPage===12?'&limit=12':'');
   const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + query);
   if (status !== 200 || !Array.isArray(body.turns)) return false;
   state.noOlderTurns[peer] = body.hasOlder === false || (older && !body.turns.length);
@@ -1380,7 +1386,7 @@ async function loadPeerTurns(peer, older) {
   // Живой ход (из SSE-replay) не трогаем — он ещё не записан на диск. Ключи живого
   // и durable — ОДНО пространство id (turnId = id записи): ход, успевший кончиться
   // и записаться, приходит в restored под тем же ключом — durable-истина побеждает.
-  const merged = new Map((older ? state.turns[peer] || [] : []).map(t => [t.key, t]));
+  const merged = new Map((state.turns[peer] || []).map(t => [t.key, t]));
   for (const t of restored) merged.set(t.key, t);
   if (live && !merged.has(live.key)) merged.set(live.key, live);
   state.turns[peer] = [...merged.values()].sort((a, b) => a.startedAt - b.startedAt);
@@ -1393,7 +1399,7 @@ function hasOlderHistory(peer) {
 
 async function loadOlder() {
   const peer = state.selected;
-  if (!peer || state.loadingOlder[peer]) return;
+  if (!peer || state.historyLoading[peer] || state.loadingOlder[peer]) return;
   state.loadingOlder[peer] = true;
   state.showAll[peer] = true;
   state.historyError[peer] = false;
@@ -1823,11 +1829,12 @@ function paintPending(keepScroll,confirmed) {
   if(!peer || !state.historyLoaded[peer] || !log.querySelector('.msg:not(.pending)')){
     renderLog(keepScroll);return;
   }
+  syncReading();
   for(const card of log.querySelectorAll(':scope > .pending'))card.remove();
   const html=(confirmed?renderMessage(confirmed,false):'')+
     state.pending.filter(p=>p.peer===peer).map(renderPending).join('');
   log.insertAdjacentHTML('beforeend',html);
-  if(!keepScroll){followTail=true;log.scrollTop=log.scrollHeight}
+  preserveReading();
 }
 function atLedgerEnd(m){
   const peer=m.peer;
@@ -1835,7 +1842,8 @@ function atLedgerEnd(m){
   // The reference ordering decides ties and hidden history. A new session
   // divider, turn split or filtered row always uses the complete renderer.
   const starts=state.sessionStarts[peer]||[];
-  if(starts.length && !rows.some(x=>x!==m && Date.parse(x.ts)>=Math.max(...starts)))return false;
+  const newest=starts.reduce((a,b)=>Math.max(a,b),-Infinity);
+  if(starts.length && !rows.some(x=>x!==m && Date.parse(x.ts)>=newest))return false;
   const last=ledgerOrder(rows,state.turns[peer]||[]).at(-1);
   return last?.kind==='msg' && last.ref===m.id;
 }
@@ -1865,7 +1873,8 @@ function renderLog(keepScroll) {
   const hiddenByCutoff = all.length - rows.length;
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
-  const older = ((!state.showAll[sel] && hiddenByCutoff > 0) || hasOlderHistory(sel))
+  const older = state.historyLoading[sel]?'<span class="sysnote" role="status">Loading actions…</span>':
+    state.historyLoadError[sel]?'<button id="retryActions">Actions unavailable · retry</button>': ((!state.showAll[sel] && hiddenByCutoff > 0) || hasOlderHistory(sel))
     ? '<button id="older">' + (state.historyError[sel] ? 'could not load earlier history · retry' : 'show earlier') + '</button>' : '';
   // Лента = сообщения И блоки ходов в одной хронологии (правка владельца п.4):
   // ход стоит на СВОЁМ месте — сразу за сообщением, на которое отвечает (afterId),
@@ -1894,6 +1903,7 @@ function renderLog(keepScroll) {
     ? body
     : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>'))
     + pend.map(renderPending).join('');
+  document.getElementById('retryActions')?.addEventListener('click',()=>{loadPeerHistory(sel);renderLog(true)});
   const olderBtn = document.getElementById('older');
   if (olderBtn) {
     olderBtn.style.display = 'inline-block';

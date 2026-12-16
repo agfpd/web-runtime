@@ -528,6 +528,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
+          messagePage: 40,
+          turnPage: 12,
           chatReceipts: 1,
           strictAlias: 1,
           accessProfile: 'console-v1',
@@ -551,7 +553,9 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         if (opts.store && scope === 'sessions' && peerParam && before === undefined) {
           const starts = (opts.sessionStarts ?? recentSessionStarts)(peerParam, 2, env)
           const cutoff = starts.length ? starts[starts.length - 1] : null
-          const all = opts.store.query({ peer: peerParam, limit: 1000 })
+          // Opt-in initial page. The session boundary and older cursor are
+          // unchanged; callers without the explicit page keep the legacy view.
+          const all = opts.store.query({ peer: peerParam, limit: url.searchParams.get('limit') === '40' ? 40 : 1000 })
           const messages = cutoff === null ? all : all.filter(m => Date.parse(m.ts) >= cutoff)
           return json(200, {
             messages,
