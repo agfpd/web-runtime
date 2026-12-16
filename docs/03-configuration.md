@@ -71,3 +71,28 @@ The peer-profile passport section this runtime owns:
 
 Opaque to the foundation; nothing else is stored there. Perimeter auth, TLS,
 hostnames — deliberately NOT here: they belong to the operator's tunnel layer.
+
+## Optional reply feed for a separate access gateway
+
+Disabled unless the operator sets `WEB_RUNTIME_GATE_PUSH_SOCKET` in the router
+environment. Use a dedicated, canonical absolute path of at most 100 bytes under
+an existing private directory owned by the service user (0700). Reserve that
+name and its `.owner` sibling exclusively for this service (both 0600).
+The trust boundary is the local OS account, not a browser credential. Never
+mount the socket in an HTTP proxy, tunnel or other web surface.
+
+A gateway running under that account can read `GET /api/gate-push/events`
+with Host `localhost` over this Unix socket only. SSE events carry a live
+message id and peer, not text, topic, attachments or history. There is no replay.
+The gateway must filter peers, check the device grant for each notification,
+restrict destinations and maintain its own subscriptions. This feature neither
+changes the console's VAPID key nor registers any device. An unavailable socket
+disables the feed, not the console. On a hard restart the service checks the
+owner marker, process liveness and socket before reclaiming a stale endpoint.
+If ownership cannot be proved, inspect the files with the service stopped.
+
+The same client requires an explicit access profile from `/api/meta`.
+The full console supplies `console-v1`; a compatible gateway pins the client's
+bytes, supplies its authentication adapter and `gate-v1` profile, and must
+enforce all privileges on the server. Only that gateway serves `gate-sw.js`.
+The two origins retain separate login state, workers and push permissions.

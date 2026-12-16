@@ -28,6 +28,7 @@
 
 import { mkdirSync, existsSync, readFileSync } from 'fs'
 import { join } from 'path'
+import { startGatePush } from './gatePush.ts'
 import {
   BIN_NAME,
   DEFAULT_PORT,
@@ -507,8 +508,12 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     push: { publicKey: vapid.publicKey, store: subscriptions },
   })
   installStdinEnvelopeReader(hub, owner.personality)
+  const stopGatePush = await startGatePush(process.env.WEB_RUNTIME_GATE_PUSH_SOCKET, hub)
+    .catch(() => { logEvt('gate-push.disabled', { reason: 'socket unavailable' }) })
+  if (stopGatePush) logEvt('gate-push.ready', {})
 
   const cleanup = () => {
+    try { stopGatePush?.() } catch {}
     try {
       clearInterval(approvalTimer)
     } catch {}

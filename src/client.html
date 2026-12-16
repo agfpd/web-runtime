@@ -700,7 +700,10 @@
 #chatPeer { white-space:normal; overflow-wrap:anywhere; }
 .tcard.flat .thdr { cursor:default; }
 .tcard.flat .chev { display:none; }
-@media(max-width:440px){#linkFleet,#sysInd{display:none}}
+@media(max-width:440px){body[data-access=gate] :is(#linkFleet,#sysInd){display:none}}
+@media(max-width:350px){header .title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+#pushDialog {width:min(340px,88vw)}
+#pushEnable {background:var(--accent);color:white}
   .slash-item { width:100%; color:var(--label); background:none; text-align:left; border:none; font:inherit }
   .open-photo { background:none; border:none; color:inherit; cursor:zoom-in; max-width:100%; padding:0; }
   dialog { position:fixed; top:calc(var(--pan) + var(--visible) / 2); bottom:auto; margin:0 auto; transform:translateY(-50%); max-width:84vw; max-height:calc(var(--visible) - 24px); overflow:auto; background:var(--bg2); color:var(--label); border:1px solid var(--separator); border-radius:16px; padding:16px; overflow-wrap:anywhere; }
@@ -779,6 +782,14 @@ body:not([data-access=gate]) #lab-logout {display:none!important}
     </div>
   </div>
 </main>
+<dialog id="pushDialog" aria-labelledby="pushTitle">
+  <strong id="pushTitle">Notifications</strong>
+  <p id="pushDescription"></p>
+  <p id="pushState" role="status"></p>
+  <button type="button" id="pushEnable" hidden>Enable</button>
+  <button type="button" id="pushDisable" hidden>Disable</button>
+  <button type="button" id="pushClose" autofocus>Close</button>
+</dialog>
 <dialog id="confirmControl" aria-labelledby="confirmPeer">
 <strong id="confirmPeer"></strong><p id="confirmEffect"></p>
 <div><button id="cancelControl" autofocus>Cancel</button><button id="approveControl">Confirm</button></div>
@@ -3217,89 +3228,152 @@ $('approvals').addEventListener('input', e => {
 // title и body: кнопок «разрешить/отклонить» там не бывает, тап ведёт в консоль.
 const pushSupported = 'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window;
 
-async function initPush() {
-  if(!full)return;
-  if (!pushSupported) return; // не установлено на домашний экран / не тот браузер
-  $('pushBtn').hidden = false;
-  try {
-    await navigator.serviceWorker.register('/sw.js');
-  } catch (err) {
-    // Классическая грабля за auth-гейтом: 302 на /sw.js → регистрация падает
-    // (спека требует ответа без редиректа). У нас на этот путь стоит bypass.
-    console.warn('service worker registration failed', err);
-    renderPushBtn('error');
-    return;
-  }
-  if (Notification.permission === 'granted') {
-    // Подписка могла умереть незаметно (известная беда iOS) — ресинкаем при
-    // каждом запуске, а не считаем запись вечной. Разрешение уже есть → жеста
-    // не требуется.
-    await subscribePush(true);
-  } else {
-    renderPushBtn(Notification.permission === 'denied' ? 'denied' : 'off');
-  }
+// A registration belongs to this origin. Gate enrollment also belongs to the
+// authenticated family. Never turn a browser permission into server consent.
+let pushEpoch = 0, pushBusy = false, pushInfo = null;
+function installedApp(){
+  return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 }
-
-function renderPushBtn(state) {
-  const b = $('pushBtn');
-  b.innerHTML = state === 'on' ? ICON_BELL : ICON_BELL_OFF;
-  b.title = state === 'on' ? 'notifications on — tap to turn off'
-    : state === 'denied' ? 'notifications blocked in device settings'
-    : state === 'error' ? 'notifications unavailable (see browser console)'
-    : 'enable notifications';
-  b.dataset.state = state;
+function pushStatus(message, enabled=false, enable=false, disable=enabled){
+  const button=$('pushBtn');
+  button.innerHTML=enabled ? ICON_BELL : ICON_BELL_OFF;
+  button.title=message;
+  button.setAttribute('aria-label','Notifications · '+message);
+  button.dataset.state=enabled?'on':'off';
+  $('pushState').textContent=message;
+  $('pushEnable').hidden=!enable;
+  $('pushDisable').hidden=!disable;
 }
-
-async function subscribePush(silent) {
-  const reg = await navigator.serviceWorker.ready;
-  const { status, body } = await fetchJson('/api/push/key');
-  if (status !== 200 || !body.key) { renderPushBtn('error'); return; }
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true, // обязателен: тихих пушей Safari не прощает
-      applicationServerKey: body.key,
+function subscriptionPath(action){
+  return full ? '/api/push/'+({key:'key',enable:'subscribe',disable:'unsubscribe'})[action]
+              : '/api/gate-push/'+action;
+}
+async function pushPost(action,data){
+  const headers={'Content-Type':'application/json'};
+  if(!full){
+    headers['X-Owner']='1';
+    headers['X-Session-Family']=receiptScope;
+  }
+  const abort=new AbortController();
+  const timeout=setTimeout(()=>abort.abort(),12000);
+  try{
+    const result=await fetchJson(subscriptionPath(action),{
+      method:'POST', headers, body:JSON.stringify(data), signal:abort.signal, redirect:'error',
     });
-  }
-  const json = sub.toJSON();
-  const res = await fetchJson('/api/push/subscribe', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
-  });
-  renderPushBtn(res.status === 200 && res.body.ok ? 'on' : 'error');
-  if (!silent && !(res.status === 200 && res.body.ok)) showSendError(res.body.error || 'could not enable notifications');
+    return result.status===200 && result.body?.ok===true;
+  }finally{clearTimeout(timeout)}
 }
-
-async function togglePush() {
-  const state = $('pushBtn').dataset.state;
-  if (state === 'on') {
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
-    if (sub) {
-      await fetchJson('/api/push/unsubscribe', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ endpoint: sub.endpoint }),
-      });
-      await sub.unsubscribe();
+function subscriptionData(sub){
+  const {endpoint,keys}=sub.toJSON();
+  return {endpoint,keys};
+}
+async function readPush(resync=false){
+  if(pushBusy)return;
+  const epoch=++pushEpoch;
+  pushInfo=null;
+  pushStatus('Checking notifications…');
+  const current=()=>epoch===pushEpoch && !!$('pushBtn');
+  let timeout;
+  try{
+    const {status,body}=await fetchJson(subscriptionPath('key'),{cache:'no-store',redirect:'error'});
+    if(!current())return;
+    if(status!==200 || typeof body?.key!=='string' || !body.key ||
+       (!full && typeof body.enabled!=='boolean'))throw Error();
+    const serverOn=!full && body.enabled;
+    pushInfo={serverOn};
+    if(!full && body.ready!==true){
+      pushStatus('Reply channel unavailable',false,false,serverOn);return;
     }
-    renderPushBtn('off');
-    return;
-  }
-  if (Notification.permission === 'denied') {
-    showSendError('notifications blocked — enable them for this app in device settings');
-    return;
-  }
-  // КРИТИЧНО: запрос разрешения — синхронно из обработчика тапа. Apple дословно:
-  // «call the push subscription method immediately from the gesture's event handler».
-  // Любой await до этого места — и жест «протухнет», iOS откажет.
-  Notification.requestPermission().then(async p => {
-    if (p !== 'granted') { renderPushBtn(p === 'denied' ? 'denied' : 'off'); return; }
-    await subscribePush(false);
-  });
+    if(!full && !installedApp()){
+      pushStatus('Open this app from your Home Screen to enable notifications.',false,false,serverOn);return;
+    }
+    if(!pushSupported || !isSecureContext || top!==window){
+      pushStatus('Notifications unavailable in this browser',false,false,serverOn);return;
+    }
+    const registration=full ? navigator.serviceWorker.register('/sw.js')
+                            : navigator.serviceWorker.register('/gate-sw.js',{scope:'/',updateViaCache:'none'});
+    const reg=await Promise.race([registration.then(()=>navigator.serviceWorker.ready),
+      new Promise((_,reject)=>{timeout=setTimeout(reject,12000)})]);
+    if(!current())return;
+    const sub=await reg.pushManager.getSubscription();
+    if(!current())return;
+    pushInfo={reg,sub,key:body.key,serverOn};
+    const permission=Notification.permission;
+    if(permission==='denied'){
+      pushStatus('Notifications blocked in device settings',false,false,serverOn||!!sub);return;
+    }
+    if(full && resync && sub && permission==='granted'){
+      // Maintain an existing legacy subscription, but never recreate a disabled one.
+      if(!await pushPost('enable',subscriptionData(sub)))throw Error();
+      if(!current())return;
+    }
+    const on=!!sub && permission==='granted' && (full||serverOn);
+    pushStatus(on?'Notifications on':serverOn?'Reconnect this device':'Notifications off',on,!on,on||serverOn||!!sub);
+  }catch{
+    if(current())pushStatus('Notifications unavailable · reopen to check',false,false,!!pushInfo?.serverOn);
+  }finally{clearTimeout(timeout)}
 }
-
-$('pushBtn').addEventListener('click', togglePush);
+async function changePush(e,enable){
+  if(!e.isTrusted || pushBusy || !$('pushDialog').open || !pushInfo ||
+     document.hidden || (!full && document.body.style.visibility==='hidden'))return;
+  const info=pushInfo, epoch=++pushEpoch;
+  const current=()=>epoch===pushEpoch && !!$('pushBtn');
+  pushBusy=true;
+  pushStatus(enable?'Enabling…':'Disabling…');
+  try{
+    if(enable){
+      if(!info.reg || (!full && !installedApp()))throw Error();
+      // Ask on the click stack, before any fetch/registration waits.
+      const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+      if(!current())return;
+      if(permission!=='granted'){
+        pushStatus(permission==='denied'?'Notifications blocked in device settings':'Permission not granted',
+          false,permission!=='denied',info.serverOn||!!info.sub);return;
+      }
+      const sub=info.sub||await info.reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:info.key});
+      if(!current())return;
+      info.sub=sub;
+      if(!await pushPost('enable',subscriptionData(sub)))throw Error();
+      if(current())pushStatus('Notifications on',true);
+    }else{
+      if(full&&!info.sub)throw Error();
+      if(!await pushPost('disable',full?{endpoint:info.sub.endpoint}:{}))throw Error();
+      if(!current())return;
+      // Gate owns the subscription for a family, not a shared origin-wide setting.
+      // Remove local consent as well; an old browser grant cannot auto-enable Gate.
+      if(info.sub)await info.sub.unsubscribe();
+      if(!current())return;
+      info.sub=null;
+      pushStatus('Notifications off',false,!!info.reg&&Notification.permission!=='denied');
+    }
+  }catch{
+    if(current())pushStatus('Change not confirmed · reopen to check',false,false,!!info.sub||info.serverOn);
+  }finally{pushBusy=false}
+}
+function initPush(){
+  if(full?!pushSupported:state.meta.gatePush!==true)return;
+  $('pushBtn').hidden=false;
+  pushStatus('Reply notifications');
+  if(full)readPush(true);
+}
+$('pushBtn').onclick=e=>{
+  if(!e.isTrusted || $('pushDialog').open)return;
+  $('pushDescription').textContent=full?'Replies, notices and approvals on this device.':
+    'Replies only. No names or message text. Signing out stops new notifications.';
+  $('pushDialog').showModal();
+  readPush();
+};
+$('pushEnable').onclick=e=>changePush(e,true);
+$('pushDisable').onclick=e=>changePush(e,false);
+$('pushClose').onclick=()=>$('pushDialog').close();
+function cancelPush(){
+  pushEpoch++;
+  pushInfo=null;
+  if($('pushDialog')?.open)$('pushDialog').close();
+}
+window.addEventListener('gate-suspend',cancelPush);
+window.addEventListener('pagehide',cancelPush);
+$('lab-logout').addEventListener('click',cancelPush,true);
 
 // ── theme toggle (правка владельца: dark независимо от системы) ────────────────
 // Три режима: auto (следует системе) → light → dark. Ранний скрипт в <head> уже
@@ -3336,8 +3410,9 @@ async function bootstrap(){
   if(full){
     loadVoiceHealth(); loadApprovals();
     state.ntcDismissed = loadDismissed();
-    loadNotices(); initPush();
+    loadNotices();
   }
+  initPush();
   connectFleetEvents(); connectActivitySummary(); connectStream(); loadRecent();
 }
 document.addEventListener('DOMContentLoaded',bootstrap,{once:true});
