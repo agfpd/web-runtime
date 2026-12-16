@@ -69,3 +69,34 @@ export function webNotices(rows: Record<string, any>[], latest?: IncidentIndex) 
   }
   return out
 }
+
+// Reduce before dropping scope fields. A peer-bound record cannot become
+// a global incident by losing its recipient during projection.
+export function ownerNotices(rows: Record<string, any>[], latest: IncidentIndex) {
+  const safe: Record<string, any>[] = []
+  for (const n of rows) {
+    if (!n || n.audience !== 'owner' || ['peer','target','recipient','fromPersonality'].some(k => k in n)) continue
+    if (isNotifierKind(n.kind)) {
+      if (!('personality' in n || 'runtime' in n || 'sessionId' in n)) safe.push(n)
+      continue
+    }
+    const goal = n.kind === 'peer-goal-stalled'
+    if ((!goal && n.kind !== 'peer-mute') || typeof n.id !== 'string' || !/^n[1-9]\d{0,15}$/.test(n.id) ||
+        typeof n.personality !== 'string' || !/^[a-z0-9_-]{1,64}$/.test(n.personality) ||
+        n.personality === 'iapeer-system' || !natural(n.count) || !n.count ||
+        !(n.runtime === 'codex' || (!goal && n.runtime === 'claude'))) continue
+    const types = goal ? ['blocked','usage_limited','budget_limited'] :
+      ['rate_limit','overloaded','rate_limit_reached','usage_limit_exceeded']
+    const errorType = types.includes(n.errorType) ? n.errorType : 'unknown'
+    if (goal && errorType === 'unknown') continue
+    const { id, personality, kind, runtime, count, audience } = n
+    const item: Record<string, unknown> = { id, personality, kind, runtime, count, audience, errorType }
+    for (const field of ['createdMs','lastMs','expiresMs','resetsAtMs']) {
+      if (natural(n[field]) && n[field] < 8640000000000000) item[field] = n[field]
+    }
+    if (!goal && typeof n.model === 'string' && /^[\w][\w.:+ -]{0,63}(?:\/[\w][\w.:+ -]{0,63})?$/.test(n.model) &&
+        !n.model.includes('..')) item.model = n.model
+    safe.push(item)
+  }
+  return webNotices(safe, latest)
+}

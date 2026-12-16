@@ -23,7 +23,7 @@
 // the durable JSONL HistoryStore (history.ts) when wired (cli run does).
 
 import { ToolDetails } from './toolDetails.ts'
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { CHAT_ID, SendReceipts } from './sendReceipts.ts'
 import { noteFleetSnapshot } from './opencode.ts'
 import { existsSync, statSync } from 'fs'
@@ -50,7 +50,7 @@ import {
 } from './commands.ts'
 import { saveUpload as saveUploadDefault, type SavedUpload } from './uploads.ts'
 import { TTS_TEXT_LIMIT, resolveVoiceProvider, voiceStt, voiceTts } from './voice.ts'
-import { isNotifierKind, incident, webNotices, type IncidentIndex } from './notifierNotice.ts'
+import { isNotifierKind, incident, webNotices, ownerNotices, type IncidentIndex } from './notifierNotice.ts'
 import { WebIngress, assessmentRoot } from './assessment.ts'
 import { recentSessionStarts } from './activity.ts'
 import { ICON_APPLE180, ICON_I192, ICON_I512, ICON_MASKABLE512, iconBytes } from './icons.ts'
@@ -389,6 +389,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
     createHmac('sha256', aliasKey).update(JSON.stringify([peer, name, template])).digest('hex')
   const details = new ToolDetails(env)
   const receipts = new SendReceipts(env)
+  const projected: IncidentIndex = new Map()
   const incidents: IncidentIndex = new Map()
   const ingress = new WebIngress(assessmentRoot(env))
   const server = Bun.serve({
@@ -534,7 +535,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
-          toolDetails: 1,
+          toolDetails: 1, boundTts: 1,
           recoverPage: 40,
           messagePage: 40,
           turnPage: 12,
@@ -940,6 +941,37 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         return json(200, { ok: true, voice: provider ? { endpoint: provider.endpoint, version: provider.version ?? null } : null })
       }
 
+      // Unlike full console TTS, the gateway can only speak a recorded
+      // incoming reply. Gate verifies session, allowlist and claims the UUID.
+      if (path === '/api/voice/tts-message') {
+        const h = req.headers
+        if (method !== 'POST' || h.get('x-owner') !== '1' || h.get('sec-fetch-site') !== 'same-origin' ||
+            h.get('origin') !== 'http://' + h.get('host') || h.get('content-type') !== 'application/json' ||
+            !CHAT_ID.test(h.get('x-chat-id') ?? '') || url.search) return json(403, { ok: false })
+        const body = await req.json().catch(() => null) as Record<string, unknown> | null
+        if (!body || Object.keys(body).length !== 3 || typeof body.peer !== 'string' ||
+            !NAME_RE.test(body.peer) || body.peer === 'iapeer-system' || h.get('x-iapeer-peer') !== body.peer ||
+            typeof body.id !== 'number' || !Number.isSafeInteger(body.id) || body.id < 1 ||
+            typeof body.digest !== 'string' || !/^[a-f0-9]{64}$/.test(body.digest)) return json(400, { ok: false })
+        const m = findMessage(body.id)
+        if (!m || m.peer !== body.peer || m.dir !== 'in' || m.kind || m.runtime === 'core' ||
+            m.topic === 'delivery-acceptance' || m.intelligence !== 'artificial' || !m.text.trim() ||
+            createHash('sha256').update(m.text).digest('hex') !== body.digest) return json(409, { ok: false })
+        try {
+          const result = await (opts.tts ?? voiceTts)(m.text.slice(0, Math.min(2000,TTS_TEXT_LIMIT)).trim(), {}, env)
+          if (result.ok) {
+            const mime = result.contentType.split(';')[0]!.trim().toLowerCase()
+            if (['audio/ogg','audio/mpeg','audio/wav','audio/mp4','audio/webm'].includes(mime)) {
+              return new Response(result.body, { headers: {
+                'content-type': mime, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+              } })
+            }
+            await result.body?.cancel()
+          }
+        } catch { /* Never propagate provider diagnostics. */ }
+        return json(502, { ok: false })
+      }
+
       if (path === '/api/voice/tts') {
         if (method !== 'POST') return json(405, { error: 'method not allowed — POST' })
         let body: Record<string, unknown>
@@ -1001,6 +1033,14 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
         const suffix = noticeItem ? '/' + encodeURIComponent(noticeItem[1]) : ''
         const r = await fleetGetJson('/fleet/v1/notices' + suffix, env)
+        if (!noticeItem && url.search === '?projection=owner-v1') {
+          try {
+            const rows = r.status === 200 && JSON.parse(r.body).notices
+            if (Array.isArray(rows)) return Response.json({ notices: ownerNotices(rows, projected) },
+              { headers: { 'cache-control': 'private, no-store' } })
+          } catch { /* Fail closed. */ }
+          return json(502, { ok: false })
+        }
         if (r.status !== 200) return new Response(r.body, { status: r.status, headers: { 'content-type': r.contentType } })
         try {
           const body = JSON.parse(r.body)

@@ -1158,6 +1158,7 @@ async function fetchJson(path, opts) {
 // The server controls the API. UI profiles only decide which controls and
 // transports to use. Never infer full access from a missing gateway field.
 let full = false;
+function feature(name) { return full || state.meta?.ownerFeatures?.[name]===1 }
 function allowed(peer) {
   return !!receiptScope && state.peers.some(p=>p.personality===peer);
 }
@@ -1590,9 +1591,10 @@ function renderMessage(m, fresh) {
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
   const confirmed=m.dir==='out' && m.peer===state.selected && m.chatId && Number.isSafeInteger(m.id);
   metaBits.push(esc(fmtTs(m.ts))+(confirmed?' <span role="img" aria-label="Confirmed by server, not a read receipt" title="Confirmed by server, not a read receipt">✓✓</span>':''));
-  const compact=!m.topic&&!m.photos?.length&&!m.attachments?.length&&!(full&&m.dir==='in');
+  const compact=!m.topic&&!m.photos?.length&&!m.attachments?.length&&!(feature('tts')&&m.dir==='in');
   if(m.dir==='in'&&m.runtime&&m.runtime!=='web')metaBits[0]+='<span class="sourceText"> · via '+esc(m.runtime)+'</span>';
-  if (full && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak" aria-label="speak">' + ICON_SPEAK + '</button>');
+  if (feature('tts') && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak" aria-label="speak">' + ICON_SPEAK + '</button>');
+
   const atts = !full ? photos(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
   return '<div class="msg ' + esc(m.dir) + (compact?' compact-time':'') + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '"><span class="mtext md">' +
     renderMarkdown(m.text) + '</span>' + atts +
@@ -2892,6 +2894,7 @@ function selected(peer,epoch) {
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
 }
 function resetComposer() {
+  stopSpeech();
   clearDisclosure();
   closePending();
   generation++;
@@ -3297,6 +3300,13 @@ $('recSend').onclick=e=>{
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape')cancelRecording()});
 function suspend(){
+  stopSpeech();
+  if(!full){
+    noticeEpoch++;
+    state.notices=[]; deliveryHighWater.clear();
+    $('ntc-list')?.replaceChildren();
+    document.body.classList.remove('has-notices');
+  }
   applyMode(null);
   closePending();
   cancelRecording();
@@ -3311,6 +3321,7 @@ window.addEventListener('gate-suspend',suspend);
 window.addEventListener('gate-resume',()=>{
   if (full || gateLocked() || !receiptScope) return;
   backgroundAt=0;
+  loadNotices();
   scheduleViewport();
   checkPending();
 });
@@ -3329,25 +3340,52 @@ async function loadVoiceHealth() {
   } catch { document.body.classList.add('novoice'); }
 }
 
-let ttsAudio = null;
-async function speakMessage(btn, mid) {
-  if (ttsAudio) { ttsAudio.pause(); ttsAudio = null; document.querySelectorAll('.spk.playing').forEach(b => { b.innerHTML = ICON_SPEAK; b.classList.remove('playing'); }); if (btn.dataset.playingMid === String(mid)) { delete btn.dataset.playingMid; return; } }
-  const m = state.messages.find(x => x.id === mid);
-  if (!m || !m.text) return;
+async function digestHex(value) {
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+}
+let speech=null;
+function stopSpeech(){
+  const job=speech;
+  if(!job)return;
+  speech=null;
+  job.abort.abort();
+  if(job.audio){job.audio.pause();URL.revokeObjectURL(job.audio.src)}
+  job.btn.classList.remove('busy','playing');job.btn.innerHTML=ICON_SPEAK;
+}
+async function speakMessage(btn,mid) {
+  const same=speech?.mid===mid;
+  stopSpeech();
+  const peer=state.selected, scope=receiptScope;
+  const m=state.messages.find(x=>x.id===mid&&x.peer===peer&&x.dir==='in'&&!x.kind);
+  if(same||!m?.text||!feature('tts'))return;
+  const job=speech={btn,mid,abort:new AbortController()};
+  const valid=()=>speech===job && state.selected===peer && receiptScope===scope &&
+    !document.hidden && !gateLocked() && allowed(peer) && feature('tts');
   btn.classList.add('busy');
+  const timer=setTimeout(()=>job.abort.abort(),60000);
   try {
-    const res = await fetch('/api/voice/tts', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: m.text.slice(0, 2000) }),
+    const headers={'content-type':'application/json'};
+    const data=full ? {text:m.text.slice(0,2000)} : {peer,id:mid,digest:await digestHex(m.text)};
+    if(!full)Object.assign(headers,{'X-Session-Family':scope,'X-Owner':'1','X-Chat-ID':crypto.randomUUID()});
+    if(!valid())return;
+    const res=await fetch(full?'/api/voice/tts':'/api/voice/tts-message',{
+      method:'POST',headers,body:JSON.stringify(data),signal:job.abort.signal,cache:'no-store',redirect:'error'
     });
-    if (!res.ok) { const e = await res.json().catch(() => ({})); showSendError(e.error || 'tts failed'); btn.classList.remove('busy'); return; }
-    const blob = await res.blob();
-    ttsAudio = new Audio(URL.createObjectURL(blob));
-    btn.classList.remove('busy'); btn.innerHTML = ICON_STOP; btn.classList.add('playing'); btn.dataset.playingMid = String(mid);
-    ttsAudio.onended = ttsAudio.onerror = () => { btn.innerHTML = ICON_SPEAK; btn.classList.remove('playing'); delete btn.dataset.playingMid; ttsAudio = null; };
-    await ttsAudio.play();
-  } catch (err) { showSendError('tts: ' + err); btn.classList.remove('busy'); btn.innerHTML = ICON_SPEAK; }
+    if(!res.ok||(!full&&!/^audio\/(ogg|mpeg|wav|mp4|webm)$/i.test(res.headers.get('content-type'))))throw Error();
+    const blob=await res.blob();
+    if(!valid())return;
+    const audio=job.audio=new Audio(URL.createObjectURL(blob));
+    btn.classList.remove('busy');btn.classList.add('playing');btn.innerHTML=ICON_STOP;
+    audio.onended=audio.onerror=()=>{if(job===speech)stopSpeech()};
+    await audio.play();
+  } catch {
+    if(valid())showSendError('Speech unavailable');
+    if(job===speech)stopSpeech();
+  } finally {
+    clearTimeout(timer);
+    if(job===speech&&!valid())stopSpeech();
+  }
 }
 
 // ── live streams ─────────────────────────────────────────────────────────────
@@ -3728,21 +3766,44 @@ function isDismissed(n) {
 
 function dismissNotice(n) {
   state.ntcDismissed[noticeKey(n)] = isNotifierNotice(n) ? { revision: n.revision } : { count: n.count || 1, lastMs: n.lastMs || n.createdMs || Date.now() };
-  saveDismissed(state.ntcDismissed);
+  if(full)saveDismissed(state.ntcDismissed);
+  else if(noticeHashes.has(n)){
+    try { sessionStorage.setItem(noticeHashes.get(n),'1'); } catch {}
+  }
   renderNotices();
 }
 
 const deliveryHighWater = new Map();
 let noticeRequest = 0, noticeApplied = 0;
 
+// Scope the local seen marker to one family + exact revision. Neither
+// daemon IDs, session family nor notice strings go into browser storage.
+const noticeHashes=new WeakMap();
+let noticeEpoch=0;
 async function loadNotices() {
-  if(!full)return;
+  if(!feature('notices') || (!full && (gateLocked()||document.hidden||!receiptScope)))return;
+  const epoch=noticeEpoch, scope=receiptScope;
   const seq = ++noticeRequest;
   let result;
   try { result = await fetchJson('/api/notices', { cache: 'no-store' }); }
   catch { return; }
   const valid = result.status === 200 && Array.isArray(result.body?.notices);
   const rows = valid ? result.body.notices : [];
+  if(!full){
+    if(!valid)return;
+    const marked=[];
+    await Promise.all(rows.map(async n=>{
+      const key=noticeKey(n);
+      const d=isNotifierNotice(n)?{revision:n.revision}:{count:n.count||1,lastMs:n.lastMs||n.createdMs||0};
+      try {
+        const hash='notice.v1.'+await digestHex(JSON.stringify([scope,key,d]));
+        noticeHashes.set(n,hash);
+        if(sessionStorage.getItem(hash)==='1')marked.push([key,d]);
+      } catch {}
+    }));
+    if(epoch!==noticeEpoch||gateLocked()||scope!==receiptScope||document.hidden||seq<=noticeApplied)return;
+    for(const [key,d] of marked)state.ntcDismissed[key]=d;
+  }
   // Only the newest successful snapshot controls membership. A slow older
   // request may still carry a higher revision of an existing incident.
   const latest = valid && seq > noticeApplied;
