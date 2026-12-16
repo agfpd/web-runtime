@@ -129,6 +129,26 @@ export interface PushDispatcherOptions {
   fetchImpl?: typeof fetch
 }
 
+const ACCEPTANCE = 'delivery-acceptance'
+
+// Only called on the reserved core route or a typed board notice. No field from
+// the envelope (including the original message, reason or attachment path) is
+// suitable for a lock screen. Keep the hub and its durable history untouched.
+function acceptancePush(raw: unknown): PushMessage | null {
+  let body = 'Delivery not confirmed'
+  if (typeof raw === 'string') {
+    try {
+      const event = JSON.parse(raw)
+      if (event?.event === ACCEPTANCE && typeof event.deliveryId === 'string' && event.deliveryId) {
+        if (event.outcome === 'delivered') return null
+        if (event.outcome === 'failed') body = 'Delivery failed'
+        if (event.outcome === 'dismissed') body = 'Delivery case closed'
+      }
+    } catch { /* Malformed service traffic still must not fall through to previewText. */ }
+  }
+  return { title: 'iapeer', body, url: '/', tag: 'delivery-status' }
+}
+
 export class PushDispatcher {
   private env: NodeJS.ProcessEnv
   private log: (evt: string, fields: Record<string, unknown>) => void
@@ -180,6 +200,11 @@ export class PushDispatcher {
     if (settings.enabled === false) return
     if ((settings.mutedPeers ?? []).includes(m.peer)) return
     if (!this.opts.store.size()) return
+    if (m.peer === 'iapeer-system' && m.runtime === 'core' && m.topic === ACCEPTANCE) {
+      const status = acceptancePush(m.text)
+      if (status) await this.broadcast(status)
+      return
+    }
     const body = m.text?.trim()
       ? previewText(m.text)
       : m.attachments?.length
@@ -236,7 +261,19 @@ export class PushDispatcher {
     counts?: unknown
     recovered?: boolean
     revision?: number
+    content?: unknown
   }, seed = false): Promise<void> {
+    // Fleet normally excludes operator events. Never turn them into mute alerts,
+    // including on older boards where acceptance notices had no audience.
+    if (n.audience === 'operator') return
+    if (n.kind === ACCEPTANCE) {
+      if (seed || !this.opts.store.size()) return
+      const settings = readPushSettings(this.env)
+      if (settings.enabled === false || settings.mutedPeers?.includes('iapeer-system')) return
+      const status = acceptancePush(n.content)
+      if (status) await this.broadcast(status)
+      return
+    }
     if (isNotifierKind(n.kind)) {
       const item = incident(n)
       if (!item || !this.claimIncident(item.id) || seed) return

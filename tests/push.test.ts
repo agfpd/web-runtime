@@ -3,6 +3,12 @@
 // §5 (единственный способ доказать, что мы шифруем ровно так, как ждёт браузер),
 // а VAPID — разбором и верификацией подписи, а не «строка похожа на JWT».
 
+import { mkdtempSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { PushDispatcher, SubscriptionStore } from '../src/pushService.ts'
+import { MessageHub } from '../src/server.ts'
+import { extractIapEnvelopes, parseIapEnvelope } from '../src/envelope.ts'
 import { describe, expect, test } from 'bun:test'
 import {
   PUSH_PLAINTEXT_MAX,
@@ -101,6 +107,10 @@ describe('encryptPushPayload — вектор RFC 8291 §5', () => {
       salt: b64urlDecode(RFC.salt),
       serverKeys: await importAsKeys(),
     })
+    expect(await decrypt(out)).toBe(RFC.plaintext)
+  })
+
+  async function decrypt(out: {body: Uint8Array}) {
     const uaPub = b64urlDecode(RFC.uaPublic)
     const uaPriv = await crypto.subtle.importKey(
       'jwk',
@@ -139,7 +149,75 @@ describe('encryptPushPayload — вектор RFC 8291 §5', () => {
     const plain = new Uint8Array(await crypto.subtle.decrypt(
       { name: 'AES-GCM', iv: nonce as unknown as ArrayBuffer, tagLength: 128 }, aes, cipher as unknown as ArrayBuffer))
     expect(plain[plain.length - 1]).toBe(0x02) // разделитель последней записи
-    expect(new TextDecoder().decode(plain.slice(0, -1))).toBe(RFC.plaintext)
+    return new TextDecoder().decode(plain.slice(0, -1))
+  }
+
+  test('acceptance: wire → hub → encrypted loopback push; history retains raw diagnostics', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'push-acceptance-'))
+    const received: Uint8Array[] = []
+    const receiver = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+      if (req.method !== 'POST' || req.headers.get('content-encoding') !== 'aes128gcm'
+        || !req.headers.get('authorization')?.startsWith('vapid ')) return new Response(null, { status: 400 })
+      received.push(new Uint8Array(await req.arrayBuffer()))
+      return new Response(null, { status: 201 })
+    } })
+    try {
+      const store = new SubscriptionStore(join(root, 'subscriptions'))
+      store.upsert({ endpoint: 'http://127.0.0.1:' + receiver.port, keys: { p256dh: RFC.uaPublic, auth: RFC.authSecret } })
+      const logs: string[] = []
+      const push = new PushDispatcher({ env: { IAPEER_ROOT: root, HOME: root }, store,
+        keys: await generateVapidKeys('mailto:test@example.invalid'), log: (e, f) => logs.push(JSON.stringify([e,f])) })
+      const hub = new MessageHub()
+      let done: Promise<void> | undefined
+      hub.subscribe(m => { done = push.onInboundMessage(m) })
+      const topic = 'delivery-acceptance'
+      const event = { event: topic, outcome: 'delivered', deliveryId: crypto.randomUUID(), recipient: 'codex-secret',
+        originalEnvelope: '<iap>secret</iap>', reason: 'secret' }
+      async function wire(data: unknown, peer = 'iapeer-system', runtime = 'core', label = topic) {
+        const text = typeof data === 'string' ? data : JSON.stringify(data)
+        const xml = `<iap from-personality="${peer}" from-runtime="${runtime}" from-intelligence="absent" topic="${label}">
+<message><![CDATA[${text}]]></message></iap>`
+        const { envelopes } = extractIapEnvelopes(xml)
+        hub.recordInbound(parseIapEnvelope(envelopes[0]))
+        await done
+        expect(hub.list().at(-1)?.text).toBe(text)
+      }
+      const notice = { id: 'n1', kind: topic, errorType: 'secret', personality: 'secret', model: 'secret',
+        content: JSON.stringify(event) }
+      await wire(event)
+      await wire({ ...event, originalEnvelope: undefined, originalEnvelopeFile: '/secret' })
+      await push.onNotice(notice)
+      await push.onNotice({ ...notice, audience: 'operator', content: 'secret' })
+      expect(received.length).toBe(0)
+      await wire({ ...event, outcome: 'failed', operatorResolved: true })
+      await wire({ ...event, outcome: 'unresolved' })
+      await wire({ ...event, outcome: 'dismissed' })
+      await wire('secret malformed')
+      await wire({ ...event, outcome: 'future' })
+      await push.onNotice({ ...notice, content: JSON.stringify({ ...event, outcome: 'failed' }) })
+      await push.onNotice({ ...notice, content: 'secret' })
+      expect(received.length).toBe(7)
+      const rows = await Promise.all(received.map(async body => JSON.parse(await decrypt({ body }))))
+      expect(rows.map(x => x.body)).toEqual(['Delivery failed', 'Delivery not confirmed', 'Delivery case closed',
+        'Delivery not confirmed', 'Delivery not confirmed', 'Delivery failed', 'Delivery not confirmed'])
+      expect(JSON.stringify([rows,logs])).not.toMatch(/secret|originalEnvelope|retry|resend|went silent/i)
+      await wire(event, 'echo')
+      await wire(event, 'iapeer-system', 'codex')
+      await wire('regular answer', 'iapeer-system', 'core', 'other')
+      await push.onApprovalRequest({ id: 'a', personality: 'echo' })
+      await push.onNotice({ id: 'n2', kind: 'peer-mute', personality: 'echo' })
+      expect(received.length).toBe(12)
+      const regular = await Promise.all(received.slice(7).map(async body => JSON.parse(await decrypt({ body }))))
+      expect(regular[0].body).toContain(topic)
+      expect(regular[1].body).toContain(topic)
+      expect(regular[2].body).toBe('regular answer')
+      expect(regular[3].title).toContain('approval')
+      expect(regular[4].title).toContain('went silent')
+      expect(store.size()).toBe(1)
+    } finally {
+      receiver.stop(true)
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   test('каждый вызов даёт новые salt и эфемерный ключ (без инъекции)', async () => {
