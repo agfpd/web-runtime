@@ -294,7 +294,7 @@
   .md del { opacity: .7; }
   @media (prefers-reduced-motion: no-preference) {
     .msg.fresh { animation: appear .18s ease-out; }
-    @keyframes appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
   }
   .msg.in  { align-self: flex-start; background: var(--in-bubble); color: var(--in-bubble-text); border-bottom-left-radius: 5px; }
   .msg.out { align-self: flex-end; background: var(--out-bubble); color: var(--out-bubble-text); border-bottom-right-radius: 5px; }
@@ -1644,7 +1644,7 @@ function typewrite(el, text) {
     el.textContent = text.slice(0, Math.ceil(text.length * t));
     if (t < 1) requestAnimationFrame(frame);
     const nearBottom = syncReading();
-    if (nearBottom) jumpLatest();
+    if (nearBottom) preserveReading();
   }
   requestAnimationFrame(frame);
 }
@@ -2074,10 +2074,12 @@ function paintPending(keepScroll,confirmed) {
   }
   syncReading();
   for(const card of log.querySelectorAll(':scope > .pending'))card.remove();
-  const html=(confirmed?renderMessage(confirmed,false):'')+
+  const confirmedHtml=confirmed?renderMessage(confirmed,false):'';
+  const html=confirmedHtml+
     state.pending.filter(p=>p.peer===peer).map(renderPending).join('');
   const start=log.lastElementChild;
   log.insertAdjacentHTML('beforeend',html);
+  if(confirmed)paintedRows.set(start.nextElementSibling,confirmedHtml);
   for(let row=start||log.firstElementChild;row;row=row.nextElementSibling)groupRow(row);
   preserveReading();
 }
@@ -2127,7 +2129,7 @@ function renderLog(keepScroll) {
   // и остаётся там навсегда; завершённые ходы не исчезают и не срываются вниз.
   const starts = (state.sessionStarts[sel] || []).slice().sort((a, b) => a - b);
   const marked = new Set();
-  const msgHtml = new Map();
+  const msgHtml = new Map(), dividers=new Map();
   for (const m of rows) {
     let divider = '';
     const at = Date.parse(m.ts);
@@ -2137,35 +2139,46 @@ function renderLog(keepScroll) {
         divider = '<div class="sdiv"><span>session · ' + fmtTs(new Date(st).toISOString()) + '</span></div>';
       }
     }
-    msgHtml.set(m.id, divider + renderMessage(m, false));
+    if(divider)dividers.set(m.id,divider);
+    msgHtml.set(m.id, renderMessage(m, false));
   }
   const turnsShown = (state.turns[sel] || []).filter(
     t => !(typeof cutoff === 'number' && t.startedAt < cutoff), // сессионный вид
   );
   // Порядок — единым чистым правилом (ledgerOrder: хронология событий), запиненным тестом.
   const items = ledgerOrder(rows, turnsShown);
-  // Keep an identical prefix of already rendered history. Never reuse a
-  // turn (it can hold a temporary disclosure), a pending row, or a live
-  // typewriter. Match the exact projected markup as well as the peer.
-  const chunks = items.map(i => i.kind === 'msg' ? msgHtml.get(i.ref) : renderTurnHtml(i));
-  let kept=0, node=same ? log.firstElementChild : null;
-  if (node && node.matches('#older,#retryActions,.sysnote[role=status]')) {
-    node.remove(); node=log.firstElementChild;
+  // Message order is stable even when turns arrive late. Keep exact matches
+  // connected throughout: removing and reinserting an image loses the click
+  // and restarts lazy layout. Never keep pending rows or private turn DOM.
+  const stable=new Map();
+  if(same)for(const row of log.children){
+    const id=Number(row.dataset.row);
+    if(msgHtml.has(id) && paintedRows.get(row)===msgHtml.get(id))stable.set(id,row);
   }
-  while (node && kept<items.length && items[kept].kind==='msg') {
-    const row=node.classList.contains('sdiv') ? node.nextElementSibling : node;
-    if(!row || row.dataset.row!==String(items[kept].ref) || paintedRows.get(row)!==chunks[kept])break;
-    node=row.nextElementSibling; kept++;
+  let cursor=log.firstElementChild, gap=older;
+  function spliceUntil(stop){
+    while(cursor && cursor!==stop){
+      const next=cursor.nextElementSibling;
+      cursor.remove();cursor=next;
+    }
+    if(gap){
+      if(stop)stop.insertAdjacentHTML('beforebegin',gap);
+      else log.insertAdjacentHTML('beforeend',gap);
+      gap='';
+    }
+    cursor=stop?.nextElementSibling;
   }
-  const rest=(items.length ? chunks.slice(kept).join('')
-    : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>'))
-    + pend.map(renderPending).join('');
-  if (!kept) log.innerHTML=older+rest;
-  else {
-    while(node){const next=node.nextElementSibling;node.remove();node=next}
-    if(older)log.insertAdjacentHTML('afterbegin',older);
-    if(rest)log.insertAdjacentHTML('beforeend',rest);
+  for(const item of items){
+    if(item.kind!=='msg'){gap+=renderTurnHtml(item);continue}
+    const row=stable.get(item.ref);
+    if(row?.parentElement===log){
+      gap+=dividers.get(item.ref)||'';
+      spliceUntil(row);
+    }else gap+=(dividers.get(item.ref)||'')+msgHtml.get(item.ref);
   }
+  if(!items.length && !pend.length)gap+='<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>';
+  gap+=pend.map(renderPending).join('');
+  spliceUntil(null);
   for(const row of log.querySelectorAll(':scope > [data-row],:scope > .pending')) {
     groupRow(row);
     const id=Number(row.dataset.row);
@@ -2326,6 +2339,7 @@ function appendLive(m) {
     return;
   }
   log.insertAdjacentHTML('beforeend', renderMessage(m, true));
+  paintedRows.set(log.lastElementChild,renderMessage(m,false));
   if(log.lastElementChild?.previousElementSibling)groupRow(log.lastElementChild.previousElementSibling);
   // Typewriter — только для простого текста: rich-разметку печатать посимвольно
   // нельзя (это HTML), она показывается сразу. Честно и без имитации.
@@ -2333,7 +2347,7 @@ function appendLive(m) {
     const span = log.querySelector('.msg:last-of-type .mtext');
     if (span) typewrite(span, m.text);
   }
-  if (nearBottom) jumpLatest();
+  if (nearBottom) preserveReading();
 }
 
 // ── activity: ходы работы в ЛЕНТЕ (правки владельца п.4/п.5) ───────────────────
@@ -3496,6 +3510,7 @@ $('recSend').onclick=e=>{
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape')cancelRecording()});
 function suspend(){
+  if(press)press.cancel=true;
   stopDownload(); pickerContext=null; $('fileChoice')?.close();
   stopSpeech();
   if(!full){
@@ -3800,6 +3815,32 @@ let dragDepth = 0;
 const chatEl = $('chat');
 const touchScreen = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
 const chatLog = $('log');
+// Pin the pressed message control, not just the top row. Never synthesize
+// activation. Scrolling, cancellation or a peer change releases the pin.
+let press=null;
+chatLog.addEventListener('pointerdown',e=>{
+  press=null;
+  if(!e.isPrimary || e.button!==0 || !e.target.closest('.msg[data-row]'))return;
+  const target=e.target.closest('button,a')||e.target;
+  press={target,peer:state.selected,id:e.pointerId,y:target.getBoundingClientRect().top,
+    top:chatLog.scrollTop,x:e.clientX,py:e.clientY};
+},true);
+window.addEventListener('pointermove',e=>{
+  if(press?.id===e.pointerId && Math.hypot(e.clientX-press.x,e.clientY-press.py)>8)press.cancel=true;
+},true);
+window.addEventListener('pointercancel',()=>{press=null},true);
+window.addEventListener('pointerup',e=>{
+  const down=press;
+  if(down?.id===e.pointerId)setTimeout(()=>{if(press===down)press=null},400);
+},true);
+chatLog.addEventListener('click',e=>{
+  const down=press;
+  press=null;
+  if(e.detail && down && (!down.target.contains(e.target) || down.cancel || down.peer!==state.selected ||
+     !down.target.isConnected || Math.abs(chatLog.scrollTop-down.top)>1)){
+    e.preventDefault();e.stopImmediatePropagation();
+  }
+},true);
 chatLog.addEventListener('click',e=>{
   const bubble=e.target.closest('.compact-time');
   if(!bubble || !e.target.closest('.mmeta') || !bubble.querySelector('.sourceText'))return;
@@ -3851,9 +3892,21 @@ function jumpLatest(){
   followTail=true;readingAnchor=null;$('latest').hidden=true;
 }
 $('latest').addEventListener('click',jumpLatest);
-chatLog.addEventListener('scroll',notePosition,{passive:true});
+chatLog.addEventListener('scroll',()=>{
+  if(press && Math.abs(chatLog.scrollTop-press.top)>1)press.cancel=true;
+  notePosition();
+},{passive:true});
 function preserveReading(){
   if(!chatLog.clientHeight || !state.selected)return;
+  if(press && !press.cancel && press.peer===state.selected && press.target.isConnected){
+    if(Math.abs(chatLog.scrollTop-press.top)<=1){
+      chatLog.scrollTop+=press.target.getBoundingClientRect().top-press.y;
+      press.top=chatLog.scrollTop;
+      notePosition();return;
+    }
+    press.cancel=true;
+    notePosition();return;
+  }
   if(followTail){jumpLatest();return}
   if(readingAnchor){
     const {attr,id,offset}=readingAnchor;
