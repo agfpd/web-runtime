@@ -2869,23 +2869,28 @@ function preserveReading() {
     if (Math.abs(drift) > 1) chatLog.scrollTop += drift;
   }
 }
-function scheduleViewport() {
-  if (!touchScreen || viewportFrame) return;
+// A frame may be delayed while the keyboard is moving. Fit the controls to
+// the reported viewport in the event itself; only reading-anchor work waits.
+function fitViewport() {
+  const vv = window.visualViewport;
+  if (vv && (Math.abs(vv.scale - 1) > .01 || vv.height < 100 || !vv.width)) return false;
+  const root = document.documentElement;
+  const h = Math.round(vv?.height || innerHeight);
+  const inset = Math.max(0, root.clientHeight - h);
+  const pan = Math.min(inset, Math.max(0, Math.round(vv?.offsetTop || 0)));
+  root.style.setProperty('--visible', h + 'px');
+  root.style.setProperty('--pan', pan + 'px');
+  root.classList.toggle('keyboard', inset > 100);
+  root.classList.toggle('short', h < 290);
+  return true;
+}
+function scheduleViewport(event) {
+  if (!touchScreen) return;
+  if (event?.type === 'resize' || event?.type === 'scroll') fitViewport();
+  if (viewportFrame) return;
   viewportFrame = requestAnimationFrame(() => {
     viewportFrame = 0;
-    const vv = window.visualViewport;
-    // Pinch zoom belongs to the reader. Ignore transient zero geometry on wake.
-    if (vv && (Math.abs(vv.scale - 1) > .01 || vv.height < 100 || !vv.width)) return;
-    const root = document.documentElement;
-    const h = Math.round(vv?.height || innerHeight);
-    const layout = root.clientHeight;
-    const inset = Math.max(0, layout - h);
-    const pan = Math.min(inset, Math.max(0, Math.round(vv?.offsetTop || 0)));
-    root.style.setProperty('--visible', h + 'px');
-    root.style.setProperty('--pan', pan + 'px');
-    root.classList.toggle('keyboard', inset > 100);
-    root.classList.toggle('short', h < 290);
-    preserveReading();
+    if (fitViewport()) preserveReading();
   });
 }
 if (touchScreen) {
