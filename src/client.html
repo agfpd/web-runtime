@@ -2238,7 +2238,10 @@ let turnSeq = 0;
 function turnsFor(peer) { return state.turns[peer] || (state.turns[peer] = []); }
 function liveTurn(peer) {
   const a = state.turns[peer];
-  return a && a.length && a[a.length - 1].live ? a[a.length - 1] : null;
+  // A late durable page can sort after the running turn (equal clocks,
+  // clock adjustment). Order belongs to the ledger, not to stream identity.
+  if (a) for (let i=a.length-1;i>=0;i--) if (a[i].live) return a[i];
+  return null;
 }
 function maxMsgIdFor(peer) {
   let max = 0;
@@ -2580,11 +2583,12 @@ function handleActivity(e) {
     // Легаси-события без идентичности (не должно случаться — клиент и сервер один
     // процесс, но SSE переживает деплой): прежняя эвристика «последний живой».
     // ТОЛЬКО для событий без id: ход с НОВЫМ id — новый ход, а не замещение чужого.
-    const prev = known || (!e.turnId && arr.length && arr[arr.length - 1].live ? arr[arr.length - 1] : null);
+    const prev = known || (!e.turnId ? liveTurn(peer) : null);
     if (prev && prev.live) {
       // Повторный turn-start ТОГО ЖЕ живого хода: rebind движка (пересборка по
       // живому транскрипту) либо SSE-реплей после реконнекта. Пересобираем НА
       // МЕСТЕ, второй объект не плодим; начало хода — истинное, прежнее.
+      fresh.key = prev.key;
       fresh.startedAt = prev.startedAt;
       fresh.scriptBlocks = prev.scriptBlocks;
       arr[arr.indexOf(prev)] = fresh;
@@ -2604,10 +2608,11 @@ function handleActivity(e) {
   }
   // Событие запечатанного хода = реплей уже показанной истории — молча гасим.
   if (known && !known.live) return;
-  let t = known || (!e.turnId && arr.length && arr[arr.length - 1].live ? arr[arr.length - 1] : null);
+  let t = known || (!e.turnId ? liveTurn(peer) : null);
   if (!t) { // события без своего turn-start (подключились посреди хода)
     handleActivity({ kind: 'turn-start', peer, ts: e.ts, runtime: '', turnId: e.turnId });
-    t = arr[arr.length - 1];
+    t = e.turnId ? turnById(peer,e.turnId) : liveTurn(peer);
+    if (!t || !t.live) return;
   }
   if (e.kind === 'inbound') {
     // Конверт-причина хода: кто дёрнул пира и о чём. Кладём на ход целиком —

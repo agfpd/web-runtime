@@ -47,6 +47,7 @@ function freshClient(): Harness {
     'let turnSeq = 0;',
     'const patchTurn = () => {}; const renderLog = () => {};',
     extract('turnsFor'),
+    extract('liveTurn'),
     extract('maxMsgIdFor'),
     extract('turnAnchorFrom'),
     extract('activeAttempt'),
@@ -148,4 +149,22 @@ describe('идентичность хода: реплей не плодит ко
     for (const e of ring) c.handleActivity(noId(e))
     expect(c.state.turns.boris.length).toBe(2) // легаси-путь: копия появилась
   })
+})
+
+test('a late same-time durable turn stays last without owning the live stream', () => {
+  const c=freshClient()
+  c.handleActivity(start(ID,T0))
+  const rows=c.state.turns.boris!
+  const sealed={key:'earlier',live:false,steps:[],startedAt:T0}
+  rows.push(sealed)
+  c.handleActivity({...tool(ID,'Read',T0),turnId:undefined})
+  expect(rows[0].steps[0].tool).toBe('Read')
+  c.handleActivity({...start(ID,T0),turnId:undefined})
+  c.handleActivity(tool(ID,'Shell',T0+1))
+  c.handleActivity(tool('earlier','Forbidden',T0+1))
+  expect(rows.map(t=>t.key)).toEqual([ID,'earlier'])
+  expect(rows[0].steps.map((s:any)=>s.tool)).toEqual(['Shell'])
+  expect(sealed.steps).toEqual([])
+  c.handleActivity({...end(ID,T0+2),turnId:undefined})
+  expect(rows[0].live).toBe(false)
 })
