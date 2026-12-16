@@ -1,0 +1,142 @@
+// Synthetic test vectors. WebKit is real; keyboard geometry is injected, not iOS.
+// node tests/phone-scenes.mjs <playwright-core> <loopback preview url> <artifact prefix> [webkit|chromium] [baseline]
+import { resolve } from 'node:path'
+import assert from 'node:assert/strict'
+const [,,pw,url,out,engine='webkit',mode='candidate']=process.argv
+assert.equal(new URL(url).hostname,'127.0.0.1')
+const strict=mode!=='baseline'
+const browser=await (await import(resolve(pw,'index.mjs')))[engine].launch(engine==='chromium'?{executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'}:{})
+const page=await browser.newPage({viewport:{width:402,height:874},deviceScaleFactor:3,isMobile:true,hasTouch:true,colorScheme:'dark'})
+page.setDefaultTimeout(4000)
+const errors=[]
+page.on('pageerror',e=>errors.push(e.message))
+page.on('console',m=>{if(m.text().includes('Origin null is not allowed')) errors.push('manifest blocked')})
+const settle=()=>page.waitForTimeout(220)
+const q=s=>page.locator(s)
+const select=async()=>{
+  await q('[data-peer="example-0"]').click()
+  await q('#log .msg').first().waitFor()
+  await settle()
+}
+async function geometry(height,offsetTop,scale=1){
+  await page.evaluate(v=>{
+    for(const [k,value] of Object.entries(v)) Object.defineProperty(visualViewport,k,{value,configurable:true})
+    visualViewport.dispatchEvent(new Event('resize'))
+    visualViewport.dispatchEvent(new Event('scroll'))
+  },{height,offsetTop,scale})
+  await settle()
+}
+async function measure(label){
+  const metrics=await page.evaluate(()=>{
+    const rect=sel=>document.querySelector(sel).getBoundingClientRect()
+    const v=visualViewport
+    const button=rect('#attachBtn'), right=rect('#sendBtn'), log=document.querySelector('#log')
+    return {area:v.height, pan:v.offsetTop, active:document.activeElement.id,
+      font:getComputedStyle(document.querySelector('#input')).fontSize,
+      x:[button.left,innerWidth-right.right],gap:v.height+v.offsetTop-rect('#island').bottom,
+      widthExcess:document.documentElement.scrollWidth-innerWidth,
+      chatExcess:log.scrollWidth-log.clientWidth, tail:Math.round(log.scrollHeight-log.clientHeight-log.scrollTop),
+      available:rect('#composerWrap').top-rect('#chatHeader').bottom,
+      header:rect('#peerPill').top-v.offsetTop,doc:[scrollX,scrollY]}
+  })
+  console.log(label,JSON.stringify(metrics))
+  if(label!=='again') await page.screenshot({path:out+'-'+label+'.png',clip:{x:0,y:metrics.pan,width:402,height:metrics.area}})
+  if(strict){
+    assert.equal(metrics.widthExcess,0);assert.equal(metrics.chatExcess,0)
+    assert.equal(metrics.font,'16px')
+    assert.ok(metrics.x.every(n=>n>=0) && metrics.gap>=0 && metrics.gap<=48 && metrics.available>80 && metrics.header>=0)
+    assert.deepEqual(metrics.doc,[0,0])
+    assert.ok(Math.abs(metrics.tail)<3)
+    if(label==='open'||label==='again') assert.equal(metrics.active,'input')
+  }
+}
+try{
+  console.log(engine,browser.version(),mode)
+  await page.goto(url+'?inspect')
+  await settle()
+  const boundary=await page.evaluate(async()=>{
+    const ok=[]
+    for(const k of ['localStorage','sessionStorage','cookie','serviceWorker']) {
+      try {void (k==='cookie'?document.cookie:k==='serviceWorker'?navigator.serviceWorker:window[k])}
+      catch(e){if(e.name==='SecurityError')ok.push(k)}
+    }
+    const blocked=await new Promise(resolve=>{
+      const x=new XMLHttpRequest()
+      x.open('GET','/phone-check/forbidden');x.onerror=()=>resolve(true);x.onload=()=>resolve(false);x.send()
+    })
+    return {origin:self.origin,ok,blocked}
+  })
+  console.log('isolation',boundary)
+  assert.equal(boundary.origin,'null');assert.equal(boundary.ok.length,4);assert.equal(boundary.blocked,true)
+  await page.goto(url)
+  await select()
+  await page.evaluate(()=>{
+    const style=document.querySelector('style')
+    style.textContent=style.textContent.replace(/env\(safe-area-inset-(top|bottom)[^)]*\)/g,(_,s)=>s==='top'?'59px':'34px')
+    const t=state.turns[state.selected][0]
+    t.collapsed=false
+    t.steps.unshift(...Array.from({length:5},(_,i)=>({kind:'inbound',from:'sample',fromRuntime:'codex',body:'Long example '+i+' '+('text for a mobile layout. '.repeat(30)),at:t.startedAt})))
+    renderLog()
+  })
+  await settle()
+  await measure('full')
+  await q('#input').fill('Keep this draft')
+  await geometry(488,120)
+  await measure('open')
+  await q('#input').blur()
+  await geometry(874,0)
+  await measure('closed')
+  await q('#input').focus()
+  await geometry(488,0)
+  await measure('again')
+  await geometry(300,85,1.5)
+  assert.equal(await page.evaluate(()=>visualViewport.scale),1.5)
+  await geometry(488,0)
+  await page.evaluate(()=>{const log=document.querySelector('#log');log.scrollTop=log.scrollHeight*.25})
+  await settle()
+  const before=await q('#log').evaluate(log=>log.scrollTop)
+  await geometry(874,0)
+  await page.evaluate(()=>{window.dispatchEvent(new Event('online'))})
+  await settle()
+  const drift=await q('#log').evaluate(log=>log.scrollTop)-before
+  console.log('read drift',drift)
+  if(strict) assert.ok(Math.abs(drift)<=2)
+  await page.evaluate(()=>{document.querySelector('#attachBtn').click();document.querySelector('#back').click();selectPeer('example-2')})
+  if(strict) assert.equal(await q('#input').inputValue(),'')
+  await page.evaluate(()=>selectPeer('example-0'))
+  if(strict) {assert.equal(await q('#input').inputValue(),'Keep this draft');assert.equal(await q('.chip').count(),8)}
+  await page.evaluate(()=>{sendCurrent();selectPeer('example-2')})
+  await page.waitForTimeout(850)
+  if(strict){
+    assert.equal(await q('#input').inputValue(),'')
+    await page.evaluate(()=>selectPeer('example-0'))
+    assert.equal(await q('#input').inputValue(),'Keep this draft');assert.equal(await q('.chip').count(),8)
+    await page.evaluate(()=>{sendCurrent();document.querySelector('#input').value='new draft'})
+    await page.waitForTimeout(850)
+    assert.equal(await q('#input').inputValue(),'new draft')
+    await q('#sendError button').click()
+    assert.equal(await q('#input').inputValue(),'Keep this draft')
+    await q('#sendError button').click()
+    assert.equal(await q('#input').inputValue(),'new draft')
+    await page.goto(url+'?error')
+    await q('#fleetLoad button').click()
+    await q('[data-peer="example-0"]').click()
+    await q('#retryHistory').click()
+    await q('#log .msg').first().waitFor()
+    await page.goto(url+'?slow')
+    await q('[data-peer="example-0"]').click()
+    await q('#retryHistory').waitFor({timeout:14500})
+    await q('#retryHistory').click()
+    await q('#log .msg').first().waitFor()
+    console.log('draft, failure and stalled GET recovery OK')
+    assert.deepEqual(errors,[])
+  }
+  const desk=await browser.newPage({viewport:{width:1280,height:800}})
+  await desk.goto(url)
+  await desk.locator('[data-peer="example-0"]').click()
+  await desk.locator('#log .msg').first().waitFor()
+  await desk.waitForTimeout(300)
+  await desk.screenshot({path:out+'-desktop.png'})
+  assert.equal(await desk.locator('#sidebar').evaluate(e=>e.offsetWidth),300)
+  await desk.close()
+} finally {await browser.close()}

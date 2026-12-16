@@ -107,18 +107,40 @@
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
-  /* ОТКАЧЕНО 15.07 (0.13.3). Была попытка прибить приложение к visualViewport
-     (position:fixed + --vvh), чтобы вылечить iOS-клавиатуру в standalone. На
-     телефоне владельца это сделало хуже: пропали лента, ввод и сама клавиатура —
-     консоль стала непригодна. Корень не доказан (вероятно, мой принудительный
-     scrollTo(0,0) дрался с фокус-скроллом iOS и сбивал клавиатуру), а проверить
-     нечем: устройства нет, симулятора на хосте нет. Правило: не чинить вслепую
-     второй раз на живом владельце. Вернёмся, когда появится, чем проверять. */
+  /* 0.13.3: never pin the document or fight native focus with scrollTo.
+     Keep normal flow. During keyboard pan reserve only the obscured edges. */
+  :root { --visible: 100vh; --pan: 0px; }
+  @supports (height: 100dvh) { :root { --visible: 100dvh; } }
   body {
     background: var(--bg); color: var(--label);
     font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     display: flex; flex-direction: column; overflow: hidden;
-    --safe-b: env(safe-area-inset-bottom);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    height: calc(var(--visible) + var(--pan));
+    padding: var(--pan) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);
+  }
+  html.keyboard body { --safe-b: 0px; }
+  html.keyboard header { padding-top: calc(3px + env(safe-area-inset-top, 0px)); }
+  #fleetLoad { padding: 10px; text-align: center; color: var(--secondary-label); }
+  #fleetLoad button { padding: 8px; border-radius: 10px; border: none; color: var(--tint); background: var(--chip-bg); }
+  #sidebar { padding-bottom: var(--safe-b); }
+  #approvals { max-height: min(32vh, 340px); overflow: auto; }
+  .apv, .inmeta, .inbody, .sysnote, .ntc, #sendError, .turn { overflow-wrap: anywhere; }
+  #input { min-width: 0; }
+  #warnList { max-height: max(44px, calc(100% - var(--comp-h) - 48px)); overflow-y: auto; }
+  #sendError { max-height: clamp(24px, calc(var(--visible) * .13), 96px); overflow-y: auto; }
+  #chips { max-height: 90px; overflow-y: auto; }
+  #log, #peers { overscroll-behavior: contain; }
+  header .meta { min-width: 0; overflow-x: auto; white-space: nowrap; }
+  header .meta > * { flex: none; }
+  header .title { flex: none; }
+  .iconbtn[hidden] { display: none; }
+  #filter:focus-visible, #input:focus-visible, .apv-reason:focus-visible { outline: 2px solid var(--tint); outline-offset: -1px; border-radius: 10px; }
+  .peer:focus-visible { outline-offset: -2px; }
+  #log { overflow-anchor: none; }
+  #sidebar { min-width: 0; }
+  @media (pointer: coarse) {
+    #input, #filter, .apv-reason { font-size: 16px; }
   }
   #peers, #log { scrollbar-width: thin; overflow-x: hidden; }
   button { font: inherit; }
@@ -380,6 +402,7 @@
   /* иконки внутри карточек вложений и меток */
   .att-card svg { width: 15px; height: 15px; flex: none; display: block; }
   .matt svg { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; }
+  #sendError button { margin-left: 6px; padding: 4px; border: none; border-radius: 6px; background: var(--chip-bg); color: var(--tint); }
   .chip button { min-width: 28px; min-height: 24px; }
   #input {
     flex: 1; resize: none; max-height: 160px; padding: 8px 6px;
@@ -590,8 +613,19 @@
   .tcomment .cmore { flex: none; background: none; border: 0; padding: 0; cursor: pointer;
     color: var(--tint); font-size: 11.5px; font-weight: 590; }
   /* ── mobile ── */
-  @media (max-width: 720px) {
+  .att audio { max-width: min(280px, 100%); }
+  .msg { max-width: min(72ch, 100%); }
+  .turn { max-width: min(72ch, 100%); }
+  #chips .chip { max-width: min(260px, 100%); }
+  #chat .tcard .thdr .tname { min-width: 0; flex-shrink: 1; max-width: 52%; }
+  #sidebar, #peers { min-height: 0; }
+  #sidebar { overflow-y: auto; overscroll-behavior: contain; }
+  #peers { flex: 1 0 100px; }
+  @media (max-width: 720px), (max-width: 1024px) and (max-height: 540px) and (pointer: coarse) {
     #sidebar { width: 100%; }
+    #log { top: var(--head-h); bottom: var(--comp-h); padding-block: 8px; }
+    #chatHeader { padding-block: 4px; }
+    #chat { --head-h: 48px; --comp-h: 68px; }
     body.chatting #sidebar { display: none; }
     body:not(.chatting) #chat { display: none; }
     #back { display: inline; }
@@ -600,7 +634,41 @@
     #composer .iconbtn { width: 44px; height: 44px; }
     .sendbtn { width: 40px; height: 40px; }
     /* колонка иконок на мобильном шире: 2×44 + 2×4 */
-    #chips { padding-left: 96px; }
+    #chips { padding-left: 8px; flex-wrap: nowrap; overflow-x: auto; max-height: none; }
+    #chips .chip { flex: none; }
+    #input, #filter, .apv-reason { font-size: 16px; }
+    #input { max-height: clamp(40px, calc(var(--visible) * .24), 160px); }
+    #slashMenu { max-height: max(42px, min(calc(var(--visible) * .38), calc(var(--visible) - var(--comp-h) - 76px))); }
+    #chatHeader { padding: 4px 8px; }
+    #back { min-width: 32px; min-height: 30px; }
+    #warnList { top: 46px; }
+    #sidebar { overflow-y: auto; }
+    #peers { flex: 1 0 auto; overflow: visible; }
+    #filterWrap { flex: none; }
+    .peer .name { display: inline-block; max-width: 95%; vertical-align: bottom; }
+    .peer .glyphs { flex-wrap: wrap; max-width: 50%; }
+    #approvals { max-height: max(112px, calc(var(--visible) * .3)); }
+    #ntc-list { max-height: max(72px, calc(var(--visible) * .25)); }
+    .apv-reason { min-width: min(135px,100%); }
+    #sendError { max-height: min(56px, max(20px, calc(var(--visible) * .1))); }
+    .slash-item { flex-wrap: wrap; gap: 3px 8px; }
+    .slash-item .cmd, .slash-item .hint { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+    #input:focus { outline: none; }
+    #log { scroll-padding-block: 8px; }
+    #island:focus-within { border-color: var(--tint); }
+    header { gap: 6px; padding-left: 10px; padding-right: 10px; }
+    header .title { font-size: 14px; }
+    #sysInd { gap: 0; }
+    .sysind { min-height: 32px; min-width: 20px; justify-content: center; }
+    #pushBtn, #themeBtn { min-width: 34px; min-height: 36px; }
+    html.short body.chatting > header { display: none; }
+    html.short #chatHeader { padding: 1px 6px; }
+    html.short #composerWrap { padding-top: 2px; padding-bottom: calc(2px + var(--safe-b)); }
+    html.short #input { max-height: 40px; }
+    html.short #chips { padding-block: 1px; }
+    html.short #sendError { padding-bottom: 1px; }
+    html.short #slashMenu { max-height: max(38px, calc(var(--visible) - var(--comp-h) - 48px)); }
+    html.short #log { padding-block: 2px; }
     /* На 390px имена системных пиров рвут шапку (находка смоука) — оставляем
        только точки, имя и статус несёт подсказка. */
     .sysind { padding: 2px 2px; font-size: 0; }
@@ -609,8 +677,15 @@
        (405 > 390, «daemon 0.4.92» уезжал за край; находка смоука). Диагностика
        владельцу на его же телефоне не нужна: версия демона и «owner: arthur» —
        для десктопа, статусы несут точки. */
-    header .meta { gap: 8px; }
+    header .meta { gap: 5px; }
     #ownerLabel, #daemonLabel { display: none; }
+  }
+  @media (max-width: 370px) {
+    header .title { font-size: 12px; }
+    header .meta { gap: 3px; font-size: 11px; }
+    #composerWrap { padding-inline: 6px; }
+    #composer .iconbtn { min-width: 38px; width: 38px; }
+    #log { padding-inline: 8px; }
   }
 </style>
 </head>
@@ -635,7 +710,8 @@
       <div id="ntc-actions"><button id="ntc-clear">dismiss all</button></div>
     </div>
     <div id="approvals"></div>
-    <div id="filterWrap"><span class="ficon"></span><input id="filter" type="search" placeholder="search" autocomplete="off"></div>
+    <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="search" autocomplete="off"></div>
+    <div id="fleetLoad" role="status">Loading peers…</div>
     <div id="peers"></div>
     <div id="legend"></div>
   </div>
@@ -653,14 +729,14 @@
     <div id="dropOverlay">drop files to attach</div>
     <div id="composerWrap">
       <div id="slashMenu"></div>
-      <div id="sendError"></div>
+      <div id="sendError" role="status"></div>
       <div id="island" class="bar">
       <div id="chips"></div>
       <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>
       <div id="composer">
         <button id="attachBtn" class="iconbtn" title="attach files" aria-label="attach files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.5" x2="12" y2="18.5"/><line x1="5.5" y1="12" x2="18.5" y2="12"/></svg></button>
         <button id="cmdBtn" class="iconbtn" title="peer commands" aria-label="commands">/</button>
-        <textarea id="input" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
+        <textarea id="input" aria-label="Message" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
         <button id="micBtn" class="iconbtn" title="voice message" aria-label="voice message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg></button>
         <button id="sendBtn" class="sendbtn" title="send" aria-label="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5.5"/><polyline points="6.5 11 12 5.5 17.5 11"/></svg></button>
       </div>
@@ -796,8 +872,18 @@ const AUDIO_EXT = new Set(['ogg','oga','opus','mp3','m4a','wav','aac','flac']);
 const VIDEO_EXT = new Set(['mp4','webm','mov']);
 
 async function fetchJson(path, opts) {
-  const res = await fetch(path, opts);
-  const text = await res.text();
+  // Bound reads, including a stalled response body. Never retry a mutation.
+  const read = !opts?.method || opts.method === 'GET';
+  const controller = read ? new AbortController() : null;
+  const timer = read ? setTimeout(() => controller.abort(), 12000) : null;
+  let res, text;
+  try {
+    res = await fetch(path, read ? { ...opts, signal: controller.signal } : opts);
+    text = await res.text();
+  } catch (e) {
+    if (!read) throw e;
+    return { status: 0, body: { error: 'connection unavailable' } };
+  } finally { clearTimeout(timer); }
   let body = null;
   try {
     body = JSON.parse(text);
@@ -814,19 +900,28 @@ async function fetchJson(path, opts) {
 // ── meta ──────────────────────────────────────────────────────────────────────
 async function loadMeta() {
   const { status, body } = await fetchJson('/api/meta');
-  if (status !== 200) return;
+  if (status !== 200 || !body) return;
   state.meta = body;
   $('ownerLabel').textContent = body.owner ? `owner: ${body.owner}` : '';
   $('daemonLabel').textContent = body.daemon && body.daemon.version ? `daemon ${body.daemon.version}` : 'daemon: ?';
 }
 
 // ── fleet panel ──────────────────────────────────────────────────────────────
+let snapshotGeneration = 0;
 async function loadSnapshot() {
+  const generation = ++snapshotGeneration;
+  const banner = $('fleetLoad');
   const { status, body } = await fetchJson('/api/fleet/snapshot');
+  if (generation !== snapshotGeneration) return;
   if (status !== 200 || !body || !Array.isArray(body.peers)) {
+    banner.hidden = false;
+    banner.innerHTML = '<button type="button">Fleet unavailable · retry</button>';
+    banner.firstChild.onclick = () => { banner.textContent = 'Retrying…'; loadSnapshot(); };
     $('daemonLabel').textContent = 'daemon unreachable';
     return;
   }
+  banner.hidden = body.peers.length > 0;
+  banner.textContent = banner.hidden ? '' : 'No peers';
   state.peers = body.peers;
   if (body.version) $('daemonLabel').textContent = `daemon ${body.version}`;
   renderPeers();
@@ -988,7 +1083,7 @@ function peerRowHtml(p) {
   }
   // Кружки рантаймов стоят ПЕРЕД статусом, в одной строке с ним (правка владельца):
   // они и есть часть статуса пира, а не отдельная колонка слева от имени.
-  return '<div class="peer' + (state.selected === p.personality ? ' sel' : '') + '" data-peer="' + esc(p.personality) + '" title="' + esc(p.description || p.personality) + '">' +
+  return '<div role="button" tabindex="0" class="peer' + (state.selected === p.personality ? ' sel' : '') + '" data-peer="' + esc(p.personality) + '" title="' + esc(p.description || p.personality) + '">' +
     '<span class="col"><span class="name">' + esc(p.personality) + '</span>' + warnMark(p) + '<br>' +
     '<span class="subrow"><span class="glyphs">' + glyphs + '</span>' + sub + '</span></span>' +
     (unread ? '<span class="badge">' + unread + '</span>' : '') +
@@ -1004,6 +1099,9 @@ function renderPeers() {
   $('peers').innerHTML = all.filter(p => !isSystemPeer(p) && !isHumanPeer(p)).map(peerRowHtml).join('');
   for (const el of document.querySelectorAll('#peers .peer')) {
     el.addEventListener('click', () => selectPeer(el.dataset.peer));
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPeer(el.dataset.peer); }
+    });
   }
   renderSysInd();
   renderLegend();
@@ -1050,7 +1148,10 @@ async function loadPeerHistory(peer) {
   state.historyLoading[peer] = true;
   state.historyLoadError[peer] = false;
   try {
-  const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions');
+  const [{ status, body }, gotTurns] = await Promise.all([
+    fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions'),
+    loadPeerTurns(peer),
+  ]);
   if (status !== 200 || !Array.isArray(body.messages)) throw new Error('history unavailable');
   state.sessionStarts[peer] = Array.isArray(body.sessionStarts) ? body.sessionStarts : [];
   // Граница вида — сервер посчитал её по транскриптам агента. renderLog применяет
@@ -1061,7 +1162,7 @@ async function loadPeerHistory(peer) {
   state.noOlder[peer] = body.hasOlder === false;
   state.olderBefore[peer] = body.messages[0]?.id;
   mergeMessages(body.messages);
-  if (!await loadPeerTurns(peer)) throw new Error('turn history unavailable');
+  if (!gotTurns) throw new Error('turn history unavailable');
   state.historyLoaded[peer] = true;
   } catch {
     state.historyLoadError[peer] = true;
@@ -1201,7 +1302,7 @@ function typewrite(el, text) {
     const t = Math.min(1, (now - start) / durationMs);
     el.textContent = text.slice(0, Math.ceil(text.length * t));
     if (t < 1) requestAnimationFrame(frame);
-    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+    const nearBottom = touchScreen ? followTail : log.scrollHeight - log.scrollTop - log.clientHeight < 160;
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }
   requestAnimationFrame(frame);
@@ -1275,7 +1376,7 @@ function renderLog(keepScroll) {
       loadOlder();
     });
   }
-  if (!keepScroll) log.scrollTop = log.scrollHeight;
+  if (!keepScroll) { followTail = true; log.scrollTop = log.scrollHeight; }
   // Пересборки живого блока через SSE-replay здесь БОЛЬШЕ НЕТ: ходы лежат в
   // состоянии и отрисовываются вместе с сообщениями — блок не срывается вниз и
   // не мигает при каждой перерисовке (корень п.4/п.5 круга №4).
@@ -1307,21 +1408,80 @@ function renderChatHeader() {
 
 async function loadPeerCommands(peer) {
   const { status, body } = await fetchJson('/api/peer/' + encodeURIComponent(peer) + '/commands');
-  if (status !== 200) { state.commands = { control: [], aliases: [] }; return; }
+  if (peer !== state.selected) return;
+  if (status !== 200 || !Array.isArray(body?.control)) { state.commands = { control: [], aliases: [] }; return; }
   state.commands = { control: body.control || [], aliases: body.aliases || [] };
 }
 
+// Session memory only: never copy console drafts to persistent web storage.
+const drafts = new Map();
+const unsent = new Map();
+function recoverDraft(peer, text, files, reason) {
+  const d = drafts.get(peer) || { text: '', files: [] };
+  if (!d.text && !d.files.length) {
+    Object.assign(d, { text, files, start: text.length, end: text.length });
+  } else {
+    // Never splice a failed command or attachments into a newer draft.
+    if (!unsent.has(peer)) unsent.set(peer, []);
+    unsent.get(peer).push({ text, files });
+  }
+  d.error = reason;
+  drafts.set(peer, d);
+  if (state.selected === peer) {
+    if (!$('input').value && !state.pendingFiles.length) restoreComposer(peer);
+    else showSendError(reason);
+    updateSendState();
+  }
+}
+function showRecovery() {
+  const peer = state.selected;
+  const queue = unsent.get(peer);
+  if (!queue?.length) return;
+  const button = document.createElement('button');
+  button.textContent = 'Swap draft · ' + queue.length + ' saved';
+  button.onclick = () => {
+    const d = queue.shift();
+    if ($('input').value || state.pendingFiles.length) queue.push({ text: $('input').value, files: state.pendingFiles });
+    drafts.set(peer, d);
+    restoreComposer(peer);
+    updateSendState();
+  };
+  $('sendError').style.display = 'block';
+  $('sendError').append(button);
+}
+function rememberComposer() {
+  if (!state.selected) return;
+  const input = $('input');
+  drafts.set(state.selected, { text: input.value, files: state.pendingFiles, error: $('sendError').dataset.reason,
+    start: input.selectionStart, end: input.selectionEnd, top: $('log').scrollTop, tail: followTail });
+}
+function restoreComposer(name) {
+  const d = drafts.get(name);
+  const input = $('input');
+  input.value = d?.text || '';
+  state.pendingFiles = d?.files || [];
+  showSendError(d?.error);
+  renderChips();
+  autosize();
+  if (d?.start != null) input.setSelectionRange(d.start, d.end);
+}
 function selectPeer(name) {
+  if (rec.mr) return;
+  rememberComposer();
   state.selected = name;
+  state.commands = { control: [], aliases: [] };
   delete state.unread[name];
   document.body.classList.add('chatting');
+  restoreComposer(name);
   renderPeers(); renderChatHeader(); renderLog();
+  const saved = drafts.get(name);
+  if (saved?.tail === false) { followTail = false; $('log').scrollTop = saved.top; }
   if (!state.historyLoaded[name]) loadPeerHistory(name);
   loadPeerCommands(name);
   connectActivity(name);
   hideSlashMenu();
   updateSendState();
-  $('input').focus();
+  if (!touchScreen) $('input').focus();
 }
 
 // Своё сообщение вернулось записанным — снимаем соответствующий pending-пузырь.
@@ -1354,9 +1514,9 @@ function appendLive(m) {
     state.unread[m.peer] = (state.unread[m.peer] || 0) + 1;
     renderPeers();
   }
-  if (m.peer !== state.selected) return;
+  if (m.peer !== state.selected || !state.historyLoaded[m.peer]) return;
   const log = $('log');
-  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+  const nearBottom = touchScreen ? followTail : log.scrollHeight - log.scrollTop - log.clientHeight < 120;
   // Полная перерисовка нужна, только когда меняется СТРУКТУРА ленты (сообщение
   // встаёт между ходами / снялся pending). Иначе — дешёвая дозапись в конец.
   const liveT = liveTurn(state.selected);
@@ -1664,7 +1824,7 @@ function patchTurn(t, change, step) {
     renderLog(true);
     return;
   }
-  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+  const nearBottom = touchScreen ? followTail : log.scrollHeight - log.scrollTop - log.clientHeight < 160;
   // Fast path only for a stable single live block. Splits, out-of-order
   // insertions and placeholder transitions still use the full ledger render.
   let patched = false;
@@ -1748,7 +1908,7 @@ function handleActivity(e) {
       for (const t of arr) if (t.live) { t.live = false; t.thinking = false; t.collapsed = true; }
       arr.push(fresh);
     }
-    if (peer === state.selected) renderLog();
+    if (peer === state.selected) renderLog(!followTail);
     return;
   }
   // Событие запечатанного хода = реплей уже показанной истории — молча гасим.
@@ -1843,8 +2003,10 @@ setInterval(() => {
 }, 1000);
 
 // ── activity summary (панель: «чем занят») ─────────────────────────────────────
+let summaryStream;
 function connectActivitySummary() {
-  const es = new EventSource('/api/activity/summary');
+  summaryStream?.close();
+  const es = summaryStream = new EventSource('/api/activity/summary');
   es.addEventListener('summary', ev => {
     try {
       const parsed = JSON.parse(ev.data);
@@ -1857,9 +2019,10 @@ function connectActivitySummary() {
 
 function showSendError(text) {
   const el = $('sendError');
-  if (!text) { el.style.display = 'none'; el.textContent = ''; return; }
-  el.textContent = text;
-  el.style.display = 'block';
+  el.dataset.reason = text || '';
+  el.textContent = text || '';
+  el.style.display = text ? 'block' : 'none';
+  showRecovery();
 }
 
 // ── composer: attachments ────────────────────────────────────────────────────
@@ -1950,7 +2113,8 @@ function applySlash(cmd) {
 async function sendCurrent() {
   if (state.sending || !state.selected) return;
   const input = $('input');
-  const text = input.value.trim();
+  const original = input.value;
+  const text = original.trim();
   if (!text && !state.pendingFiles.length) return;
   const peer = state.selected;
   const files = state.pendingFiles;
@@ -1973,7 +2137,13 @@ async function sendCurrent() {
   const dropPending = () => {
     const i = state.pending.indexOf(pending);
     if (i >= 0) state.pending.splice(i, 1);
-    if (peer === state.selected) renderLog();
+    if (peer === state.selected) renderLog(true);
+  };
+  const failed = reason => {
+    dropPending();
+    const visible = peer === state.selected;
+    if (visible) rememberComposer();
+    recoverDraft(peer, original, files, reason);
   };
 
   try {
@@ -1994,20 +2164,16 @@ async function sendCurrent() {
     if (!(res.status === 200 && res.body.ok)) {
       // Честная неудача: фантомного сообщения не оставляем — пузырь снимаем,
       // текст возвращаем в поле, причину показываем.
-      dropPending();
-      if (!input.value.trim()) { input.value = text; autosize(); updateSendState(); }
-      showSendError(res.body.error || ('send failed (' + res.status + ')'));
+      failed(res.body?.error || ('send failed (' + res.status + ')'));
     }
     // Успех: записанное сообщение придёт через /api/stream и снимет pending
     // (reconcilePending) — единственный источник истины остаётся серверным.
   } catch (err) {
-    dropPending();
-    if (!input.value.trim()) { input.value = text; autosize(); updateSendState(); }
-    showSendError('send failed: ' + err);
+    failed('Send not confirmed: ' + err);
   } finally {
     state.sending = false;
     $('sendBtn').disabled = false;
-    input.focus();
+    if (!touchScreen && peer === state.selected && document.activeElement === document.body) input.focus();
   }
 }
 
@@ -2051,12 +2217,14 @@ function recExt() {
 
 async function startRec() {
   if (!state.selected || rec.mr) return;
+  const peer = state.selected;
   const mime = pickAudioMime();
   if (mime === null) { showSendError('MediaRecorder is not supported in this browser'); return; }
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) { showSendError('microphone: ' + err); return; }
+  if (state.selected !== peer || rec.mr) { stream.getTracks().forEach(t => t.stop()); return; }
   rec.stream = stream;
   rec.mime = mime;
   rec.chunks = [];
@@ -2082,18 +2250,18 @@ function teardownRec() {
 function stopRec(sendIt) {
   const mr = rec.mr;
   if (!mr) return;
+  const peer = state.selected;
   mr.onstop = () => {
     const blob = new Blob(rec.chunks, { type: rec.mime || 'audio/webm' });
     const chunks = rec.chunks; rec.chunks = [];
     teardownRec();
-    if (sendIt && blob.size) sttAndSend(blob);
+    if (sendIt && blob.size) sttAndSend(blob, peer);
     void chunks;
   };
   try { mr.stop(); } catch { teardownRec(); }
 }
 
-async function sttAndSend(blob) {
-  const peer = state.selected;
+async function sttAndSend(blob, peer) {
   if (!peer) return;
   showSendError('');
   $('micBtn').disabled = true;
@@ -2109,14 +2277,17 @@ async function sttAndSend(blob) {
         headers: { 'X-Iapeer-Peer': peer, 'content-type': 'application/json' },
         body: JSON.stringify({ peer, message: '🎤 [voice] ' + body.text }),
       });
-      if (!(res.status === 200 && res.body.ok)) showSendError(res.body.error || 'send failed');
+      if (!(res.status === 200 && res.body.ok)) {
+        if (peer === state.selected) rememberComposer();
+        recoverDraft(peer, body.text, [], res.body?.error || 'send failed');
+      }
     } else {
       // graceful degrade (telegram parity): STT недоступен → предложить файл вложением
-      showSendError('transcription unavailable (' + (body.error || status) + ') — voice attached as a file, send it manually');
-      addFiles([file]);
+      if (peer === state.selected) rememberComposer();
+      recoverDraft(peer, '', [file], 'Transcription unavailable · voice saved as a file');
     }
   } catch (err) {
-    showSendError('voice failed: ' + err);
+    if (peer === state.selected) showSendError('voice failed: ' + err);
   } finally {
     $('micBtn').disabled = false;
   }
@@ -2187,8 +2358,10 @@ function setLink(dotId, linkId, label, st) {
   $(linkId).title = label + ' — ' + (st === 'on' ? 'connected' : st === 'conn' ? 'connecting…' : 'disconnected');
 }
 
+let fleetStream;
 function connectFleetEvents() {
-  const es = new EventSource('/api/fleet/events');
+  fleetStream?.close();
+  const es = fleetStream = new EventSource('/api/fleet/events');
   es.onopen = () => { setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
   es.onerror = () => setLink('dotFleet', 'linkFleet', 'fleet events', 'off');
   es.onmessage = () => scheduleSnapshotRefetch();
@@ -2209,7 +2382,7 @@ function connectFleetEvents() {
 document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
 $('peerWarn').addEventListener('click', e => { e.stopPropagation(); $('warnList').classList.toggle('open'); });
 $('filter').addEventListener('input', e => { state.filter = e.target.value; renderPeers(); });
-$('back').addEventListener('click', () => { document.body.classList.remove('chatting'); state.selected = null; disconnectActivity(); renderPeers(); renderLog(); hideSlashMenu(); });
+$('back').addEventListener('click', () => { if (rec.mr) return; rememberComposer(); document.body.classList.remove('chatting'); state.selected = null; restoreComposer(null); disconnectActivity(); renderPeers(); renderLog(); hideSlashMenu(); });
 $('sendBtn').addEventListener('click', sendCurrent);
 $('attachBtn').addEventListener('click', () => $('fileInput').click());
 $('fileInput').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
@@ -2294,6 +2467,7 @@ $('log').addEventListener('scroll', () => {
 });
 $('input').addEventListener('input', () => { autosize(); renderSlashMenu(); updateSendState(); });
 $('input').addEventListener('keydown', e => {
+  if (e.isComposing || e.keyCode === 229) return;
   if (slashMenuOpen()) {
     const items = [...$('slashMenu').querySelectorAll('.slash-item')];
     if (e.key === 'ArrowDown') { e.preventDefault(); state.slashIndex = (state.slashIndex + 1) % items.length; renderSlashMenu(); return; }
@@ -2310,6 +2484,60 @@ $('input').addEventListener('paste', e => {
 // drag & drop onto the chat pane
 let dragDepth = 0;
 const chatEl = $('chat');
+const touchScreen = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
+const chatLog = $('log');
+let followTail = true;
+let viewportFrame = 0;
+let readingAnchor = null;
+function notePosition() {
+  if (!chatLog.clientHeight) return;
+  followTail = chatLog.scrollHeight - chatLog.clientHeight - chatLog.scrollTop < 24;
+  readingAnchor = null;
+  if (!followTail) {
+    const y = chatLog.getBoundingClientRect().top + 16;
+    const x = chatLog.getBoundingClientRect().left + chatLog.clientWidth / 2;
+    const node = document.elementFromPoint(x, y)?.closest('#log > *');
+    if (node) readingAnchor = { node, offset: node.getBoundingClientRect().top - chatLog.getBoundingClientRect().top };
+  }
+}
+chatLog.addEventListener('scroll', notePosition, { passive: true });
+function preserveReading() {
+  if (!chatLog.clientHeight) return;
+  if (followTail) chatLog.scrollTop = chatLog.scrollHeight;
+  else if (readingAnchor?.node.isConnected) {
+    const drift = readingAnchor.node.getBoundingClientRect().top - chatLog.getBoundingClientRect().top - readingAnchor.offset;
+    if (Math.abs(drift) > 1) chatLog.scrollTop += drift;
+  }
+}
+function scheduleViewport() {
+  if (!touchScreen || viewportFrame) return;
+  viewportFrame = requestAnimationFrame(() => {
+    viewportFrame = 0;
+    const vv = window.visualViewport;
+    // Pinch zoom belongs to the reader. Ignore transient zero geometry on wake.
+    if (vv && (Math.abs(vv.scale - 1) > .01 || vv.height < 100 || !vv.width)) return;
+    const root = document.documentElement;
+    const h = Math.round(vv?.height || innerHeight);
+    const layout = root.clientHeight;
+    const inset = Math.max(0, layout - h);
+    const pan = Math.min(inset, Math.max(0, Math.round(vv?.offsetTop || 0)));
+    root.style.setProperty('--visible', h + 'px');
+    root.style.setProperty('--pan', pan + 'px');
+    root.classList.toggle('keyboard', inset > 100);
+    root.classList.toggle('short', h < 290);
+    preserveReading();
+  });
+}
+if (touchScreen) {
+  window.addEventListener('resize', scheduleViewport);
+  window.visualViewport?.addEventListener('resize', scheduleViewport);
+  window.visualViewport?.addEventListener('scroll', scheduleViewport);
+  window.addEventListener('pageshow', scheduleViewport);
+  document.addEventListener('focusin', scheduleViewport);
+  document.addEventListener('focusout', scheduleViewport);
+  scheduleViewport();
+}
+chatLog.addEventListener('load', preserveReading, true);
 chatEl.addEventListener('dragenter', e => {
   if (!state.selected || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
   e.preventDefault(); dragDepth++;
@@ -2329,9 +2557,12 @@ chatEl.addEventListener('drop', e => {
 // (composer grows with the textarea/chips/recording bar).
 if (window.ResizeObserver) {
   const ro = new ResizeObserver(() => {
+    if (!chatEl.clientHeight) return;
     chatEl.style.setProperty('--head-h', $('chatHeader').offsetHeight + 'px');
     chatEl.style.setProperty('--comp-h', $('composerWrap').offsetHeight + 'px');
+    preserveReading();
   });
+  ro.observe(chatEl);
   ro.observe($('chatHeader'));
   ro.observe($('composerWrap'));
 }
@@ -2533,6 +2764,7 @@ async function loadApprovals() {
     // Демон недоступен — очередь не выдумываем, просто ничего не показываем.
     state.approvals = [];
   } else {
+    if (JSON.stringify(state.approvals) === JSON.stringify(body.approvals)) return;
     state.approvals = body.approvals;
   }
   renderApprovals();
@@ -2581,7 +2813,7 @@ async function decideApproval(id, decision) {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(peer ? { 'X-Iapeer-Peer': peer } : {}) },
     body: JSON.stringify(decision === 'deny' && reason ? { reason } : {}),
-  });
+  }).catch(() => ({ status: 0, body: { error: 'connection interrupted' } }));
   if (status === 200 && body.ok) {
     // Решено — брокер разошлёт approval-resolved, очередь перечитается сама;
     // но убираем сразу, чтобы не ждать события.
@@ -2599,7 +2831,16 @@ async function decideApproval(id, decision) {
 }
 
 // Отсчёт до авто-отказа тикает сам (брокер default-deny через 300с).
-setInterval(() => { if ((state.approvals || []).length && !document.hidden) renderApprovals(); }, 1000);
+setInterval(() => {
+  if (!state.approvals?.length || document.hidden) return;
+  for (const el of $('approvals').querySelectorAll('.apv-left')) {
+    const item = state.approvals.find(a => a.id === el.closest('.apv').dataset.id);
+    if (!item) continue;
+    const left = apvLeftMs(item);
+    el.textContent = left > 0 ? fmtDur(left) + ' until auto-deny' : 'expiring';
+    el.classList.toggle('soon', left > 0 && left < 60000);
+  }
+}, 1000);
 
 $('approvals').addEventListener('click', e => {
   const more = e.target.closest && e.target.closest('[data-more]');
@@ -2737,7 +2978,32 @@ loadApprovals();
 state.ntcDismissed = loadDismissed();
 loadNotices();
 initPush();
-loadRecent().then(() => { renderLog(); connectStream(); connectFleetEvents(); connectActivitySummary(); });
+// A late optional prefetch must neither replace an open chat nor gate the fleet.
+connectFleetEvents();
+connectActivitySummary();
+connectStream();
+loadRecent();
+let backgroundAt = 0;
+function resumeConsole() {
+  if (document.hidden || !backgroundAt) return;
+  const elapsed = Date.now() - backgroundAt;
+  backgroundAt = 0;
+  scheduleViewport();
+  if (elapsed < 3000 && navigator.onLine) return;
+  loadSnapshot(); loadApprovals(); loadNotices();
+  connectStream();
+  connectFleetEvents(); connectActivitySummary();
+  const peer = state.selected;
+  if (peer) {
+    connectActivity(peer);
+    if (state.historyLoadError[peer]) loadPeerHistory(peer);
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) backgroundAt = Date.now(); else resumeConsole();
+});
+window.addEventListener('pageshow', e => { if (e.persisted) { backgroundAt = 1; resumeConsole(); } });
+window.addEventListener('online', () => { backgroundAt = 1; resumeConsole(); });
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
 // Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —
 // он ждёт живого человека и сгорит по таймауту брокера через 300с.
