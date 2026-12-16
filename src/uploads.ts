@@ -7,7 +7,7 @@
 
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { RUNTIME } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 
@@ -38,6 +38,7 @@ export function sanitizeFilename(name: string): string {
 export interface SavedUpload {
   path: string
   name: string
+  sha256?: string
   bytes: number
 }
 
@@ -52,5 +53,5 @@ export async function saveUpload(file: File, env: NodeJS.ProcessEnv = process.en
   const path = join(dir, `${Date.now()}-${randomUUID().slice(0, 8)}-${name}`)
   const bytes = Buffer.from(await file.arrayBuffer())
   writeFileSync(path, bytes, { mode: 0o600 })
-  return { path, name, bytes: bytes.length }
+  return { path, name, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
 }

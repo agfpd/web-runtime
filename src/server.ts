@@ -22,6 +22,7 @@
 // History: bounded in-memory ring (MessageHub) for SSE + page bootstrap, backed by
 // the durable JSONL HistoryStore (history.ts) when wired (cli run does).
 
+import { ownerFiles } from './ownerFiles.ts'
 import { ToolDetails } from './toolDetails.ts'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { CHAT_ID, SendReceipts } from './sendReceipts.ts'
@@ -94,6 +95,7 @@ export interface ConsoleMessage {
   attachments?: string[]
   /** Human names for `attachments` (uploads keep the original basename). */
   attachmentNames?: string[]
+  attachmentHashes?: string[]
 }
 
 const RING_CAP = 500
@@ -379,6 +381,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
 
   const findMessage = (id: number): ConsoleMessage | undefined => opts.store?.get(id) ?? opts.hub.find(id)
 
+  const bound = ownerFiles(opts.owner,env,findMessage)
   const recordSystem = (peer: string, text: string): ConsoleMessage =>
     opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text })
 
@@ -409,6 +412,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         ingress.input(req.headers.get('x-iapeer-peer') ?? undefined)
       }
 
+      if (path.startsWith('/api/owner-file/')) return bound.download(req,url)
       if (path === '/api/detail-mode' || path === '/api/tool-detail') {
         return details.handle(req,opts,path === '/api/detail-mode')
       }
@@ -535,7 +539,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
-          toolDetails: 1, boundTts: 1,
+          toolDetails: 1, boundTts: 1, boundFiles: 1,
           recoverPage: 40,
           messagePage: 40,
           turnPage: 12,
@@ -562,7 +566,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           }
           const rows = opts.store ? opts.store.after(peerParam, Number(raw), 41)
             : opts.hub.list().filter(m => m.peer === peerParam && m.id > Number(raw))
-          return json(200, { messages: rows.slice(0, 40), hasMore: rows.length > 40 })
+          return json(200, { messages: rows.slice(0, 40).map(bound.project), hasMore: rows.length > 40 })
         }
         // scope=sessions — дефолтный вид чата (правка владельца): последняя +
         // предпоследняя сессия пира, старше — не показываем. Границы берутся из
@@ -577,7 +581,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           const all = opts.store.query({ peer: peerParam, limit: url.searchParams.get('limit') === '40' ? 40 : 1000 })
           const messages = cutoff === null ? all : all.filter(m => Date.parse(m.ts) >= cutoff)
           return json(200, {
-            messages,
+            messages: messages.map(bound.project),
             sessionStarts: starts,
             cutoff,
             hasOlder: opts.store.query({ peer: peerParam, limit: 1,
@@ -588,13 +592,13 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           const messages = opts.store.query({ ...(peerParam ? { peer: peerParam } : {}), limit, ...(before !== undefined ? { before } : {}) })
           const olderBefore = messages[0]?.id ?? before
           const hasOlder = messages.length > 0 && opts.store.query({ peer: peerParam, limit: 1, before: olderBefore }).length > 0
-          return json(200, { messages, hasOlder })
+          return json(200, { messages: messages.map(bound.project), hasOlder })
         }
         let messages = opts.hub.list()
         if (peerParam) messages = messages.filter(m => m.peer === peerParam)
         if (before !== undefined) messages = messages.filter(m => m.id < before)
         const page = messages.slice(-Math.max(1, Math.min(1000, limit)))
-        return json(200, { messages: page, hasOlder: messages.length > page.length })
+        return json(200, { messages: page.map(bound.project), hasOlder: messages.length > page.length })
       }
 
       if (path === '/api/stream') {
@@ -614,10 +618,10 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           if (after > 0) {
             const source = opts.store ? opts.store.query({ limit: STREAM_REPLAY_CAP }) : opts.hub.list()
             for (const m of source) {
-              if (m.id > after) send('message', JSON.stringify(m), String(m.id))
+              if (m.id > after) send('message', JSON.stringify(bound.project(m)), String(m.id))
             }
           }
-          return opts.hub.subscribe(m => send('message', JSON.stringify(m), String(m.id)))
+          return opts.hub.subscribe(m => send('message', JSON.stringify(bound.project(m)), String(m.id)))
         })
       }
 
@@ -846,11 +850,13 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         // Persist uploads AFTER validation, right before delivery.
         const attachments: string[] = []
         const attachmentNames: string[] = []
+        const attachmentHashes: string[] = []
         for (const file of files) {
           try {
             const saved = await saveUpload(file)
             attachments.push(saved.path)
             attachmentNames.push(saved.name)
+            attachmentHashes.push(saved.sha256 ?? '')
           } catch (err) {
             // Тот же контракт, что и у отказа доставки: исход, который владелец
             // ДОЛЖЕН прочитать, не отдаём 5xx — его тело подменит edge.
@@ -885,11 +891,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           peer,
           ...(topic ? { topic } : {}),
           text: message,
-          ...(attachments.length ? { attachments, attachmentNames } : {}),
+          ...(attachments.length ? { attachments, attachmentNames, attachmentHashes } : {}),
         })
         finish('delivered', recorded.id)
         log('send.delivered', { peer, id: recorded.id, attachments: attachments.length })
-        return json(200, { ok: true, message: recorded })
+        return json(200, { ok: true, message: bound.project(recorded) })
       }
 
       // ── peer commands surface (composer menu + control endpoint) ────────────

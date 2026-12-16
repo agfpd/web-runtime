@@ -835,6 +835,8 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
     #back,#chatPeer {background:color-mix(in srgb,color-mix(in srgb,var(--label) 14%,var(--bg)) 82%,transparent);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);box-shadow:inset 0 1px 1px #fff3}
   }
 }
+.bound-file,#fileChoice button {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
+#fileChoice {max-width:min(90vw,340px)}
 </style>
 </head>
 <body>
@@ -929,6 +931,11 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
 <dialog id="confirmControl"  aria-labelledby="confirmPeer">
 <strong id="confirmPeer"></strong><p id="confirmEffect"></p>
 <div><button id="cancelControl" autofocus>Cancel</button><button id="approveControl">Confirm</button></div>
+</dialog>
+<dialog id="fileChoice" aria-label="Attach">
+  <button id="pickPhoto">Photo</button><button id="pickOriginal">Original file</button>
+  <p>Original files include metadata. Up to 20 files, 50 MiB total.</p>
+  <button id="cancelPicker">Cancel</button>
 </dialog>
 <dialog id="viewer" aria-label="Photo"><button id="closePhoto">Close</button><img id="viewerPhoto" alt="Your photo"></dialog>
 <script>
@@ -1064,7 +1071,7 @@ const VIDEO_EXT = new Set(['mp4','webm','mov']);
 const healthRows=new Map();
 const healthPhases={
   picker:'Photo picker',visibility:'Page',connectivity:'Browser',lock:'Access paused',
-  access:'Access check',receipt:'Delivery check',photo:'Photo send',text:'Message send',voice:'Voice upload / recognition'
+  access:'Access check',receipt:'Delivery check',photo:'Photo send',file:'File send',text:'Message send',voice:'Voice upload / recognition'
 };
 const healthNames={
   open:'open requested',change:'selection changed',cancel:'cancel event',started:'request started',
@@ -1123,7 +1130,7 @@ function transportFailure(e,signal){
 }
 
 async function fetchJson(path, opts) {
-  const phase=window.gateReady!==true?null:path==='/api/send'?(opts?.body instanceof FormData?'photo':'text'):
+  const phase=window.gateReady!==true?null:path==='/api/send-files'?'file':path==='/api/send'?(opts?.body instanceof FormData?'photo':'text'):
     path==='/api/voice/stt'?'voice':path.startsWith('/api/send-status?')?'receipt':null;
   const start=performance.now();
   // Bound reads, including a stalled response body. Never retry a mutation.
@@ -1591,11 +1598,11 @@ function renderMessage(m, fresh) {
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
   const confirmed=m.dir==='out' && m.peer===state.selected && m.chatId && Number.isSafeInteger(m.id);
   metaBits.push(esc(fmtTs(m.ts))+(confirmed?' <span role="img" aria-label="Confirmed by server, not a read receipt" title="Confirmed by server, not a read receipt">✓✓</span>':''));
-  const compact=!m.topic&&!m.photos?.length&&!m.attachments?.length&&!(feature('tts')&&m.dir==='in');
+  const compact=!m.topic&&!m.files?.length&&!m.photos?.length&&!m.attachments?.length&&!(feature('tts')&&m.dir==='in');
   if(m.dir==='in'&&m.runtime&&m.runtime!=='web')metaBits[0]+='<span class="sourceText"> · via '+esc(m.runtime)+'</span>';
   if (feature('tts') && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak" aria-label="speak">' + ICON_SPEAK + '</button>');
 
-  const atts = !full ? photos(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
+  const atts = !full ? photos(m)+boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
   return '<div class="msg ' + esc(m.dir) + (compact?' compact-time':'') + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '"><span class="mtext md">' +
     renderMarkdown(m.text) + '</span>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span></div>';
@@ -1806,7 +1813,7 @@ function uncertain(p) {
   checkAttempt(p);
   setTimeout(()=>{ if (p.status==='unknown' && state.pending.includes(p)) checkAttempt(p); },5000);
 }
-async function submitAttempt(p,opts) {
+async function submitAttempt(p,opts,originalFiles=false) {
   if(vault){
     try{await sealAttempt(p)}
     catch{
@@ -1827,13 +1834,13 @@ async function submitAttempt(p,opts) {
   if(controller)opts.signal=controller.signal;
   const timer=setTimeout(()=>{
     if(controller){
-      p.reason='Photo send · deadline exceeded';
+      p.reason=(originalFiles?'File':'Photo')+' send · deadline exceeded';
       controller.abort(new DOMException('Deadline','TimeoutError'));
     }
     uncertain(p);
-  },upload?120000:15000);
+  },originalFiles?210000:upload?120000:15000);
   try {
-    const {status,body}=await fetchJson('/api/send',opts);
+    const {status,body}=await fetchJson(originalFiles?'/api/send-files':'/api/send',opts);
     if (!$('input')) return;
     if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)
         && typeof body.message.text==='string') {
@@ -1841,10 +1848,10 @@ async function submitAttempt(p,opts) {
       return;
     }
     if ((status===200||status===422) && body?.ok===false && body.status==='rejected' && setVerdict(p,body)) return;
-    if(!full)p.reason=(upload?'Photo send':'Message send')+' · '+(status===200?'unconfirmed response':healthLabel(status));
+    if(!full)p.reason=(originalFiles?'File send':upload?'Photo send':'Message send')+' · '+(status===200?'unconfirmed response':healthLabel(status));
     uncertain(p);
   } catch(e) {
-    if(!full)p.reason=(upload?'Photo send':'Message send')+' · '+healthLabel(transportFailure(e,opts.signal));
+    if(!full)p.reason=(originalFiles?'File send':upload?'Photo send':'Message send')+' · '+healthLabel(transportFailure(e,opts.signal));
     uncertain(p);
   }
   finally { clearTimeout(timer); }
@@ -1927,7 +1934,7 @@ function renderPending(p) {
   const help=p.status==='unknown'?'No confirmation. It may still arrive. Sending again could duplicate it.':p.status==='rejected'?'This attempt was rejected. Edit the draft to make a new attempt.':'';
   const badge=help?'<button type="button" class="pending-status">'+label+'</button><span hidden class="status-help">'+help+'</span>':label;
   return '<div class="msg out pending '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
-    '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Photo not stored; reselect if needed · ':''):'')+stamp+badge+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
+    '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Attachment not stored; reselect if needed · ':''):'')+stamp+badge+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
 }
 $('log').addEventListener('click',e=>{
   const card=e.target.closest('.pending[data-chat-id]');
@@ -2894,6 +2901,7 @@ function selected(peer,epoch) {
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
 }
 function resetComposer() {
+  stopDownload(); pickerContext=null; $('fileChoice')?.close();
   stopSpeech();
   clearDisclosure();
   closePending();
@@ -2978,7 +2986,7 @@ function invalidText(text) {
   if(text.length>16000)return 'Message too long · maximum 16000';
   if(text.includes('\uFFFD')||text.isWellFormed?.()===false)return 'Check message encoding';
   if(!text.startsWith('/'))return '';
-  if(state.pendingFiles.length)return full?'':'Commands cannot include photos';
+  if(state.pendingFiles.length)return full?'':'Commands cannot include attachments';
   const cmd=text.split(/\s+/,1)[0];
   if(full && !commands)return 'Commands unavailable · refresh /';
   if(!full && !commands?.has(cmd))return 'Command unavailable for this peer';
@@ -3017,11 +3025,13 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   if(!selected(peer,epoch)||checking||recording||$('input').value!==original||state.pendingFiles!==files||
      invalidText(text)||effects.has(action(text))!==confirmed)return;
   const headers=ownerHeaders(peer);
+  const originalFiles=fileMode()&&files.length>0&&files.every(f=>originals.has(f));
+  if(originalFiles)headers['X-Session-Family']=receiptScope;
   let body;
   if(files.length){
     body=new FormData();
     body.append('peer',peer);body.append('message',text);
-    for(const f of files)body.append('files',f,full?f.name:f.type==='image/jpeg'?'photo.jpg':'photo.png');
+    for(const f of files)body.append('files',f,full||originalFiles?f.name:f.type==='image/jpeg'?'photo.jpg':'photo.png');
   }else{
     headers['Content-Type']='application/json';
     body=JSON.stringify({peer,message:text});
@@ -3039,7 +3049,7 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   showSendError('');
   $('input').value='';state.pendingFiles=[];
   renderChips();autosize();updateSendState();rememberComposer();paintPending(false);
-  return submitAttempt(pending,{method:'POST',headers,body});
+  return submitAttempt(pending,{method:'POST',headers,body},originalFiles);
 }
 $('confirmControl').oncancel=()=>{confirmation=null};
 $('cancelControl').onclick=()=>{confirmation=null;$('confirmControl').close()};
@@ -3127,10 +3137,11 @@ async function addPhotos(list,peer,epoch){
     }
     renderChips();updateSendState();return;
   }
+  if(state.pendingFiles.some(f=>originals.has(f))){showSendError('Send photos and original files separately',true);return}
   const next=state.pendingFiles.concat(Array.from(list));
   if(next.length>4){showSendError('Up to 4 photos',true);return}
   if(next.reduce((n,f)=>n+f.size,0)>10485760){showSendError('Photos exceed 10 MiB total',true);return}
-  if($('input').value.trimStart().startsWith('/')){showSendError('Commands cannot include photos',true);return}
+  if($('input').value.trimStart().startsWith('/')){showSendError('Commands cannot include attachments',true);return}
   checking=true; updateSendState();renderChips();
   try{
     for(const f of list)await validatePhoto(f);
@@ -3158,21 +3169,97 @@ function renderChips(){
     box.append(chip);
   }
 }
-function makePicker(){
+const originals=new WeakSet();
+let downloadJob=null;
+function stopDownload(){
+  downloadJob?.abort();
+  downloadJob=null;
+}
+function fileMode(){return !full && feature('files')}
+function addOriginals(files,peer,epoch){
+  if(!fileMode()||checking||recording||!selected(peer,epoch)||gateLocked()||!files.length)return;
+  const next=state.pendingFiles.concat(files);
+  const error=state.pendingFiles.some(f=>!originals.has(f))?'Send photos and original files separately':
+    next.length>20?'Up to 20 files':next.some(f=>!f.size)?'Empty files cannot be sent':
+    next.reduce((n,f)=>n+f.size,0)>52428800?'Files exceed 50 MiB total':
+    next.some(f=>f.name.length>80||!f.name||f.name!==f.name.trim()||f.name.startsWith('.')||/[\p{Cc}\p{Cf}\/\\":]/u.test(f.name))?'Rename the file · use a plain name up to 80 characters':
+    $('input').value.trimStart().startsWith('/')?'Commands cannot include attachments':'';
+  if(error){showSendError(error,true);return}
+  files.forEach(f=>originals.add(f));
+  state.pendingFiles=next;
+  renderChips();updateSendState();showSendError('');
+}
+function boundFiles(m){
+  if(!fileMode() || m.peer!==state.selected || !Array.isArray(m.files))return '';
+  return m.files.slice(0,20).map(f=>{
+    if(typeof f?.name!=='string'||!Number.isInteger(f.index)||f.index<0||f.index>=20||
+       !/^[a-f0-9]{64}$/.test(f.token)||!Number.isSafeInteger(m.id))return '';
+    return '<button class="bound-file" data-mid="'+m.id+'" data-index="'+f.index+'">Download · '+esc(f.name)+'</button>';
+  }).join('');
+}
+$('log').addEventListener('click',async e=>{
+  const button=e.target.closest('.bound-file');
+  const peer=state.selected,epoch=generation,family=receiptScope;
+  if(!button||!e.isTrusted||!fileMode()||!selected(peer,epoch)||gateLocked()||downloadJob)return;
+  const m=state.messages.find(x=>x.peer===peer&&x.id===Number(button.dataset.mid));
+  const f=m?.files?.find(x=>x.index===Number(button.dataset.index));
+  if(!f||!/^[a-f0-9]{64}$/.test(f.token))return;
+  const ctl=downloadJob=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),210000);
+  button.disabled=true;
+  const valid=()=>downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked();
+  try{
+    const r=await fetch('/api/owner-file/'+encodeURIComponent(peer)+'/'+m.id+'/'+f.index+'/'+f.token,{
+      headers:{'X-Session-Family':family,'X-Owner':'1'},redirect:'error',cache:'no-store',signal:ctl.signal
+    });
+    const length=Number(r.headers.get('Content-Length'));
+    if(r.status!==200||r.headers.get('Content-Type')!=='application/octet-stream'||
+       !/^attachment;/.test(r.headers.get('Content-Disposition'))||
+       !Number.isSafeInteger(length)||length<1||length>52428800)throw Error();
+    const blob=await r.blob();
+    if(!valid())return;
+    if(blob.size!==length||ctl.signal.aborted)throw Error();
+    const a=document.createElement('a');
+    const name=f.name.replace(/[\p{Cc}\p{Cf}\/\\":]/gu,'_').replace(/^\.+/,'').trim()||'attachment';
+    a.download=/\.(txt|png|jpe?g|webp|gif|mp3|mp4|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
+    a.href=URL.createObjectURL(blob);
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }catch{if(valid())showSendError('File unavailable · refresh the chat to check again')}
+  finally{button.disabled=false;clearTimeout(timer);if(downloadJob===ctl)downloadJob=null}
+});
+let pickerContext=null;
+function chooseAttachment(original){
+  const job=pickerContext;
+  $('fileChoice').close();
+  if(!job||!selected(job.peer,job.epoch)||gateLocked())return;
+  window.gateHealth('picker','open',0);
+  makePicker(original).click();
+}
+$('pickOriginal').onclick=()=>chooseAttachment(true);
+$('pickPhoto').onclick=()=>chooseAttachment(false);
+$('cancelPicker').onclick=()=>$('fileChoice').close();
+function makePicker(original=false){
   $('fileInput')?.remove();
   const picker=document.createElement('input');
   const peer=state.selected,epoch=generation;
-  Object.assign(picker,{id:'fileInput',type:'file',hidden:true,multiple:true,accept:full?'':'image/jpeg,image/png'});
+  Object.assign(picker,{id:'fileInput',type:'file',hidden:true,multiple:true,accept:full||original?'':'image/jpeg,image/png'});
   picker.oncancel=()=>window.gateHealth('picker','cancel',0);
   picker.onchange=()=>{
     window.gateHealth('picker','change',0);
     const batch=Array.from(picker.files);picker.value='';
-    if($('fileInput')===picker)addPhotos(batch,peer,epoch);
+    if($('fileInput')===picker)(original?addOriginals:addPhotos)(batch,peer,epoch);
   };
   $('composerWrap').append(picker);
   return picker;
 }
-$('attachBtn').onclick=()=>{hideMenu();window.gateHealth('picker','open',0);makePicker().click()};
+$('attachBtn').onclick=()=>{hideMenu();
+  if(fileMode()){
+    pickerContext={peer:state.selected,epoch:generation};
+    $('fileChoice').showModal();
+    return;
+  }
+  window.gateHealth('picker','open',0);makePicker().click()};
 function photos(m){
   if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return '';
   return m.photos.slice(0,4).map((id,i)=>{
@@ -3300,6 +3387,7 @@ $('recSend').onclick=e=>{
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape')cancelRecording()});
 function suspend(){
+  stopDownload(); pickerContext=null; $('fileChoice')?.close();
   stopSpeech();
   if(!full){
     noticeEpoch++;
@@ -3591,7 +3679,13 @@ $('input').addEventListener('keydown', e => {
 $('input').addEventListener('paste',e=>{
   if(e.clipboardData?.files.length){e.preventDefault();addFiles(e.clipboardData.files)}
 });
-function addFiles(files){addPhotos(Array.from(files),state.selected,generation)}
+function addFiles(files){
+  const batch=Array.from(files);
+  if(fileMode()&&batch.some(f=>!['image/png','image/jpeg'].includes(f.type))){
+    if(batch.some(f=>f.type.startsWith('image/'))){showSendError('Use Original file to include images with metadata',true);return}
+    addOriginals(batch,state.selected,generation);
+  }else addPhotos(batch,state.selected,generation);
+}
 // drag & drop onto the chat pane
 let dragDepth = 0;
 const chatEl = $('chat');

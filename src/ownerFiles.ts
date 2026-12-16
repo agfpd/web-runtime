@@ -1,0 +1,87 @@
+import { createHash, createHmac, randomBytes } from 'node:crypto'
+import { constants } from 'node:fs'
+import { open, realpath } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { ATTACHMENT_LIMIT, NAME_RE } from './constants.ts'
+import { resolveIapeerRoot } from './manifest.ts'
+import { inboxDir, sanitizeFilename } from './uploads.ts'
+import type { ConsoleMessage } from './server.ts'
+
+const sha = /^[a-f0-9]{64}$/
+const max = 50 * 1024 * 1024
+const miss = () => new Response(null,{status:404,headers:{'cache-control':'no-store'}})
+
+// Bind a reference exclusively to a message already in the journal. No path
+// lookup from user input, no disk I/O while listing history, no legacy TOFU.
+export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:number)=>ConsoleMessage|undefined) {
+  const key = randomBytes(32)
+  const spool = join(resolveIapeerRoot(env),'state','iapeer','attachments',owner)
+  const inbox = inboxDir(env)
+  let active = 0
+  function resolve(m:ConsoleMessage,index:number) {
+    const path = m.attachments?.[index]
+    if (!path || typeof path !== 'string' || index >= ATTACHMENT_LIMIT || m.kind ||
+        !NAME_RE.test(m.peer) || m.peer === 'iapeer-system' || m.runtime === 'core' ||
+        m.topic === 'delivery-acceptance' || !NAME_RE.test(owner)) return
+    const base = basename(path), bucket = basename(dirname(path))
+    if (!base || base==='.' || base==='..') return
+    let hash:string|undefined
+    if (m.dir === 'in' && path===join(spool,bucket,base)) {
+      hash=bucket
+    } else if (m.dir==='out' && /^\d{4}-\d{2}$/.test(bucket) && path===join(inbox,bucket,base)) {
+      hash=m.attachmentHashes?.[index]
+    }
+    if (!hash || !sha.test(hash)) return
+    const name=sanitizeFilename(m.attachmentNames?.[index] || base).replace(/[\p{Cc}\p{Cf}":]/gu,'_').replace(/[\uD800-\uDFFF]/gu,'_')
+    const token=createHmac('sha256',key).update(JSON.stringify([
+      owner,m.peer,m.id,m.dir,m.ts,m.chatId,index,path,hash,name,
+    ])).digest('hex')
+    return {path,hash,handle:{index,name,token}}
+  }
+  function project(m:ConsoleMessage) {
+    // A handle is never a stored field. Recompute on every projection,
+    // including records imported from older or differently shaped journals.
+    if ('files' in m) {
+      const { files: ignored, ...record } = m
+      m = record
+    }
+    if (!Array.isArray(m.attachments) || !m.attachments.length) return m
+    const files=m.attachments.slice(0,ATTACHMENT_LIMIT).flatMap((_,i)=>resolve(m,i)?.handle ?? [])
+    return files.length ? {...m,files} : m
+  }
+  async function download(req:Request,url:URL) {
+    const match=/^\/api\/owner-file\/([a-z][a-z0-9-]{0,31})\/([1-9]\d{0,15})\/(0|[1-9]\d?)\/([a-f0-9]{64})$/.exec(url.pathname)
+    if (!match || req.method!=='GET' || url.search || req.headers.has('range') ||
+        match[1]!==req.headers.get('x-iapeer-peer') || !Number.isSafeInteger(Number(match[2]))) return miss()
+    const m=lookup(Number(match[2]))
+    if (!m || m.peer!==match[1] || m.id!==Number(match[2])) return miss()
+    const file=resolve(m,Number(match[3]))
+    if (!file || file.handle.token!==match[4]) return miss()
+    if (active>=2) return new Response(null,{status:429})
+    active++
+    try {
+      if(await realpath(file.path)!==file.path)return miss()
+      const fh=await open(file.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
+      try {
+        const stat=await fh.stat()
+        if(!stat.isFile() || stat.nlink!==1 || stat.size>max || stat.size<=0)return miss()
+        // Only return the immutable verified snapshot, never reopen by path.
+        const bytes=new Uint8Array(stat.size)
+        let offset=0
+        while(offset<bytes.length){
+          if(req.signal.aborted)return miss()
+          const {bytesRead}=await fh.read(bytes,offset,Math.min(262144,bytes.length-offset),offset)
+          if(!bytesRead)return miss()
+          offset+=bytesRead
+        }
+        if(createHash('sha256').update(bytes).digest('hex')!==file.hash || lookup(m.id)!==m)return miss()
+        return new Response(bytes,{headers:{
+          'content-length':String(bytes.byteLength),'content-type':'application/octet-stream','cache-control':'private, no-store',
+          'content-disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.handle.name).replace(/['()*]/g,x=>'%'+x.charCodeAt(0).toString(16)),
+          'content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff',
+        }})
+      } finally {await fh.close()}
+    } catch {return miss()} finally {active--}
+  }
+  return {project,download}
+}
