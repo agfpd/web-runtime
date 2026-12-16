@@ -120,6 +120,16 @@ export class HistoryStore {
     return filtered.slice(-limit)
   }
 
+  /** Strictly ascending recovery, independent of other peers' traffic. */
+  after(peer: string, id: number, limit: number): ConsoleMessage[] {
+    const rows: ConsoleMessage[] = []
+    for (const m of this.messages) {
+      if (m.peer === peer && m.id > id) rows.push(m)
+      if (rows.length >= limit) break
+    }
+    return rows
+  }
+
   size(): number {
     return this.messages.length
   }

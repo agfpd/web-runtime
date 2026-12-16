@@ -836,6 +836,7 @@ const state = {
   pendingFiles: [],             // File[] queued in the composer
   commands: { control: [], aliases: [] }, // for the selected peer
   historyLoaded: Object.create(null),     // peer -> true once fetched
+  streamEpoch:0, recovery:new Map(),
   historyLoading: Object.create(null),
   historyLoadError: Object.create(null),
   noOlder: Object.create(null),           // peer -> true when history exhausted
@@ -1333,6 +1334,7 @@ async function loadPeerHistory(peer) {
   state.historyLoadError[peer] = false;
   try {
   // Never use unscoped prefetch to infer the visible session boundary.
+  const epoch=state.streamEpoch;
   const messages=fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions'+(state.meta?.messagePage===40?'&limit=40':''));
   const actions=loadPeerTurns(peer).catch(()=>false);
   const {status,body}=await messages;
@@ -1346,6 +1348,10 @@ async function loadPeerHistory(peer) {
   state.noOlder[peer] = body.hasOlder === false;
   state.olderBefore[peer] = body.messages[0]?.id;
   mergeMessages(body.messages);
+  if(state.meta?.recoverPage===40 && !state.recovery.has(peer)){
+    state.recovery.set(peer,{epoch,id:body.messages.at(-1)?.id||0});
+    recoverChat(peer);
+  }
   if(body.messages.length){
     state.historyLoaded[peer]=true;
     if(state.selected===peer)renderLog();
@@ -1906,6 +1912,12 @@ function renderLog(keepScroll) {
     : (pend.length ? '' : '<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>'))
     + pend.map(renderPending).join('');
   document.getElementById('retryActions')?.addEventListener('click',()=>{loadPeerHistory(sel);renderLog(true)});
+  if(state.recovery.get(sel)?.failed){
+    const retry=document.createElement('button');
+    retry.textContent='Recent messages unavailable · retry';
+    retry.onclick=()=>recoverChat(sel);
+    log.append(retry);
+  }
   const olderBtn = document.getElementById('older');
   if (olderBtn) {
     olderBtn.style.display = 'inline-block';
@@ -2010,6 +2022,7 @@ function selectPeer(name) {
   const saved = drafts.get(name);
   if (saved?.tail === false) { followTail = false; readingAnchor=saved.anchor; $('log').scrollTop = saved.top; preserveReading(); }
   if (!state.historyLoaded[name]) loadPeerHistory(name);
+  else recoverChat(name);
   makePicker();loadCommands(name);
   connectActivity(name);
   checkPending();
@@ -2021,7 +2034,9 @@ function selectPeer(name) {
 function appendLive(m) {
   if (state.msgIds.has(m.id)) { if (reconcilePending(m) && state.selected===m.peer) renderLog(true); return; }
   state.msgIds.add(m.id);
+  const outOfOrder=m.id < state.lastMsgId;
   state.messages.push(m);
+  if(outOfOrder)state.messages.sort((a,b)=>a.id-b.id);
   if (m.id > state.lastMsgId) state.lastMsgId = m.id; // якорь SSE-replay не отстаёт
   // Ход, стартовавший до записи нашего сообщения (гонка verdict/turn-start),
   // привязывается к нему: он на него и отвечает — тогда порядок «сообщение →
@@ -2045,7 +2060,7 @@ function appendLive(m) {
   if(reconciled && !liveT && atLedgerEnd(m)){
     paintPending(!nearBottom,m);return;
   }
-  const structural = state.pending.some(p=>p.peer===m.peer) || reconciled || liveT !== null || state.messages.filter(x => x.peer === state.selected).length === 1;
+  const structural = outOfOrder || state.pending.some(p=>p.peer===m.peer) || reconciled || liveT !== null || state.messages.filter(x => x.peer === state.selected).length === 1;
   if (structural) {
     renderLog(!nearBottom);
     return;
@@ -3041,6 +3056,39 @@ async function speakMessage(btn, mid) {
 // каждые 25с и replay по ?after=/Last-Event-ID; клиентский watchdog принудительно
 // переподключается, если поток молчит >70с (полуоткрытое зависание туннеля browser
 // сам не видит), а replay+дедуп по id закрывают пропуски без refresh.
+// A global stream cursor (or late POST response) cannot prove that this
+// peer's rows were replayed. Sweep only stale, opened chats from a contiguous
+// scoped checkpoint. No reads on normal selection of an up-to-date chat.
+async function recoverChat(peer){
+  const cursor=state.recovery.get(peer), epoch=state.streamEpoch, scope=receiptScope;
+  const valid=()=>epoch===state.streamEpoch && scope===receiptScope && state.selected===peer &&
+    !gateLocked() && allowed(peer) && !!$('log');
+  if(!cursor || cursor.epoch===epoch || cursor.busy===epoch || !valid())return;
+  cursor.busy=epoch;
+  try{
+    // At most one full retained window, even if a producer outpaces us.
+    for(let page=0;page<125;page++){
+      const result=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&after='+cursor.id+'&limit=40',{cache:'no-store'});
+      if(!valid())return;
+      const rows=result.body?.messages, more=result.body?.hasMore;
+      let last=cursor.id;
+      if(result.status!==200 || typeof more!=='boolean' || !Array.isArray(rows) || rows.length>40)break;
+      for(const row of rows){
+        if(row?.peer!==peer || !Number.isSafeInteger(row.id) || row.id<=last)throw Error('Invalid recovery page');
+        last=row.id;
+      }
+      const next=result.body.nextAfter??last;
+      if(!Number.isSafeInteger(next)||next<last||(more && next<=cursor.id))break;
+      const added=mergeMessages(rows);
+      cursor.id=next;
+      if(!more)cursor.epoch=epoch;
+      if(added || cursor.failed){cursor.failed=false;renderLog(true)}
+      if(!more)return;
+    }
+  }catch{}
+  finally{if(cursor.busy===epoch)delete cursor.busy}
+  if(valid()){cursor.failed=true;renderLog(true)}
+}
 let esStream = null;
 let lastStreamEventAt = 0;
 function connectStream() {
@@ -3050,12 +3098,22 @@ function connectStream() {
   const es = new EventSource('/api/stream' + after);
   esStream = es;
   lastStreamEventAt = Date.now();
-  es.onopen = () => { setLink('dotStream', 'linkStream', 'chat stream', 'on'); lastStreamEventAt = Date.now(); };
+  es.onopen = () => {
+    if(es!==esStream || gateLocked())return;
+    state.streamEpoch++;
+    if(state.selected)recoverChat(state.selected);
+    setLink('dotStream', 'linkStream', 'chat stream', 'on'); lastStreamEventAt = Date.now(); };
   es.onerror = () => setLink('dotStream', 'linkStream', 'chat stream', 'off');
   es.addEventListener('hb', () => { lastStreamEventAt = Date.now(); });
   es.addEventListener('message', ev => {
     lastStreamEventAt = Date.now();
-    try { appendLive(JSON.parse(ev.data)); } catch {}
+    if(es!==esStream || gateLocked())return;
+    try {
+      const m=JSON.parse(ev.data);
+      appendLive(m);
+      const cursor=state.recovery.get(m.peer);
+      if(cursor?.epoch===state.streamEpoch && Number.isSafeInteger(m.id))cursor.id=Math.max(cursor.id,m.id);
+    } catch {}
   });
 }
 

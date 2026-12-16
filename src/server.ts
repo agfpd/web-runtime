@@ -528,6 +528,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
+          recoverPage: 40,
           messagePage: 40,
           turnPage: 12,
           chatReceipts: 1,
@@ -545,6 +546,16 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const limit = Number(url.searchParams.get('limit') ?? '') || 300
         const beforeRaw = Number(url.searchParams.get('before') ?? '')
         const before = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined
+        if (url.searchParams.has('after')) {
+          const raw = url.searchParams.get('after')!
+          if (!peerParam || !/^(0|[1-9][0-9]{0,15})$/.test(raw) || !Number.isSafeInteger(Number(raw)) ||
+              url.searchParams.get('limit') !== '40' || url.searchParams.has('before') || url.searchParams.has('scope')) {
+            return json(400, { error: 'invalid recovery cursor' })
+          }
+          const rows = opts.store ? opts.store.after(peerParam, Number(raw), 41)
+            : opts.hub.list().filter(m => m.peer === peerParam && m.id > Number(raw))
+          return json(200, { messages: rows.slice(0, 40), hasMore: rows.length > 40 })
+        }
         // scope=sessions — дефолтный вид чата (правка владельца): последняя +
         // предпоследняя сессия пира, старше — не показываем. Границы берутся из
         // транскриптов агента (см. activity.recentSessionStarts). Durable-стор НЕ
