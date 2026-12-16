@@ -811,13 +811,14 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #composerWrap {padding:2px max(6px,calc((100% - 354px)/2)) max(6px,calc(var(--safe-b) - 8px))}
   #composer {gap:3px}
   #composer .iconbtn,#composer #input {background:color-mix(in srgb,var(--label) 14%,var(--bg));border:2px solid transparent;background-clip:padding-box;box-shadow:inset 0 1px 1px #ffffff45}
-  #composer #input {padding:9px 39px 9px 12px;min-height:44px;line-height:22px}
+  #composer #input {padding:9px 12px;min-height:44px;line-height:22px}
   #composer #cmdBtn {order:-1;flex:0 0 95px;width:95px;font-size:0;background:#3478ef;background-clip:padding-box;box-shadow:inset 0 0 0 3px #292929,inset 0 2px 3px #fff5}
   #composer #cmdBtn:after {content:'☰  Menu';font:600 15px/20px system-ui}
   #composer #attachBtn svg:first-child {display:none}
   #composer #attachBtn svg.clipIcon {display:block;width:24px;height:24px}
   #composer #micBtn {order:3}
-  #composer #sendBtn {margin-left:-47px;border:5px solid transparent;background-clip:padding-box;z-index:1}
+  #composer #sendBtn {border:2px solid transparent;background-clip:padding-box}
+  #composer.has-content #micBtn,body:not(.novoice) #composer:not(.has-content) #sendBtn {display:none}
   #composer #sendBtn:disabled {background:transparent}
   #composer #sendBtn:disabled svg {width:19px;height:19px}
   #composer #micBtn svg {height:26px;width:26px}
@@ -3027,6 +3028,8 @@ function menuKey(e){
   return true;
 }
 function updateSendState(){
+  const hasContent=!!$('input').value.trim()||state.pendingFiles.length>0;
+  $('composer').classList.toggle('has-content',hasContent);
   const ready=!!state.selected&&!checking&&!recording&&(!!$('input').value.trim()||state.pendingFiles.length>0);
   $('sendBtn').disabled=!ready;
   $('sendBtn').classList.toggle('ready',ready);
@@ -3237,7 +3240,13 @@ async function transcribe(r){
       body:JSON.stringify({peer:r.peer,message})});
   }catch{if(recording===r)cancelRecording('Transcription failed · not sent')}
 }
-$('micBtn').onclick=startRecording;
+// A second tap at the send position after clearing the draft is not
+// a microphone gesture. Keyboard/assistive activation has detail zero.
+let lastSendTap=-Infinity;
+$('micBtn').onclick=e=>{
+  if(e.detail && performance.now()-lastSendTap<550)return;
+  startRecording(e);
+};
 $('recCancel').onclick=()=>cancelRecording();
 $('recSend').onclick=e=>{
   const r=recording;
@@ -3416,7 +3425,7 @@ document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
 $('peerWarn').addEventListener('click', e => { e.stopPropagation(); $('warnList').classList.toggle('open'); });
 $('filter').addEventListener('input', e => { state.filter = e.target.value; renderPeers(); });
 $('back').addEventListener('click', () => { resetComposer(); rememberComposer(); document.body.classList.remove('chatting'); state.selected = null; delete $('input').dataset.recipient; restoreComposer(null); disconnectActivity(); renderPeers(); renderLog(); updateSendState(); });
-$('sendBtn').addEventListener('click', sendCurrent);
+$('sendBtn').addEventListener('click', e=>{lastSendTap=performance.now();sendCurrent(e)});
 // Клики в ленте — делегированием: раскрывашки ходов/шагов переживают перерисовку,
 // потому что состояние open/collapsed живёт в state.turns, а не в DOM-узле.
 $('log').addEventListener('click', e => {
