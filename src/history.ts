@@ -142,6 +142,9 @@ export interface StoredToolStep {
    *  0.17.0 → читатель откатывается на startedAt хода (порядок внутри хода цел). */
   at?: number
   tool: string
+  /** Atomic native completion, not inferred from script text or stdout. */
+  outcome?: 'accepted' | 'queued' | 'pending' | 'failed' | 'unknown' | 'finished'
+  outbound?: boolean
   label?: string
   input?: string
   inputTruncated?: boolean

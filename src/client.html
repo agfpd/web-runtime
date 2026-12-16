@@ -512,7 +512,10 @@
   .turn .thead .chev { color: var(--tertiary-label); font-size: 12px; transition: transform .15s ease-out; }
   .turn.collapsed .thead .chev { transform: rotate(-90deg); }
   @media (prefers-reduced-motion: reduce) { .turn .thead .chev { transition: none; } }
-  .turn.collapsed .tlist { display: none; }
+  .turn.collapsed .tlist > * { display: none; }
+  .turn.collapsed .tlist > :is(.outbound, .err, .tcard:nth-last-child(1 of .tcard:not(.wrapper, .outbound))),
+  .turn.collapsed .tlist:not(:has(.tcard:not(.wrapper))) > .wrapper:nth-last-child(1 of .wrapper) { display: block; }
+  .turn .thead { flex-wrap: wrap; }
   .turn .tlist { margin-left: 3px; border-left: 1px solid var(--separator); padding-left: 12px; }
   .turn.live .thead .pulse {
     display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
@@ -530,7 +533,10 @@
   .tcard.err .thdr .tglyph { color: var(--stopped); }
   .tcard.done .thdr .tglyph { color: var(--live); }
   .tcard .thdr .tname { font-weight: 590; color: var(--label); flex: none; }
-  .tcard .thdr .tlabel { color: var(--secondary-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tcard .thdr .tlabel { color: var(--secondary-label); overflow-wrap: anywhere; min-width: 0; }
+  .tcard.outbound { background: var(--chip-bg); border-right: 3px solid var(--tint); border-radius: 7px; padding: 3px 8px; margin: 4px 0; }
+  .tcard.outbound .thdr .tname { color: var(--tint); }
+  .tcard.outbound.err { border-color: var(--stopped); }
   .tcard .thdr .chev { color: var(--tertiary-label); font-size: 11px; opacity: 0; transition: opacity .15s; margin-left: auto; }
   .tcard .thdr:hover .chev { opacity: 1; }
   .tcard.open .thdr .chev { opacity: 1; transform: rotate(180deg); }
@@ -1532,21 +1538,36 @@ function renderStepHtml(s, i, tkey) {
   // Mid-turn входящий IAP — тот же конверт, что и причина в шапке, просто на
   // своём месте в ленте хода; своя свёртка (s.open), не свёртка шапки.
   if (s.kind === 'inbound') return inboundCardHtml(s, s.open, ' data-turn="' + tkey + '" data-step="' + i + '"');
-  const done = s.output !== undefined;
-  const glyph = s.isError ? '✗' : done ? '✓' : '▸';
-  const cls = 'tcard' + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
+  const done = s.outcome ? ['accepted', 'finished'].includes(s.outcome) : s.output !== undefined;
+  const glyph = s.isError ? '✗' : done ? '✓' : s.outcome === 'unknown' ? '?' : s.outcome ? '◷' : '▸';
+  const wrapper = s.tool === 'exec' || s.tool === 'wait';
+  const cls = 'tcard' + (wrapper ? ' wrapper' : '') + (s.outbound ? ' outbound' : '') + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
+  let name = s.outbound ? 'IAP →' : s.tool;
+  let label = s.label;
+  if (s.outbound) label += ' · ' + (s.outcome === 'accepted' ? 'accepted by transport' :
+    s.outcome === 'pending' ? 'confirmation pending' : s.outcome);
+  if (s.tool === 'exec') { name = 'JavaScript'; label = done ? 'Script input & output' : 'Running script'; }
+  if (s.tool === 'wait') { name = 'Wait'; label ||= 'Collect script output'; }
+  if (s.tool === 'js' && !label) {
+    name = 'JavaScript';
+    try {
+      const args = JSON.parse(s.input);
+      if (typeof args.title === 'string') label = args.title.slice(0, 180);
+    } catch {}
+  }
+  // Avoid escaping and rebuilding large folded bodies on every SSE patch.
   let body = '';
-  if (s.input) {
-    body += '<pre class="io"><span class="iolabel">input' + (s.inputTruncated ? ' (truncated)' : '') +
+  if (s.open && s.input) {
+    body += '<pre class="io"><span class="iolabel">' + (s.outbound ? 'message' : 'input') + (s.inputTruncated ? ' (truncated)' : '') +
       '</span>' + esc(s.input) + '</pre>';
   }
-  if (done && s.output) {
+  if (s.open && s.output) {
     body += '<pre class="io"><span class="iolabel">result' + (s.outputTruncated ? ' (truncated)' : '') +
       '</span>' + esc(s.output) + '</pre>';
   }
   return '<div class="' + cls + '" data-turn="' + tkey + '" data-step="' + i + '">' +
-    '<div class="thdr"><span class="tglyph">' + glyph + '</span><span class="tname">' + esc(s.tool) + '</span>' +
-    (s.label ? '<span class="tlabel">' + esc(s.label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
+    '<div class="thdr"><span class="tglyph">' + glyph + '</span><span class="tname">' + esc(name) + '</span>' +
+    (label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
     '<div class="tbody">' + body + '</div></div>';
 }
 
@@ -1611,7 +1632,7 @@ function renderTurnHtml(block) {
 // Точечный патч кусков ОДНОГО хода — лента вокруг не трогается (никаких дёрганий).
 // Если состав кусков изменился (пир отправил ответ → ход разорвался, появился новый
 // кусок), точечным патчем не обойтись: пересобираем ленту целиком.
-function patchTurn(t) {
+function patchTurn(t, change, step) {
   if (t.peer !== state.selected) return;
   const log = $('log');
   const blocks = blocksForTurn(t);
@@ -1621,7 +1642,25 @@ function patchTurn(t) {
     return;
   }
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 160;
-  blocks.forEach((b, i) => { nodes[i].outerHTML = renderTurnHtml(b); });
+  // Fast path only for a stable single live block. Splits, out-of-order
+  // insertions and placeholder transitions still use the full ledger render.
+  let patched = false;
+  if (change && t.live && blocks.length === 1 && !nodes[0].querySelector('.thinkrow')) {
+    const b = blocks[0], list = nodes[0].querySelector('.tlist');
+    if (change === 'tokens') patched = true;
+    if (change === 'append' && b.steps.at(-1)?.step === step && b.steps.length > 1 &&
+        Number(list.lastElementChild?.dataset.step) === b.steps.at(-2).idx) {
+      list.insertAdjacentHTML('beforeend', renderStepHtml(step, t.steps.length - 1, t.key));
+      patched = true;
+    }
+    if (change === 'result') {
+      const index = t.steps.indexOf(step);
+      const card = list.querySelector('.tcard[data-step="' + index + '"]');
+      if (card) { card.outerHTML = renderStepHtml(step, index, t.key); patched = true; }
+    }
+    if (patched) nodes[0].querySelector('.tinfo').textContent = turnInfo(t, b, true);
+  }
+  if (!patched) blocks.forEach((b, i) => { nodes[i].outerHTML = renderTurnHtml(b); });
   if (nearBottom) log.scrollTop = log.scrollHeight;
 }
 
@@ -1721,12 +1760,20 @@ function handleActivity(e) {
   }
   if (e.kind === 'tool') {
     const s = { tool: e.tool, at: e.at, open: false };
+    if (e.outcome) Object.assign(s, { outcome: e.outcome, outbound: e.outbound,
+      isError: e.isError, output: e.output, outputTruncated: e.outputTruncated });
     if (e.label !== undefined) s.label = e.label;
     if (e.input !== undefined) { s.input = e.input; s.inputTruncated = !!e.inputTruncated; }
+    if (e.outbound && e.callId && t.byCall[e.callId]) {
+      const request = t.byCall[e.callId];
+      Object.assign(request, s, { at: request.at, open: request.open });
+      patchTurn(t, 'result', request);
+      return;
+    }
     if (e.callId) { s.callId = e.callId; t.byCall[e.callId] = s; }
     t.steps.push(s);
     t.thinking = false;
-    patchTurn(t);
+    patchTurn(t, 'append', s);
     return;
   }
   if (e.kind === 'tool-result') {
@@ -1735,11 +1782,11 @@ function handleActivity(e) {
     s.output = e.output || '';
     s.outputTruncated = !!e.outputTruncated;
     s.isError = !!e.isError;
-    patchTurn(t);
+    patchTurn(t, 'result', s);
     return;
   }
   if (e.kind === 'thinking') { t.thinking = true; patchTurn(t); return; }
-  if (e.kind === 'tokens') { t.tokens = e.tokens; patchTurn(t); return; }
+  if (e.kind === 'tokens') { t.tokens = e.tokens; patchTurn(t, 'tokens'); return; }
   if (e.kind === 'turn-end') {
     t.live = false;
     t.thinking = false;
@@ -2180,7 +2227,7 @@ $('log').addEventListener('click', e => {
     const card = stepHdr.parentElement;
     const t = (state.turns[state.selected] || []).find(x => x.key === card.dataset.turn);
     const s = t && t.steps[Number(card.dataset.step)];
-    if (s) { s.open = !s.open; card.classList.toggle('open', s.open); }
+    if (s) { s.open = !s.open; card.outerHTML = renderStepHtml(s, Number(card.dataset.step), t.key); }
     return;
   }
   const turnHead = e.target.closest('.turn > .thead');

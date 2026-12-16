@@ -110,7 +110,7 @@ export type ActivityEvent =
    *  своём месте по времени `at`. Владелец 17.07: «вижу что ты написал доку, но не
    *  вижу что он тебе написал — должно быть всё видно в истории». */
   | { kind: 'inbound-step'; peer: string; ts: string; seq: number; turnId: string; at?: number; from: string; fromRuntime: string; fromIntelligence?: string; sentAt?: string; topic?: string; body: string; bodyTruncated?: boolean; attachments?: string[] }
-  | { kind: 'tool'; peer: string; ts: string; seq: number; turnId: string; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | (StoredToolStep & { kind: 'tool'; peer: string; ts: string; seq: number; turnId: string; callId?: string })
   | { kind: 'tool-result'; peer: string; ts: string; seq: number; turnId: string; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; peer: string; ts: string; seq: number; turnId: string; chars?: number }
   | { kind: 'text'; peer: string; ts: string; seq: number; turnId: string; at?: number; text: string; textTruncated?: boolean }
@@ -193,7 +193,7 @@ function codexCallLabel(name: string, parsed: Record<string, unknown> | undefine
   if (typeof parsed.personality === 'string' && shortToolName(name) === 'send_to_peer') return parsed.personality
   const cmd = parsed.cmd ?? parsed.command
   if (isCodexShellTool(name) && typeof cmd === 'string') {
-    return oneLine(cmd.trim().split(/\s+/)[0] ?? '')
+    return publicTitle(parsed.description) ?? commandLabel(cmd)
   }
   const fp = parsed.file_path ?? parsed.path
   if (typeof fp === 'string') return basename(fp)
@@ -249,7 +249,7 @@ export function flattenResultContent(content: unknown): string {
 // ── rich line parsers (the telegram parsers EXTENDED — full bodies kept) ───────
 
 type RawEvent =
-  | { kind: 'tool'; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | (StoredToolStep & { kind: 'tool'; callId?: string })
   | { kind: 'tool-result'; at?: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; at?: number; chars?: number }
   | { kind: 'text'; at?: number; text: string; textTruncated?: boolean }
@@ -389,13 +389,14 @@ function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[]
       if (typeof p.call_id === 'string') hiddenCalls?.add(p.call_id)
       return []
     }
-    const label = codexCallLabel(p.name, args)
+    const cua = p.namespace === 'mcp__cua_repl' && p.name === 'js'
+    const label = cua ? publicTitle(args?.title) ?? 'Run automation' : codexCallLabel(p.name, args)
     const capped = typeof p.arguments === 'string' && p.arguments ? capBody(p.arguments) : undefined
     return [
       {
         kind: 'tool',
         ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
-        tool: shortToolName(p.name),
+        tool: cua ? 'Computer Use' : shortToolName(p.name),
         ...(label !== undefined ? { label } : {}),
         ...(capped ? { input: capped.text, ...(capped.truncated ? { inputTruncated: true } : {}) } : {}),
       },
@@ -408,6 +409,7 @@ function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[]
         kind: 'tool',
         ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
         tool: shortToolName(p.name),
+        ...(p.name === 'exec' ? { label: 'Run JavaScript' } : {}),
         ...(capped ? { input: capped.text, ...(capped.truncated ? { inputTruncated: true } : {}) } : {}),
       },
     ]
@@ -547,10 +549,72 @@ export function newOpencodeReducer(): OpencodeReducer {
   return new OpencodeReducer(opencodeDeps)
 }
 
+function publicTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string') return
+  return oneLine(value.slice(0, 180).replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ')) || undefined
+}
+
+// Only fixed vocabulary reaches the collapsed header. Never copy shell arguments,
+// interpolate scripts, or treat command names as evidence of an IAP send.
+function commandLabel(cmd: string): string {
+  const names = new Set<string>()
+  for (const part of cmd.slice(0, 1024).split(/[;&|\n]/, 24)) {
+    const name = part.trimStart().match(/^(?:git\s+(?:status|remote|ls-remote|diff|show|log|add|commit|push|fetch|switch)|npm\s+(?:view|test|run|version)|bun\s+(?:test|run|build)|rg|grep|ls|cat|sed|find|head|tail|python3|node|curl|git|bun|npm|cd)(?=\s|$)/)?.[0]
+    if (name && name !== 'cd') names.add(oneLine(name))
+    if (names.size === 4) break
+  }
+  return [...names].join(' · ') || 'Run command'
+}
+
+function nativeCompletion(i: any): RawEvent | undefined {
+  if (i.type === 'FileChange' && i.id.startsWith('exec-') && i.changes && typeof i.changes === 'object') {
+    const files = Object.keys(i.changes)
+    const paths = capBody(files.map(path => basename(path)).join('\n'))
+    return { kind: 'tool', tool: 'Patch', label: files.length + (files.length === 1 ? ' file' : ' files'),
+      input: paths.text, inputTruncated: paths.truncated, isError: i.status === 'failed',
+      outcome: i.status === 'completed' ? 'finished' : i.status === 'failed' ? 'failed' : 'unknown' }
+  }
+  if (i.type === 'CommandExecution' && i.id.startsWith('exec-')) {
+    const cmd = Array.isArray(i.command) && i.command.at(-1)
+    if (typeof cmd !== 'string' || isSessionTransitionCommand(cmd)) return
+    const failed = i.status === 'failed' || (typeof i.exit_code === 'number' && i.exit_code !== 0)
+    // The wrapper already has the owner-visible input/output. Don't materialise
+    // a second copy with values expanded by a helper.
+    return { kind: 'tool', tool: 'Shell', label: commandLabel(cmd),
+      outcome: failed ? 'failed' : i.status === 'completed' ? 'finished' : 'unknown',
+      output: Number.isInteger(i.exit_code) ? 'Exit ' + i.exit_code : '', isError: failed }
+  }
+  if (i.type !== 'McpToolCall' || i.server !== 'iapeer' || i.tool !== 'send_to_peer') return
+  const a = i.arguments
+  if (typeof a?.personality !== 'string' || !NAME_RE.test(a.personality)) return
+  const r = i.result?.structuredContent
+  const dest = r?.delivered_to
+  const failed = i.status === 'failed' || i.result?.isError === true || r?.ok === false
+  const valid = !failed && i.status === 'completed' && r?.ok === true && dest?.personality === a.personality &&
+    typeof dest.runtime === 'string' && NAME_RE.test(dest.runtime)
+  const requested = typeof a.runtime === 'string' && NAME_RE.test(a.runtime) ? a.runtime : undefined
+  const channel = valid ? dest.runtime : requested ? requested + ' (requested)' : 'channel unknown'
+  const outcome = failed ? 'failed' : !valid ? 'unknown'
+    : r.acceptance === 'pending' || r.unconfirmed === true ? 'pending'
+    : r.queued === true || r.pending === true ? 'queued' : 'accepted'
+  const body = capBody(typeof a.message === 'string' ? a.message : '')
+  const error = failed ? capBody(flattenResultContent(i.result?.content)) : undefined
+  return { kind: 'tool', tool: 'IAP', outbound: true, label: a.personality + ' · ' + channel,
+    outcome, input: body.text, inputTruncated: body.truncated, isError: failed,
+    ...(error ? { output: error.text, outputTruncated: error.truncated } : {}) }
+}
+
+function rolloutId(path: string) {
+  return basename(path, '.jsonl').match(/[a-f0-9-]{36}$/)?.[0]
+}
+
 /** One native transcript reader or backfill owns its hidden call IDs. */
-function nativeParser(runtime: string, hiddenCalls = new Set<string>(), trace = new AssessmentTrace()): ((obj: unknown) => RawEvent[]) | null {
+function nativeParser(runtime: string, hiddenCalls = new Set<string>(), trace = new AssessmentTrace(), session?: string): ((obj: unknown) => RawEvent[]) | null {
   if (runtime !== 'codex' && runtime !== 'claude') return null
   let turn: string | undefined
+  const completed = new Set<string>()
+  const direct = new Set<string>()
+  const failed = new Set<string>()
   return obj => {
     const o = obj as Record<string, any> | null
     if (!o || o.isSidechain) return []
@@ -558,7 +622,10 @@ function nativeParser(runtime: string, hiddenCalls = new Set<string>(), trace = 
     if (runtime === 'codex') {
       const p = o.payload
       if (o.type === 'session_meta') trace.bind(p?.id)
-      if (isTurnBoundary(o, runtime)) turn = p?.turn_id
+      if (isTurnBoundary(o, runtime)) {
+        if (turn !== p?.turn_id) { completed.clear(); direct.clear(); failed.clear() }
+        turn = p?.turn_id
+      }
       const key = p?.turn_id ?? turn
       const text = codexEventMessage(o, 'UserMessage')
       if (text) trace.input(text, at, key)
@@ -566,7 +633,29 @@ function nativeParser(runtime: string, hiddenCalls = new Set<string>(), trace = 
         if (typeof p?.call_id === 'string') hiddenCalls.add(p.call_id)
         return []
       }
-      return codexRichEvents(o, hiddenCalls)
+      if (o.type === 'response_item' && p?.type === 'function_call' && typeof p.call_id === 'string' &&
+          (p.name === 'mcp__iapeer__send_to_peer' || (p.namespace === 'mcp__iapeer' && p.name === 'send_to_peer'))) {
+        direct.add(p.call_id)
+      }
+      if (o.type === 'event_msg' && p?.type === 'item_completed' &&
+          (p.item?.type === 'McpToolCall' || p.item?.type === 'CommandExecution' || p.item?.type === 'FileChange')) {
+        const id = p.item.id
+        if (!(session || trace.session) || p.thread_id !== (session || trace.session) ||
+            (trace.session && p.thread_id !== trace.session) || !turn || p.turn_id !== turn ||
+            typeof id !== 'string' || !id || completed.has(id)) return []
+        if (p.item.status === 'failed' || p.item.result?.isError === true) failed.add(id)
+        const event = nativeCompletion(p.item)
+        if (!event) return []
+        if (event.kind === 'tool' && event.outbound && direct.has(id)) {
+          event.callId = id
+          hiddenCalls.add(id) // receipt replaces the generic output too
+        }
+        completed.add(id)
+        return stampTime([event], at)
+      }
+      const events = codexRichEvents(o, hiddenCalls)
+      if (events[0]?.kind === 'tool-result' && failed.delete(p.call_id)) events[0].isError = true
+      return events
     }
     trace.bind(o.sessionId)
     const queued = o.type === 'queue-operation' && o.operation === 'enqueue'
@@ -893,7 +982,7 @@ export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BA
     for (let i = all.length - 1; i >= 0; i--) if (isBoundaryEvent(all[i]!)) { bi = i; break }
     return all.slice(bi + 1)
   }
-  const parse = nativeParser(runtime)
+  const parse = nativeParser(runtime, undefined, undefined, rolloutId(path))
   if (!parse) return []
   const parsed = readTailObjects(path, maxBytes)
   const bi = lastBoundaryIndex(parsed, runtime)
@@ -1053,7 +1142,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
   }
   const hiddenCalls = new Set<string>()
   let trace = new AssessmentTrace()
-  let parse = nativeParser(runtime, hiddenCalls, trace)
+  let parse = nativeParser(runtime, hiddenCalls, trace, rolloutId(path))
   if (parse && startAtEof) {
     // Restore native ownership even when active/ was already unlinked.
     for (const obj of readTailObjects(path, INBOUND_SCAN_BYTES, offset)) parse(obj)
@@ -1437,13 +1526,25 @@ export class ActivityEngine {
       })
     }
     if (raw.kind === 'tool') {
-      watcher.steps++
       const step: StoredToolStep = { ...(raw.at !== undefined ? { at: raw.at } : {}), tool: raw.tool }
+      if (raw.outcome) {
+        step.outcome = raw.outcome
+        if (raw.outbound) step.outbound = true
+        if (raw.isError) step.isError = true
+        if (raw.output !== undefined) step.output = raw.output
+        if (raw.outputTruncated) step.outputTruncated = true
+      }
       if (raw.label !== undefined) step.label = raw.label
       if (raw.input !== undefined) {
         step.input = raw.input
         if (raw.inputTruncated) step.inputTruncated = true
       }
+      const request = raw.outbound && raw.callId && watcher.turnByCall.get(raw.callId)
+      if (request) {
+        Object.assign(request, step, { at: request.at })
+        return
+      }
+      watcher.steps++
       watcher.turnSteps.push(step)
       if (raw.callId) watcher.turnByCall.set(raw.callId, step)
     }
