@@ -3495,6 +3495,7 @@ function connectFleetEvents() {
     es.addEventListener(kind, () => { scheduleSnapshotRefetch(); loadApprovals(); });
   }
   // Доска notices ядра — тоже читаем у него, а не собираем из событий (§4).
+  es.addEventListener('notice-cleared', () => { loadNotices(); });
   es.addEventListener('notice-raised', () => { scheduleSnapshotRefetch(); loadNotices(); });
 }
 
@@ -3524,7 +3525,7 @@ $('log').addEventListener('click', e => {
     return;
   }
   const btn = e.target.closest('.spk');
-  if (full && btn) { speakMessage(btn, Number(btn.dataset.mid)); return; }
+  if (feature('tts') && btn) { speakMessage(btn, Number(btn.dataset.mid)); return; }
   const more = e.target.closest('.inmore');
   if (more) {
     // Разворот тела конверта. Состояние — в state.turns, не в DOM: patchTurn
