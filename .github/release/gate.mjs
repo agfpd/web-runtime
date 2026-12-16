@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, createPrivateKey, sign, verify } from 'node:crypto'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+import { pack } from './pack.mjs'
 
 const key = readFileSync(new URL('./mac.pub', import.meta.url))
 const run = (bin, args, opts = {}) => execFileSync(bin, args, { encoding: 'utf8', ...opts }).trim()
@@ -60,19 +62,8 @@ if (cmd === 'guard') {
 
 assert.equal(process.version, 'v26.4.0')
 const work = mkdtempSync(join(tmpdir(), 'web-proof-'))
-const src = join(work, 'source')
 try {
-  mkdirSync(src)
-  const tree = join(work, 'source.tar')
-  run('git', ['archive', '--output=' + tree, commit])
-  run('tar', ['-xf', tree, '-C', src])
-  const pkg = JSON.parse(readFileSync(join(src, 'package.json')))
-  assert.equal(pkg.name, '@agfpd/web-runtime')
-  assert.equal('v' + pkg.version, tag)
-  assert.match(pkg.devDependencies['@agfpd/iapeer'], /^[0-9]+\.[0-9]+\.[0-9]+$/)
-  const filename = run('npm', ['pack', '--silent', '--ignore-scripts', '--pack-destination', work], { cwd: src })
-  assert.equal(filename, 'agfpd-web-runtime-' + pkg.version + '.tgz')
-  const archive = join(work, filename)
+  const { src, pkg, archive } = pack(work, commit, tag)
   exact(archive, sha256)
   if (cmd === 'quality') {
     assert.throws(() => exact(archive, '0'.repeat(64)), /Archive SHA-256 mismatch/)

@@ -8,9 +8,12 @@ Do not use the legacy version-bumping shortcut for an accepted candidate.
 
 1. Prepare one clean semver commit and matching annotated tag on main. Never
    move a published tag. Record its full commit and accepted tarball SHA-256.
-   To produce the candidate, extract `git archive vX.Y.Z` into an empty
-   directory, then run `npx -y -p node@26.4.0 npm pack --ignore-scripts`
-   there. Use the official Node build, not system zlib. Inspect package
+   Before PM / Gate review (no tag needed yet), from the trusted root:
+   `sh .github/release/candidate.sh FULL_COMMIT vX.Y.Z /absolute/new-directory`.
+   Only transfer the archive alongside candidate.json; require the manifest
+   commit, tag and SHA-256 to match the accepted pair. Never take a loose
+   npm pack output. The producer shared with the release gate checks both
+   Node and its zlib build and refuses to overwrite a candidate. Inspect package
    contents. Preserve the accepted tarball and previous registry tarball,
    integrity and rollback proof separately. A version bump changes the bytes.
 2. On the Mac mini in the trusted repo root with Bun 1.3.13, from main
