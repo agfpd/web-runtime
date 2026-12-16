@@ -57,6 +57,12 @@ describe('HTTP history pagination', () => {
     try {
       const get = (path: string) => fetch(`http://127.0.0.1:${srv.port}${path}`).then(r => r.json()) as Promise<any>
       const first = await get('/api/messages?peer=boris&scope=sessions')
+      const small = await get('/api/messages?peer=boris&scope=sessions&limit=40')
+      expect(small.messages.length).toBe(40)
+      expect(small.messages[0].id).toBe(963)
+      expect(small.hasOlder).toBe(true)
+      const earlier = await get('/api/messages?peer=boris&limit=1000&before=963')
+      expect(earlier.messages.length).toBe(962)
       expect(first.messages.length).toBe(1000)
       expect(first.hasOlder).toBe(true) // used to be false when cutoff=null
       const rest = await get(`/api/messages?peer=boris&limit=1000&before=${first.messages[0].id}`)
@@ -154,6 +160,28 @@ describe('client history pagination', () => {
     await c.loadPeerHistory('boris')
     expect(c.state.historyLoadError.boris).toBe(false)
     expect(c.state.historyLoaded.boris).toBe(true)
+  })
+  test('scoped messages can be read before actions, including a failed action request', async () => {
+    let finish!: () => void
+    const waiting = new Promise<void>(resolve => { finish = resolve })
+    const c = client(async url => {
+      if (url.endsWith('&scope=sessions&limit=12')) {
+        await waiting
+        return { status: 503 }
+      }
+      if (!url.endsWith('&scope=sessions&limit=40')) throw new Error('unexpected request')
+      return { status: 200, body: { messages: [{ id: 7, peer: 'boris' }], cutoff: 123 } }
+    })
+    c.state.meta = { messagePage: 40, turnPage: 12 }
+    const pending = c.loadPeerHistory('boris')
+    await Promise.resolve()
+    expect(c.state.cutoff.boris).toBe(123)
+    expect(c.state.historyLoaded.boris).toBe(true)
+    expect(c.renderPeers).toEqual(['boris'])
+    finish()
+    await pending
+    expect(c.state.historyLoadError.boris).toBe(true)
+    expect(c.state.messages.length).toBe(1)
   })
   test('agent-only history with no console messages: older turns and incoming IAP are restored', async () => {
     const urls: string[] = []
