@@ -790,6 +790,12 @@ body:not([data-access=gate]) #healthBtn{display:none}
     </div>
   </div>
 </main>
+<dialog id="pendingDialog" aria-labelledby="pendingTitle" aria-describedby="pendingNote">
+  <strong id="pendingTitle"></strong>
+  <p id="pendingNote"></p>
+  <button type="button" id="pendingCancel">Cancel</button>
+  <button type="button" id="pendingConfirm">Confirm</button>
+</dialog>
 <dialog id="healthDialog" aria-labelledby="healthTitle">
   <strong id="healthTitle">Connection details</strong>
   <p>Local counts only · up to 3 minutes. HTTP status is not proof of delivery.</p>
@@ -1589,6 +1595,7 @@ function reconcilePending(m) {
   if (!m?.chatId || m.dir !== 'out') return false;
   const i = state.pending.findIndex(p=>matches(m,p));
   if (i < 0) return false;
+  closePending(state.pending[i]);
   discardAttempt(state.pending[i]);
   state.pending.splice(i,1);
   if($('peers'))renderPeers();
@@ -1625,6 +1632,7 @@ function setVerdict(p,body) {
   } else if (['delivered','recorded'].includes(body.status) && Number.isSafeInteger(body.messageId)) {
     p.status=body.status;p.reason='';
   } else return false;
+  closePending(p);
   repaintAttempt(p);
   return true;
 }
@@ -1690,7 +1698,7 @@ async function submitAttempt(p,opts) {
   },upload?120000:15000);
   try {
     const {status,body}=await fetchJson('/api/send',opts);
-    if (!state.pending.includes(p)) return;
+    if (!$('input')) return;
     if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)
         && typeof body.message.text==='string') {
       appendLive(body.message);
@@ -1705,9 +1713,79 @@ async function submitAttempt(p,opts) {
   }
   finally { clearTimeout(timer); }
 }
+// Dismiss affects only this local UUID. It cannot cancel a request. A real
+// history/SSE/HTTP row may still arrive after this card has disappeared.
+let pendingAction=null;
+function closePending(p){
+  if(!pendingAction || (p && p!==pendingAction.p))return;
+  pendingAction=null;
+  $('pendingDialog')?.close();
+}
+function removeCard(p){
+  const index=state.pending.indexOf(p);
+  if(index<0)return;
+  closePending(p);
+  state.pending.splice(index,1);
+  if(!savePending()){
+    state.pending.splice(index,0,p);
+    showSendError('Could not remove this card · storage unavailable');
+    return;
+  }
+  if($('peers'))renderPeers();
+  if(state.selected===p.peer && $('log'))renderLog(true);
+}
+window.addEventListener('storage',e=>{
+  if(!vault || vault.blocked || e.newValue!==null || !e.key?.startsWith(vault.prefix))return;
+  const p=state.pending.find(row=>vault.prefix+row.chatId===e.key);
+  if(p && !localStorage.getItem(e.key))removeCard(p);
+});
+function askPending(p,dismiss){
+  if(gateLocked() || document.hidden || p.status!=='unknown' || pendingAction)return;
+  const missing=p.files && !p.originalFiles;
+  const action=dismiss?'Dismiss local card':'Copy to draft';
+  $('pendingTitle').textContent=action+' · '+p.peer;
+  $('pendingNote').textContent='Delivery is unknown. This does not cancel the original request. Sending again may duplicate it. '+
+    (dismiss?'Remove just this saved card from this browser? Its local copy will be lost.':
+      'Nothing will be sent. The card stays here. If you already have a draft, use Swap draft to switch.')+
+    (missing?' Attachment not stored. Select it again if needed.':'');
+  $('pendingConfirm').textContent=action;
+  pendingAction={p,dismiss,epoch:generation};
+  $('pendingDialog').showModal();
+  $('pendingCancel').focus();
+}
+$('pendingCancel').onclick=()=>closePending();
+$('pendingDialog').oncancel=()=>{pendingAction=null};
+$('pendingConfirm').onclick=e=>{
+  const job=pendingAction;
+  closePending();
+  if(!job || !e.isTrusted || gateLocked() || document.hidden)return;
+  const {p,dismiss,epoch}=job;
+  if(!state.pending.includes(p)||p.status!=='unknown'||!selected(p.peer,epoch))return;
+  if(dismiss){
+    if(vault){
+      try{
+        if(vault.blocked)throw Error();
+        const legacy=JSON.parse(sessionStorage.getItem(pendingKey));
+        if(legacy?.scope===receiptScope && Array.isArray(legacy.rows)){
+          legacy.rows=legacy.rows.filter(row=>row.chatId!==p.chatId);
+          sessionStorage.setItem(pendingKey,JSON.stringify(legacy));
+        }
+        localStorage.removeItem(vault.prefix+p.chatId);
+      }catch{showSendError('Could not remove this card · storage unavailable');return}
+    }
+    removeCard(p);
+  }else{
+    if(checking || recording){showSendError('Finish editing before copying');return}
+    rememberComposer();
+    recoverDraft(p.peer,p.text,[...(p.originalFiles||[])],
+      'Delivery unknown · sending again may duplicate it.'+(p.files&&!p.originalFiles?' Select the attachment again.':''));
+  }
+};
 function renderPending(p) {
   const label={sending:'Sending…',unknown:'Delivery unknown · not resent',rejected:'Not sent',recorded:'Command recorded',delivered:'Sent'}[p.status];
-  const button=p.status==='unknown' ? '<button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button>'
+  const button=p.status==='unknown' ? '<button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button> '+
+      (p.text || p.originalFiles?.length ? '<button type="button" class="copy-send">Copy to draft</button> ' : '')+
+      '<button type="button" class="dismiss-send">Dismiss</button>'
     : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
   return '<div class="msg out pending '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
     '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Photo not stored; reselect if needed · ':''):'')+label+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
@@ -1718,6 +1796,8 @@ $('log').addEventListener('click',e=>{
   const p=state.pending.find(x=>x.peer===state.selected && x.chatId===card.dataset.chatId);
   if (!p) return;
   if (e.target.closest('.check-send')) checkAttempt(p);
+  if (e.target.closest('.copy-send')) askPending(p,false);
+  if (e.target.closest('.dismiss-send')) askPending(p,true);
   if (e.target.closest('.edit-send') && p.status==='rejected') {
     if ($('input').value || state.pendingFiles.length) { showSendError('Keep your current draft first'); return; }
     discardAttempt(p);
@@ -1830,7 +1910,7 @@ function recoverDraft(peer, text, files, reason) {
   } else {
     // Never splice a failed command or attachments into a newer draft.
     if (!unsent.has(peer)) unsent.set(peer, []);
-    unsent.get(peer).push({ text, files });
+    unsent.get(peer).push({ text, files, error: reason });
   }
   d.error = reason;
   drafts.set(peer, d);
@@ -1848,7 +1928,7 @@ function showRecovery() {
   button.textContent = 'Swap draft · ' + queue.length + ' saved';
   button.onclick = () => {
     const d = queue.shift();
-    if ($('input').value || state.pendingFiles.length) queue.push({ text: $('input').value, files: state.pendingFiles });
+    if ($('input').value || state.pendingFiles.length) queue.push({ text: $('input').value, files: state.pendingFiles, error: $('sendError').dataset.reason });
     drafts.set(peer, d);
     restoreComposer(peer);
     updateSendState();
@@ -2458,6 +2538,7 @@ function selected(peer,epoch) {
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
 }
 function resetComposer() {
+  closePending();
   generation++;
   commands=null;aliases.clear();writable=false;
   checking=false;
@@ -2853,6 +2934,7 @@ $('recSend').onclick=e=>{
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape')cancelRecording()});
 function suspend(){
+  closePending();
   cancelRecording();
   confirmation=null;
   if($('confirmControl')?.open)$('confirmControl').close();
