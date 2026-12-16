@@ -22,6 +22,7 @@
 // History: bounded in-memory ring (MessageHub) for SSE + page bootstrap, backed by
 // the durable JSONL HistoryStore (history.ts) when wired (cli run does).
 
+import { CHAT_ID, SendReceipts } from './sendReceipts.ts'
 import { noteFleetSnapshot } from './opencode.ts'
 import { existsSync, statSync } from 'fs'
 import { basename } from 'path'
@@ -70,6 +71,7 @@ const clientHtml = clientHtmlRaw as unknown as string
 const swJs = swJsRaw as unknown as string
 
 export interface ConsoleMessage {
+  chatId?: string
   id: number
   /** ISO instant the console recorded the message (server clock). */
   ts: string
@@ -154,6 +156,8 @@ export class MessageHub {
 }
 
 export interface SendVerdict {
+  /** Only positive evidence the submission never took place. */
+  rejected?: boolean
   ok: boolean
   detail?: string
 }
@@ -376,6 +380,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const recordSystem = (peer: string, text: string): ConsoleMessage =>
     opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text })
 
+  const receipts = new SendReceipts(env)
   const incidents: IncidentIndex = new Map()
   const ingress = new WebIngress(assessmentRoot(env))
   const server = Bun.serve({
@@ -517,6 +522,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
+          chatReceipts: 1,
           daemon: router ? { version: router.version ?? null, fleet: (router.fleet ?? 0) >= 1 } : null,
         })
       }
@@ -662,6 +668,23 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       }
 
       // ── chat: send (JSON text / multipart with files / slash commands) ──────
+      if (path === '/api/send-status') {
+        if (method !== 'GET') return json(405, { error: 'GET required' })
+        const peer = url.searchParams.get('peer') ?? ''
+        const chatId = url.searchParams.get('id') ?? ''
+        if (!CHAT_ID.test(chatId) || !NAME_RE.test(peer)) return json(400, { error: 'invalid receipt' })
+        let row
+        try { row = receipts.lookup(chatId, peer) } catch { return json(503, { error: 'receipt unavailable' }) }
+        // Recovery if the process stopped after history append but before finalization.
+        if (row?.status === 'unknown') {
+          const m = (opts.store?.query({ peer, limit: 1000 }) ?? opts.hub.list())
+            .find(x => x.dir === 'out' && x.peer === peer && x.chatId === chatId)
+          if (m) row = { status: m.kind ? 'recorded' : 'delivered', messageId: m.id }
+        }
+        return Response.json({ peer, chatId, status: row?.status ?? 'unknown',
+          ...(row?.messageId ? { messageId: row.messageId } : {}) }, { headers: { 'cache-control': 'no-store' } })
+      }
+
       if (path === '/api/send') {
         if (method !== 'POST') return json(405, { error: 'method not allowed — POST /api/send' })
         let peer = ''
@@ -697,21 +720,42 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
 
         if (peer) ingress.input(peer)
         if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
-        if (!message.trim() && files.length === 0) return json(400, { error: 'empty message' })
+        const chatId = req.headers.get('x-chat-id')
+        if (chatId !== null) {
+          if (!CHAT_ID.test(chatId)) return json(400, { error: 'invalid chat id' })
+          try {
+            if (!receipts.claim(chatId, peer)) return json(409, { error: 'check original receipt' })
+          } catch { return json(503, { error: 'receipt unavailable' }) }
+        }
+        const finish = (status: 'delivered' | 'recorded' | 'rejected', id?: number) => {
+          if (!chatId) return
+          try { receipts.finish(chatId, peer, status, id) }
+          catch { log('receipt.write-failed', { peer }) } // durable reservation still prevents retries
+        }
+        const reject = (error: string, legacy = 400) => {
+          finish('rejected')
+          return chatId ? json(200, { ok: false, status: 'rejected', peer, chatId, error })
+            : json(legacy, legacy === 200 ? { ok: false, error } : { error })
+        }
+        const system = (text: string) => {
+          const m = opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text,
+            ...(chatId ? { chatId } : {}) })
+          finish('recorded', m.id)
+          return m
+        }
+        if (!message.trim() && files.length === 0) return reject('empty message')
         if (message.length > MESSAGE_LIMIT) {
-          return json(400, { error: `message too long (${message.length} > ${MESSAGE_LIMIT})` })
+          return reject(`message too long (${message.length} > ${MESSAGE_LIMIT})`)
         }
         if (topic && topic.length > TOPIC_LIMIT) {
-          return json(400, { error: `topic too long (${topic.length} > ${TOPIC_LIMIT})` })
+          return reject(`topic too long (${topic.length} > ${TOPIC_LIMIT})`)
         }
         if (files.length > ATTACHMENT_LIMIT) {
-          return json(400, { error: `too many attachments (${files.length} > ${ATTACHMENT_LIMIT})` })
+          return reject(`too many attachments (${files.length} > ${ATTACHMENT_LIMIT})`)
         }
         for (const file of files) {
           if (file.size > maxUploadBytes) {
-            return json(400, {
-              error: `attachment "${file.name}" too large (${file.size} bytes > ${maxUploadBytes}; raise WEB_RUNTIME_MAX_UPLOAD_MB)`,
-            })
+            return reject(`attachment "${file.name}" too large (${file.size} bytes > ${maxUploadBytes}; raise WEB_RUNTIME_MAX_UPLOAD_MB)`)
           }
         }
 
@@ -724,27 +768,27 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             log('command.control', { peer, verb: command.verb, fleet: command.fleet, runtime })
             const verdict = await control(peer, command.fleet, runtime)
             const text = controlVerdictText(command.verb, command.fleet, verdict.status, verdict.body, runtime)
-            const recorded = recordSystem(peer, text)
+            const recorded = system(text)
             return json(200, { ok: verdict.status >= 200 && verdict.status < 300, command: command.verb, message: recorded })
           }
           if (command?.kind === 'activity') {
             if (command.arg === 'status') {
               const on = activityEnabled(peer, env)
-              const recorded = recordSystem(peer, `/activity — ${on ? 'on' : 'off'} for ${peer}`)
+              const recorded = system(`/activity — ${on ? 'on' : 'off'} for ${peer}`)
               return json(200, { ok: true, command: 'activity', message: recorded })
             }
             try {
               setActivityEnabled(peer, command.arg === 'on', env)
             } catch (err) {
-              return json(200, { ok: false, error: `activity toggle failed: ${err instanceof Error ? err.message : String(err)}` })
+              return reject(`activity toggle failed: ${err instanceof Error ? err.message : String(err)}`, 200)
             }
-            const recorded = recordSystem(peer, `/activity — turned ${command.arg} for ${peer}`)
+            const recorded = system(`/activity — turned ${command.arg} for ${peer}`)
             return json(200, { ok: true, command: 'activity', message: recorded })
           }
           if (command?.kind === 'alias') {
             const expanded = expandAlias(aliases[command.key] ?? '', command.rest)
             if (expanded.length > MESSAGE_LIMIT) {
-              return json(400, { error: `alias expansion too long (${expanded.length} > ${MESSAGE_LIMIT})` })
+              return reject(`alias expansion too long (${expanded.length} > ${MESSAGE_LIMIT})`)
             }
             log('command.alias', { peer, alias: command.key, chars: expanded.length })
             message = expanded
@@ -763,7 +807,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           } catch (err) {
             // Тот же контракт, что и у отказа доставки: исход, который владелец
             // ДОЛЖЕН прочитать, не отдаём 5xx — его тело подменит edge.
-            return json(200, { ok: false, error: `upload failed: ${err instanceof Error ? err.message : String(err)}` })
+            return reject(`upload failed: ${err instanceof Error ? err.message : String(err)}`, 200)
           }
         }
 
@@ -784,9 +828,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           //    своей HTML-страницей, и честная причина от демона до владельца НЕ
           //    долетает (наблюдалось живьём: в UI приходила CF-страница 502).
           // Клиент ключуется на body.ok, а не на статусе — контракт не меняется.
-          return json(200, { ok: false, error: verdict.detail ?? 'delivery failed' })
+          if (chatId && !verdict.rejected) return json(200, { ok: false, peer, chatId, status: 'unknown' })
+          return reject(verdict.detail ?? 'delivery failed', 200)
         }
         const recorded = opts.hub.record({
+          ...(chatId ? { chatId } : {}),
           ts: acceptedTs,
           dir: 'out',
           peer,
@@ -794,6 +840,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           text: message,
           ...(attachments.length ? { attachments, attachmentNames } : {}),
         })
+        finish('delivered', recorded.id)
         log('send.delivered', { peer, id: recorded.id, attachments: attachments.length })
         return json(200, { ok: true, message: recorded })
       }

@@ -361,7 +361,7 @@ async function runCommand(extraArgs: string[]): Promise<void> {
       if (result.deliveredRuntime) activity.noteDelivery(target, result.deliveredRuntime)
       return { ok: true }
     }
-    return { ok: false, detail: iapDeliveryFailureVerdict(result) }
+    return { ok: false, rejected: result.notStarted, detail: iapDeliveryFailureVerdict(result) }
   }
 
   // Durable история ХОДОВ (правка владельца): завершённые блоки работы должны

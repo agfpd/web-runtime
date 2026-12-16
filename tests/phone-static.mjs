@@ -47,6 +47,8 @@ export function exportPhone(html,dir) {
   replaceRange('function extOf','function renderMessage','function renderAttachment(){return ""}')
   replaceRange('function disconnectActivity','function fmtDur','function disconnectActivity(){} function connectActivity(){}')
   replaceRange('function connectActivitySummary','function showSendError','function connectActivitySummary(){}')
+  if(js.includes('const pendingKey =')) replaceRange('const pendingKey =','function renderLog',
+    'function renderPending(){return ""} function restorePending(){} function checkPending(){} function activeAttempt(){return null} function reconcilePending(){return false}')
   replaceRange('async function sendCurrent','function autosize',`
     function sendCurrent(){
       if(state.selected)showSendError('Preview only. Nothing sent.')
@@ -68,7 +70,7 @@ export function exportPhone(html,dir) {
   replaceRange('const pushSupported','const THEME_KEY')
   js=js.replace('window.fetch = async','window.fixture = async')
     .replace('await fetch(path,','await fixture(path,').replaceAll('/api/','/sample/')
-    .replaceAll('fetchJson','sampleJson').replaceAll('iapeer','demo')
+    .replaceAll('fetchJson','sampleJson').replaceAll(/iapeer/gi,'demo')
     .replaceAll('document.querySelector(\'#fileInput\').disabled=true','')
     .replace(/console\.warn\([^\n]+/g,'')
     .replace('new File([\'test\'],\'Synthetic attachment \'+n+\'.txt\')', "({size:4,name:'Synthetic attachment '+n+'.txt'})")

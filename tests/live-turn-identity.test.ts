@@ -49,6 +49,7 @@ function freshClient(): Harness {
     extract('turnsFor'),
     extract('maxMsgIdFor'),
     extract('turnAnchorFrom'),
+    extract('activeAttempt'),
     extract('turnById'),
     extract('handleActivity'),
     'return { state, handleActivity }',

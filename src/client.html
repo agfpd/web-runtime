@@ -298,7 +298,9 @@
   }
   .msg.in  { align-self: flex-start; background: var(--in-bubble); color: var(--in-bubble-text); border-bottom-left-radius: 5px; }
   .msg.out { align-self: flex-end; background: var(--out-bubble); color: var(--out-bubble-text); border-bottom-right-radius: 5px; }
-  .msg.pending { opacity: .55; }
+  .msg.pending.sending { opacity: .7; }
+  .pending button { align-self:flex-end; background:transparent; color:inherit; border:1px solid currentColor; border-radius:12px; padding:6px 10px; min-height:36px; margin-top:4px; cursor:pointer; }
+  .pending .mmeta { overflow-wrap:anywhere; white-space:normal; }
   .msg .mmeta { display: block; font-size: 11px; margin-top: 5px; opacity: .75; }
   .msg.in .mmeta { color: var(--secondary-label); opacity: 1; }
   .msg .mtopic { font-weight: 600; }
@@ -743,7 +745,7 @@
       <div id="composer">
         <button id="attachBtn" class="iconbtn" title="attach files" aria-label="attach files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.5" x2="12" y2="18.5"/><line x1="5.5" y1="12" x2="18.5" y2="12"/></svg></button>
         <button id="cmdBtn" class="iconbtn" title="peer commands" aria-label="commands">/</button>
-        <textarea id="input" aria-label="Message" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
+        <textarea autocomplete="off" id="input" aria-label="Message" rows="1" placeholder="message…" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
         <button id="micBtn" class="iconbtn" title="voice message" aria-label="voice message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg></button>
         <button id="sendBtn" class="sendbtn" title="send" aria-label="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5.5"/><polyline points="6.5 11 12 5.5 17.5 11"/></svg></button>
       </div>
@@ -762,7 +764,7 @@ const state = {
   selected: null,               // personality
   unread: Object.create(null),
   filter: '',
-  sending: false,
+
   pendingFiles: [],             // File[] queued in the composer
   commands: { control: [], aliases: [] }, // for the selected peer
   historyLoaded: Object.create(null),     // peer -> true once fetched
@@ -909,6 +911,7 @@ async function loadMeta() {
   const { status, body } = await fetchJson('/api/meta');
   if (status !== 200 || !body) return;
   state.meta = body;
+  restorePending('owner:'+body.owner);
   $('ownerLabel').textContent = body.owner ? `owner: ${body.owner}` : '';
   $('daemonLabel').textContent = body.daemon && body.daemon.version ? `daemon ${body.daemon.version}` : 'daemon: ?';
 }
@@ -1127,6 +1130,7 @@ function scheduleSnapshotRefetch() {
 function mergeMessages(list) {
   let added = 0;
   for (const m of list) {
+    if (state.pending?.length && reconcilePending(m) && state.selected===m.peer) queueMicrotask(()=>renderLog(true));
     if (!m || typeof m.id !== 'number' || state.msgIds.has(m.id)) continue;
     state.msgIds.add(m.id);
     state.messages.push(m);
@@ -1317,11 +1321,142 @@ function typewrite(el, text) {
 
 // Оптимистичный пузырь: показывается СРАЗУ по Enter, до вердикта демона; исчезает,
 // когда та же реплика прилетает записанной через SSE (reconcilePending).
-function renderPending(p) {
-  const atts = p.files ? '<span class="matt">' + ICON_CLIP + ' ' + p.files + ' file(s)</span>' : '';
-  return '<div class="msg out pending"><span class="mtext md">' + renderMarkdown(p.text) + '</span>' + atts +
-    '<span class="mmeta">sending…</span></div>';
+// One attempt, one immutable recipient and UUID. Neither a network error nor
+// "not found" is proof of non-delivery. Only status reads are repeatable.
+const pendingKey = 'web.pending.v1';
+let receiptScope = null;
+function savePending() {
+  if (!receiptScope || !document.getElementById('input')) return false;
+  try {
+    const rows = state.pending.map(({peer,chatId,text,files,at,status}) =>
+      ({peer,chatId,text,files,at,status}));
+    if (rows.length) sessionStorage.setItem(pendingKey, JSON.stringify({scope:receiptScope,rows}));
+    else sessionStorage.removeItem(pendingKey);
+    return true;
+  } catch { return false; }
 }
+function restorePending(scope) {
+  if (receiptScope || !scope) return;
+  receiptScope = scope;
+  let data;
+  try { data = JSON.parse(sessionStorage.getItem(pendingKey)); } catch { return; }
+  if (!data) return;
+  if (data.scope !== scope || !Array.isArray(data.rows)) { savePending(); return; }
+  for (const p of data.rows) {
+    if (!p || typeof p.text !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(p.peer) ||
+        !/^[0-9a-f-]{36}$/.test(p.chatId) || state.messages.some(m=>matches(m,p))) continue;
+    state.pending.push({peer:p.peer,chatId:p.chatId,text:p.text,files:Number(p.files)||0,at:p.at,
+      status:p.status==='rejected'?'rejected':'unknown'});
+  }
+  savePending();
+  if (state.selected) renderLog(true);
+  checkPending();
+}
+function activeAttempt(peer) {
+  const candidates=state.pending.filter(p=>p.peer===peer && p.status==='sending');
+  return candidates.length===1 ? candidates[0].chatId : null;
+}
+function matches(m,p) {
+  return m?.dir === 'out' && m.chatId === p.chatId && m.peer === p.peer;
+}
+function repaintAttempt(p) {
+  savePending();
+  if (p.peer === state.selected && document.getElementById('log')) renderLog(!followTail);
+}
+function reconcilePending(m) {
+  if (!m?.chatId || m.dir !== 'out') return false;
+  const i = state.pending.findIndex(p=>matches(m,p));
+  if (i < 0) return false;
+  state.pending.splice(i,1);
+  savePending();
+  return true;
+}
+function beginAttempt(peer,text,files) {
+  if (!receiptScope || !crypto.randomUUID) {
+    showSendError('Not sent · session not ready. Try again.');
+    loadMeta();
+    return null;
+  }
+  const p = {peer,text,files:files.length,originalFiles:files,at:Date.now(),chatId:crypto.randomUUID(),status:'sending'};
+  state.pending.push(p);
+  if (!savePending()) {
+    state.pending.pop();
+    showSendError('Not sent · tab storage unavailable. Keep this draft.');
+    return null;
+  }
+  return p;
+}
+function setVerdict(p,body) {
+  if (!state.pending.includes(p) || body?.peer !== p.peer || body.chatId !== p.chatId) return false;
+  if (body.status === 'rejected') {
+    p.status='rejected';
+    p.reason=typeof body.error==='string' ? body.error : '';
+  } else if (['delivered','recorded'].includes(body.status) && Number.isSafeInteger(body.messageId)) {
+    p.status=body.status;
+  } else return false;
+  repaintAttempt(p);
+  return true;
+}
+async function checkAttempt(p) {
+  if (!document.getElementById('input') || p.checking || !state.pending.includes(p) || p.status==='rejected') return;
+  p.checking=true;
+  try {
+    const result=await fetchJson('/api/send-status?peer='+encodeURIComponent(p.peer)+'&id='+p.chatId,{cache:'no-store'});
+    if (result.status!==200 || !setVerdict(p,result.body) || p.status==='rejected') return;
+    // A status receipt carries no message text. Do not invent a history row.
+    const page=await fetchJson('/api/messages?peer='+encodeURIComponent(p.peer)+'&scope=sessions',{cache:'no-store'});
+    const m=page.status===200 && page.body?.messages?.find(x=>matches(x,p));
+    if (m && state.pending.includes(p)) appendLive(m);
+  } finally { p.checking=false; }
+}
+function checkPending() {
+  for (const p of state.pending) if (p.peer===state.selected && p.status!=='sending') checkAttempt(p);
+}
+function uncertain(p) {
+  if (!state.pending.includes(p) || p.status!=='sending') return;
+  p.status='unknown';
+  repaintAttempt(p);
+  checkAttempt(p);
+  setTimeout(()=>{ if (p.status==='unknown' && state.pending.includes(p)) checkAttempt(p); },5000);
+}
+async function submitAttempt(p,opts) {
+  opts.headers['X-Chat-ID']=p.chatId;
+  opts.redirect='error';
+  const timer=setTimeout(()=>uncertain(p),15000);
+  try {
+    const {status,body}=await fetchJson('/api/send',opts);
+    if (!state.pending.includes(p)) return;
+    if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)
+        && typeof body.message.text==='string') {
+      appendLive(body.message);
+      return;
+    }
+    if (status===200 && body?.ok===false && body.status==='rejected' && setVerdict(p,body)) return;
+    uncertain(p);
+  } catch { uncertain(p); }
+  finally { clearTimeout(timer); }
+}
+function renderPending(p) {
+  const label={sending:'Sending…',unknown:'Delivery unknown · not resent',rejected:'Not sent',recorded:'Command recorded',delivered:'Sent'}[p.status];
+  const button=p.status==='unknown' ? '<button type="button" class="check-send">Check status</button>'
+    : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
+  return '<div class="msg out pending '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
+    '<span class="mmeta">'+(p.files ? p.files+' file(s) · ':'')+label+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
+}
+$('log').addEventListener('click',e=>{
+  const card=e.target.closest('.pending[data-chat-id]');
+  if (!card) return;
+  const p=state.pending.find(x=>x.peer===state.selected && x.chatId===card.dataset.chatId);
+  if (!p) return;
+  if (e.target.closest('.check-send')) checkAttempt(p);
+  if (e.target.closest('.edit-send') && p.status==='rejected') {
+    if ($('input').value || state.pendingFiles.length) { showSendError('Keep your current draft first'); return; }
+    state.pending.splice(state.pending.indexOf(p),1);
+    repaintAttempt(p);
+    rememberComposer();
+    recoverDraft(p.peer,p.text,p.originalFiles||[],p.files&&!p.originalFiles?'Reattach files':'');
+  }
+});
 
 function renderLog(keepScroll) {
   const log = $('log');
@@ -1333,6 +1468,7 @@ function renderLog(keepScroll) {
     log.innerHTML = state.historyLoadError[sel]
       ? '<button id="retryHistory">could not load history · retry</button>'
       : '<div class="sysnote">loading…</div>';
+    log.insertAdjacentHTML('beforeend',state.pending.filter(p=>p.peer===sel).map(renderPending).join(''));
     const retry = document.getElementById('retryHistory');
     if (retry) retry.addEventListener('click', () => { loadPeerHistory(sel); renderLog(true); });
     return;
@@ -1486,25 +1622,15 @@ function selectPeer(name) {
   if (!state.historyLoaded[name]) loadPeerHistory(name);
   loadPeerCommands(name);
   connectActivity(name);
+  checkPending();
   hideSlashMenu();
   updateSendState();
   if (!touchScreen) $('input').focus();
 }
 
-// Своё сообщение вернулось записанным — снимаем соответствующий pending-пузырь.
-// Совпадение по тексту, иначе (алиас раскрылся на сервере / системная заметка
-// слеш-команды) — самый старый pending этого пира.
-function reconcilePending(m) {
-  if (m.dir !== 'out') return false;
-  let i = state.pending.findIndex(p => p.peer === m.peer && p.text === m.text);
-  if (i < 0) i = state.pending.findIndex(p => p.peer === m.peer);
-  if (i < 0) return false;
-  state.pending.splice(i, 1);
-  return true;
-}
 
 function appendLive(m) {
-  if (state.msgIds.has(m.id)) return;
+  if (state.msgIds.has(m.id)) { if (reconcilePending(m) && state.selected===m.peer) renderLog(true); return; }
   state.msgIds.add(m.id);
   state.messages.push(m);
   if (m.id > state.lastMsgId) state.lastMsgId = m.id; // якорь SSE-replay не отстаёт
@@ -1513,7 +1639,7 @@ function appendLive(m) {
   // работа → ответ» держится независимо от того, что успело раньше.
   if (m.dir === 'out') {
     for (const t of (state.turns[m.peer] || [])) {
-      if (t.awaitingOwnMsg) { t.afterId = m.id; t.awaitingOwnMsg = false; }
+      if (t.awaitingOwnMsg && t.awaitingOwnMsg===m.chatId) { t.afterId = m.id; t.awaitingOwnMsg = false; }
     }
   }
   const reconciled = reconcilePending(m);
@@ -1888,7 +2014,7 @@ function handleActivity(e) {
       // сообщение ещё не подтверждено (гонка verdict/turn-start) — привяжемся к
       // нему, как только оно запишется: ход отвечает именно на него.
       afterId: turnAnchorFrom(e, maxMsgIdFor(peer)),
-      awaitingOwnMsg: state.pending.some(p => p.peer === peer),
+      awaitingOwnMsg: activeAttempt(peer),
       inbound: null, inboundOpen: false,
       steps: [], byCall: Object.create(null), thinking: false, tokens: null,
       live: true, durationMs: 0, collapsed: false,
@@ -2118,21 +2244,16 @@ function applySlash(cmd) {
 
 // ── send ─────────────────────────────────────────────────────────────────────
 async function sendCurrent() {
-  if (state.sending || !state.selected) return;
+  if (!state.selected) return;
   const input = $('input');
   const original = input.value;
   const text = original.trim();
   if (!text && !state.pendingFiles.length) return;
   const peer = state.selected;
   const files = state.pendingFiles;
-  state.sending = true;
-  $('sendBtn').disabled = true;
+  const pending=beginAttempt(peer,original,files);
+  if (!pending) return;
   showSendError('');
-
-  // Мгновенный отклик (правка владельца): пузырь появляется СРАЗУ по Enter, не ждёт
-  // вердикта демона (~секунды). Поле чистим тут же — как в любом мессенджере.
-  const pending = { peer, text, files: files.length, at: Date.now() };
-  state.pending.push(pending);
   input.value = '';
   state.pendingFiles = [];
   renderChips();
@@ -2141,47 +2262,14 @@ async function sendCurrent() {
   updateSendState();
   if (peer === state.selected) renderLog();
 
-  const dropPending = () => {
-    const i = state.pending.indexOf(pending);
-    if (i >= 0) state.pending.splice(i, 1);
-    if (peer === state.selected) renderLog(true);
-  };
-  const failed = reason => {
-    dropPending();
-    const visible = peer === state.selected;
-    if (visible) rememberComposer();
-    recoverDraft(peer, original, files, reason);
-  };
-
-  try {
-    let res;
-    if (files.length) {
-      const form = new FormData();
-      form.append('peer', peer);
-      form.append('message', text);
-      for (const f of files) form.append('files', f, f.name);
-      res = await fetchJson('/api/send', { method: 'POST', headers: { 'X-Iapeer-Peer': peer }, body: form });
-    } else {
-      res = await fetchJson('/api/send', {
-        method: 'POST',
-        headers: { 'X-Iapeer-Peer': peer, 'content-type': 'application/json' },
-        body: JSON.stringify({ peer, message: text }),
-      });
-    }
-    if (!(res.status === 200 && res.body.ok)) {
-      // Честная неудача: фантомного сообщения не оставляем — пузырь снимаем,
-      // текст возвращаем в поле, причину показываем.
-      failed(res.body?.error || ('send failed (' + res.status + ')'));
-    }
-    // Успех: записанное сообщение придёт через /api/stream и снимет pending
-    // (reconcilePending) — единственный источник истины остаётся серверным.
-  } catch (err) {
-    failed('Send not confirmed: ' + err);
-  } finally {
-    state.sending = false;
-    $('sendBtn').disabled = false;
-    if (!touchScreen && peer === state.selected && document.activeElement === document.body) input.focus();
+  if (files.length) {
+    const form = new FormData();
+    form.append('peer',peer); form.append('message',text);
+    for (const f of files) form.append('files',f,f.name);
+    return submitAttempt(pending,{method:'POST',headers:{'X-Iapeer-Peer':peer},body:form});
   }
+  return submitAttempt(pending,{method:'POST',headers:{'X-Iapeer-Peer':peer,'Content-Type':'application/json'},
+    body:JSON.stringify({peer,message:text})});
 }
 
 function autosize() {
@@ -2279,14 +2367,14 @@ async function sttAndSend(blob, peer) {
     form.append('peer', peer);
     const { status, body } = await fetchJson('/api/voice/stt', { method: 'POST', headers: { 'X-Iapeer-Peer': peer }, body: form });
     if (status === 200 && body.ok && body.text) {
-      const res = await fetchJson('/api/send', {
-        method: 'POST',
-        headers: { 'X-Iapeer-Peer': peer, 'content-type': 'application/json' },
-        body: JSON.stringify({ peer, message: '🎤 [voice] ' + body.text }),
-      });
-      if (!(res.status === 200 && res.body.ok)) {
-        if (peer === state.selected) rememberComposer();
-        recoverDraft(peer, body.text, [], res.body?.error || 'send failed');
+      const message='🎤 [voice] '+body.text;
+      const pending=beginAttempt(peer,message,[]);
+      if (pending) {
+        if (peer===state.selected) renderLog();
+        await submitAttempt(pending,{method:'POST',headers:{'X-Iapeer-Peer':peer,'Content-Type':'application/json'},body:JSON.stringify({peer,message})});
+      } else {
+        if (peer===state.selected) rememberComposer();
+        recoverDraft(peer,body.text,[],'Not sent');
       }
     } else {
       // graceful degrade (telegram parity): STT недоступен → предложить файл вложением
@@ -3002,6 +3090,7 @@ function resumeConsole() {
   connectFleetEvents(); connectActivitySummary();
   const peer = state.selected;
   if (peer) {
+    checkPending();
     connectActivity(peer);
     if (state.historyLoadError[peer]) loadPeerHistory(peer);
   }

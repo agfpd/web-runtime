@@ -44,6 +44,8 @@ function sandbox() {
     if (p==='/api/meta') return json({owner:'demo'})
     if (p==='/api/voice/health') return json({voice:true})
     if (opts.method==='POST') await wait(650)
+    if (p==='/api/send') return json({ok:false,status:'rejected',error:'Preview only. Nothing sent.',
+      peer:opts.headers['X-Iapeer-Peer'],chatId:opts.headers['X-Chat-ID']})
     return json({ok:false,error:'Preview only. Nothing sent.'})
   }
   window.EventSource=class extends EventTarget {
@@ -89,8 +91,8 @@ function sandbox() {
 }
 const ownSource=readFileSync(import.meta.path,'utf8')
 const fixtureSource=ownSource.slice(ownSource.indexOf('function sandbox()'),ownSource.indexOf('const ownSource='))
-const html=source.replaceAll('localStorage','previewStorage')
-  .replace('<head>','<head><script>const previewStorage={getItem:()=>null,setItem:()=>{}};('+fixtureSource+')()</script>')
+const html=source.replaceAll('localStorage','previewStorage').replaceAll('sessionStorage','previewStorage')
+  .replace('<head>','<head><script>const previewStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};('+fixtureSource+')()</script>')
   .replace('initPush();','/* no push in preview */')
   .replace(/<link rel="(?:icon|apple-touch-icon)"[^>]*>/g,'').replace('/manifest.webmanifest',root+'manifest.webmanifest')
   .replace('content="iapeer"','content="Preview"').replace('>iapeer console<','>Phone preview<')

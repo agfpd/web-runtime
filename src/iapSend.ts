@@ -42,7 +42,7 @@ export function iapEnv(ownerPersonality: string): NodeJS.ProcessEnv {
 
 export type IapSendResult =
   | { ok: true; stdout: string; stderr: string; deliveredRuntime?: string }
-  | { ok: false; detail: string; stdout: string; stderr: string; timedOut?: boolean; timeoutMs?: number }
+  | { ok: false; detail: string; stdout: string; stderr: string; notStarted?: boolean; timedOut?: boolean; timeoutMs?: number }
 
 function cleanIapSendDetail(detail: string): string {
   return detail
@@ -158,12 +158,12 @@ export async function runIapSendCommand(args: {
       try {
         child = spawn(args.bin, argv, { cwd: args.cwd, env: args.env, stdio: ['ignore', 'pipe', 'pipe'] })
       } catch (err) {
-        finish({ ok: false, detail: formatError(err), stdout, stderr })
+        finish({ ok: false, notStarted: true, detail: formatError(err), stdout, stderr })
         return
       }
       child.stdout?.on('data', data => (stdout += String(data)))
       child.stderr?.on('data', data => (stderr += String(data)))
-      child.on('error', err => finish({ ok: false, detail: err.message, stdout, stderr }))
+      child.on('error', err => finish({ ok: false, notStarted: child?.pid == null, detail: err.message, stdout, stderr }))
       child.on('close', status => {
         const notOk = parseIapSendNotOk(stdout, stderr)
         if (notOk) {
