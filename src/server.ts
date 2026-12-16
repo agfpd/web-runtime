@@ -22,6 +22,7 @@
 // History: bounded in-memory ring (MessageHub) for SSE + page bootstrap, backed by
 // the durable JSONL HistoryStore (history.ts) when wired (cli run does).
 
+import { ToolDetails } from './toolDetails.ts'
 import { createHmac, randomBytes } from 'node:crypto'
 import { CHAT_ID, SendReceipts } from './sendReceipts.ts'
 import { noteFleetSnapshot } from './opencode.ts'
@@ -386,6 +387,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const aliasKey = randomBytes(32)
   const revision = (peer: string, name: string, template: string) =>
     createHmac('sha256', aliasKey).update(JSON.stringify([peer, name, template])).digest('hex')
+  const details = new ToolDetails(env)
   const receipts = new SendReceipts(env)
   const incidents: IncidentIndex = new Map()
   const ingress = new WebIngress(assessmentRoot(env))
@@ -404,6 +406,10 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       // if upload/body parsing, STT, validation or downstream delivery fails.
       if (method === 'POST' && (path === '/api/send' || path === '/api/voice/stt')) {
         ingress.input(req.headers.get('x-iapeer-peer') ?? undefined)
+      }
+
+      if (path === '/api/detail-mode' || path === '/api/tool-detail') {
+        return details.handle(req,opts,path === '/api/detail-mode')
       }
 
       // ── client ─────────────────────────────────────────────────────────────
@@ -528,6 +534,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
+          toolDetails: 1,
           recoverPage: 40,
           messagePage: 40,
           turnPage: 12,
@@ -641,7 +648,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const olderBefore = turns[0]?.startedAt ?? before
         const hasOlder = (turns.length > 0 || since !== undefined) && opts.turns.query({ peer, limit: 1,
           ...(olderBefore !== undefined ? { before: olderBefore, beforeId: turns[0]?.id ?? beforeId } : {}) }).length > 0
-        return json(200, { turns, hasOlder })
+        return json(200, { turns: turns.map(t=>details.history(t)), hasOlder })
       }
 
       // ── activity: per-peer live stream + panel summary (веха 2) ─────────────
@@ -651,7 +658,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const peer = url.searchParams.get('peer')?.trim().toLowerCase() ?? ''
         if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
         const engine = opts.activity
-        return sseResponse(send => engine.subscribe(peer, e => send('activity', JSON.stringify(e))))
+        return sseResponse(send => engine.subscribe(peer, e => send('activity', JSON.stringify(details.event(e)))))
       }
 
       if (path === '/api/activity/summary') {
@@ -659,7 +666,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         if (!opts.activity) return json(503, { error: 'activity engine is not running' })
         const engine = opts.activity
         return sseResponse(send => {
-          const push = () => send('summary', JSON.stringify({ peers: engine.summarySnapshot() }))
+          const stopMode=details.listen(mode=>send('detail-mode',JSON.stringify(mode)))
+          const push = () => send('summary', JSON.stringify({ peers: engine.summarySnapshot().map(({label,...safe})=>safe) }))
           push()
           // Coalesce notification bursts to at most ~2 frames/s.
           let pending: ReturnType<typeof setTimeout> | null = null
@@ -671,6 +679,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             }, 500)
           })
           return () => {
+            stopMode()
             if (pending) clearTimeout(pending)
             unsub()
           }

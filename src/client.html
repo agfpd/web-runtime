@@ -730,6 +730,11 @@ body:not([data-access=gate]) #healthBtn{display:none}
 #healthBtn{color:var(--tint);background:none;font:inherit;border:none;min-height:44px;cursor:pointer;flex:none}
 #healthRows{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}
 #latest { position:absolute;bottom:calc(var(--comp-h) + 8px);right:14px;z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid var(--separator);background:var(--bg);color:var(--tint);font:24px system-ui;box-shadow:0 2px 10px #0003;cursor:pointer }
+#detailBtn {font:inherit;cursor:pointer;color:var(--tint);background:none;border:none;min-height:44px}
+#detailDialog {width:min(340px,90vw)}
+#detailDialog button {font:inherit;min-height:44px;margin:3px}
+body:not(.detailed) .tcard.private .chev {display:none}
+body:not(.detailed) .tcard.private .thdr {cursor:default}
 </style>
 </head>
 <body>
@@ -739,7 +744,7 @@ body:not([data-access=gate]) #healthBtn{display:none}
   <span class="meta">
     <button type="button" id="lab-logout">Sign out</button>
     <button id="pushBtn" class="iconbtn themebtn" title="notifications" aria-label="notifications" hidden></button>
-    <button id="themeBtn" class="iconbtn themebtn" title="theme" aria-label="theme"></button>
+    <button id="detailBtn" type="button" hidden>Standard</button><button id="themeBtn" class="iconbtn themebtn" title="theme" aria-label="theme"></button>
     <span id="ownerLabel"></span>
     <span id="linkStream" title="chat stream — connecting…"><span class="dot conn" id="dotStream"></span>chat</span>
     <span id="linkFleet" title="fleet events — connecting…"><span class="dot conn" id="dotFleet"></span>fleet</span>
@@ -817,7 +822,11 @@ body:not([data-access=gate]) #healthBtn{display:none}
   <button type="button" id="pushDisable" hidden>Disable</button>
   <button type="button" id="pushClose" autofocus>Close</button>
 </dialog>
-<dialog id="confirmControl" aria-labelledby="confirmPeer">
+<dialog id="detailDialog" aria-labelledby="detailTitle">
+<b id="detailTitle">Enable Detailed mode everywhere?</b>
+<p>Commands, arguments and results may include secrets. All authorized devices and future sessions can reveal them until you switch back to Standard. Some steps are unavailable or truncated.</p>
+<button id="detailCancel" type="button">Cancel</button><button id="detailConfirm" type="button">Enable everywhere</button></dialog>
+<dialog id="confirmControl"  aria-labelledby="confirmPeer">
 <strong id="confirmPeer"></strong><p id="confirmEffect"></p>
 <div><button id="cancelControl" autofocus>Cancel</button><button id="approveControl">Confirm</button></div>
 </dialog>
@@ -2237,7 +2246,7 @@ function renderCommentHtml(s, i, tkey) {
 }
 
 function scriptDetail(s) {
-  return (s.tool === 'exec' || s.tool === 'wait') && !s.isError && s.output?.startsWith('Script completed\n');
+  return (s.tool === 'exec' || s.tool === 'wait') && !s.isError && (s.scriptCompleted||s.output?.startsWith('Script completed\n'));
 }
 
 // No parent call ID on nested native actions. Offer the original script
@@ -2256,7 +2265,7 @@ function renderStepHtml(s, i, tkey) {
   if (s.kind === 'text') return renderCommentHtml(s, i, tkey);
   if (s.kind === 'inbound') return inboundCardHtml(s, s.open, ' data-turn="' + esc(tkey) + '" data-step="' + i + '"');
   const running = s.output?.startsWith('Script running with cell ID ');
-  const done = s.outcome ? ['accepted', 'finished'].includes(s.outcome) : !running && s.output !== undefined;
+  const done = s.outcome ? ['accepted', 'finished'].includes(s.outcome) : !running && (s.completed || s.output !== undefined);
   const glyph = s.isError ? '✗' : done ? '✓' : s.outcome === 'unknown' ? '?' : s.outcome ? '◷' : '▸';
   const wrapper = s.tool === 'exec' || s.tool === 'wait';
   const cls = 'tcard' + (wrapper ? ' wrapper' : '') + (scriptDetail(s) ? ' script-detail' : '') +
@@ -2285,8 +2294,8 @@ function renderStepHtml(s, i, tkey) {
     body += '<pre class="io"><span class="iolabel">result' + (s.outputTruncated ? ' (truncated)' : '') +
       '</span>' + esc(s.output) + '</pre>';
   }
-  return '<div class="' + cls + (s.input||s.output?'':' flat') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
-    '<div class="thdr">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
+  return '<div class="' + cls + (s.input||s.output?'':s.outbound?' flat':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
+    '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!s.open+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
     '<span class="tname">' + esc(name) + '</span>' +
     (label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
     '<div class="tbody">' + body + '</div></div>';
@@ -2490,6 +2499,8 @@ function handleActivity(e) {
   }
   if (e.kind === 'tool') {
     const s = { tool: e.tool, at: e.at, open: false };
+    if(e.detailId)s.detailId=e.detailId;
+    s.completed=e.completed;s.scriptCompleted=e.scriptCompleted;
     if (e.outcome) Object.assign(s, { outcome: e.outcome, outbound: e.outbound,
       isError: e.isError, output: e.output, outputTruncated: e.outputTruncated });
     if (e.label !== undefined) s.label = e.label;
@@ -2509,10 +2520,16 @@ function handleActivity(e) {
   if (e.kind === 'tool-result') {
     const s = e.callId ? t.byCall[e.callId] : null;
     if (!s) return;
-    s.output = e.output || '';
+    const showing=disclosure?.s===s&&disclosure.card.isConnected;
+    s.completed=true;s.scriptCompleted=e.scriptCompleted;
+    s.output = e.output;
     s.outputTruncated = !!e.outputTruncated;
     s.isError = !!e.isError;
     patchTurn(t, 'result', s);
+    if(showing&&usableDetail()){
+      const card=[...$('log').querySelectorAll('.tcard')].find(n=>n.dataset.turn===t.key&&Number(n.dataset.step)===t.steps.indexOf(s));
+      if(card)disclose(card,s,t);
+    }
     return;
   }
   if (e.kind === 'thinking') { t.thinking = true; patchTurn(t); return; }
@@ -2542,11 +2559,135 @@ setInterval(() => {
 }, 1000);
 
 // ── activity summary (панель: «чем занят») ─────────────────────────────────────
+// Never put tool bodies in the ledger, browser storage or render caches.
+// One visible card at a time. Rebuild/removal invalidates the DOM target.
+let detailMode=null, modeVersion=0, detailLease=0, leaseTimer, renewTimer;
+let disclosure=null;
+function clearDisclosure(){
+  const active=disclosure;
+  disclosure=null;
+  active?.controller.abort();
+  if(active?.card.isConnected){
+    syncReading();
+    active.card.querySelector('.tbody').replaceChildren();
+    active.card.classList.remove('open');
+    active.card.querySelector('.thdr').setAttribute('aria-expanded','false');
+    preserveReading();
+  }
+}
+function modeVisible(){
+  return !!state.meta?.toolDetails && !gateLocked() && !document.hidden && !!$('detailBtn') && navigator.onLine!==false;
+}
+function applyMode(value){
+  if(!modeVisible()||typeof value?.enabled!=='boolean'||!/^[a-f0-9]{32}$/.test(value?.revision))value=null;
+  modeVersion++;
+  clearTimeout(leaseTimer);clearTimeout(renewTimer);
+  if(!value?.enabled||value.revision!==detailMode?.revision)clearDisclosure();
+  if(!value||value.revision!==detailMode?.revision)$('detailDialog')?.close();
+  detailMode=value;
+  detailLease=value?.enabled?Date.now()+15000:0;
+  const btn=$('detailBtn');
+  if(!btn)return;
+  btn.hidden=!state.meta?.toolDetails;
+  btn.textContent=value?(value.enabled?'Detailed':'Standard'):'Mode · retry';
+  document.body.classList.toggle('detailed',!!value?.enabled);
+  if(value?.enabled){
+    leaseTimer=setTimeout(()=>applyMode(null),15000);
+    renewTimer=setTimeout(()=>readMode(),10000);
+  }
+}
+async function detailRequest(path,payload,controller){
+  const headers={'Content-Type':'application/json','X-Owner':'1'};
+  if(!full)headers['X-Session-Family']=receiptScope;
+  else if(payload?.peer)headers['X-Iapeer-Peer']=payload.peer;
+  const abort=controller||new AbortController();
+  const timer=setTimeout(()=>abort.abort(),4000);
+  try{
+    const r=await fetch(path,{cache:'no-store',redirect:'error',signal:abort.signal,
+      ...(payload?{method:'POST',headers,body:JSON.stringify(payload)}:{})});
+    if(r.status===200)return await r.json();
+  }catch{}finally{clearTimeout(timer)}
+  return null;
+}
+async function readMode(payload){
+  if(!modeVisible())return;
+  const version=++modeVersion;
+  const v=await detailRequest('/api/detail-mode',payload);
+  if(version===modeVersion)applyMode(v);
+}
+$('detailBtn').onclick=()=>{
+  if(!detailMode){readMode();return}
+  if(detailMode.enabled){
+    const revision=detailMode.revision;
+    applyMode(null);
+    readMode({enabled:false,revision});
+  }else $('detailDialog').showModal();
+};
+$('detailCancel').onclick=()=>$('detailDialog').close();
+$('detailConfirm').onclick=e=>{
+  if(!e.isTrusted||!detailMode||detailMode.enabled||!$('detailDialog').open)return;
+  $('detailDialog').close();
+  readMode({enabled:true,revision:detailMode.revision});
+};
+function usableDetail(){
+  return modeVisible() && detailMode?.enabled && Date.now()<detailLease;
+}
+async function disclose(card,s,t){
+  const previous=disclosure?.card;
+  clearDisclosure();
+  if(previous===card||!usableDetail())return;
+  const revision=detailMode.revision,peer=t.peer,turnId=t.key,detailId=s.detailId;
+  const job=disclosure={card,s,t,controller:new AbortController()};
+  const body=card.querySelector('.tbody');
+  const show=text=>{
+    syncReading();
+    card.classList.add('open');card.querySelector('.thdr').setAttribute('aria-expanded','true');
+    body.textContent=text;
+    preserveReading();
+  };
+  if(!detailId){show('Details unavailable for this source or restricted step.');return}
+  show('Loading details…');
+  const result=await detailRequest('/api/tool-detail',{peer,turnId,detailId,revision},job.controller);
+  if(disclosure!==job||!card.isConnected||!usableDetail()||detailMode.revision!==revision||
+    state.selected!==peer||!allowed(peer)||turnById(peer,turnId)!==t||t.steps[Number(card.dataset.step)]!==s)return;
+  if(!result||result.peer!==peer||result.turnId!==turnId||result.detailId!==detailId||result.tool!==s.tool||result.revision!==revision){
+    show('Details unavailable. Close and reopen to check again.');
+    readMode();return;
+  }
+  syncReading();
+  body.replaceChildren();
+  for(const key of ['label','input','output']){
+    const value=result[key],truncated=result[key+'Truncated'];
+    if(value===undefined&&!truncated)continue;
+    const line=document.createElement('pre'),label=document.createElement('span');
+    line.className='io';label.className='iolabel';
+    label.textContent=(key==='output'&&result.isError?'error':key)+(truncated?' (truncated)':'');
+    line.append(label,document.createTextNode(typeof value==='string'?value:'Unavailable'));
+    body.append(line);
+  }
+  if(!body.childElementCount)body.textContent='Not recorded or no result yet.';
+  else if(result.input===undefined&&!result.inputTruncated)body.append(document.createTextNode('Input not recorded.'));
+  else if(result.output===undefined&&!result.outputTruncated)body.append(document.createTextNode('No recorded result yet.'));
+  preserveReading();
+}
+window.addEventListener('offline',()=>applyMode(null));
+window.addEventListener('online',()=>readMode());
+window.addEventListener('pageshow',e=>{if(e.persisted)readMode()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)readMode()});
+
 let summaryStream;
 function connectActivitySummary() {
   if (gateLocked()) return;
   summaryStream?.close();
   const es = summaryStream = new EventSource('/api/activity/summary');
+  if(state.meta?.toolDetails){
+    es.addEventListener('detail-mode',ev=>{
+      if(es!==summaryStream||!modeVisible())return;
+      try{applyMode(JSON.parse(ev.data))}catch{applyMode(null)}
+    });
+    es.addEventListener('error',()=>{if(es===summaryStream)applyMode(null)});
+    readMode();
+  }
   es.addEventListener('summary', ev => {
     try {
       const parsed = JSON.parse(ev.data);
@@ -2603,6 +2744,7 @@ function selected(peer,epoch) {
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
 }
 function resetComposer() {
+  clearDisclosure();
   closePending();
   generation++;
   commands=null;aliases.clear();writable=false;
@@ -2999,6 +3141,7 @@ $('recSend').onclick=e=>{
 };
 document.addEventListener('keydown',e=>{if(e.key==='Escape')cancelRecording()});
 function suspend(){
+  applyMode(null);
   closePending();
   cancelRecording();
   confirmation=null;
@@ -3219,6 +3362,7 @@ $('log').addEventListener('click', e => {
     const card = stepHdr.parentElement;
     const t = (state.turns[state.selected] || []).find(x => x.key === card.dataset.turn);
     const s = t && t.steps[Number(card.dataset.step)];
+    if(s&&card.classList.contains('private')){disclose(card,s,t);return}
     if (s) { syncReading(); s.open = !s.open; card.outerHTML = renderStepHtml(s, Number(card.dataset.step), t.key); if (!followTail) preserveReading(); else notePosition(); }
     return;
   }
@@ -3257,6 +3401,11 @@ let dragDepth = 0;
 const chatEl = $('chat');
 const touchScreen = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
 const chatLog = $('log');
+chatLog.addEventListener('keydown',e=>{
+  if(e.target.matches('.tcard.private .thdr')&&['Enter',' '].includes(e.key)){
+    e.preventDefault();e.target.click();
+  }
+});
 let followTail = true;
 let viewportFrame = 0;
 let readingAnchor = null;

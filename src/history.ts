@@ -330,6 +330,10 @@ export class TurnStore {
     }
   }
 
+  getTurn(peer: string, id: string): StoredTurn | undefined {
+    return this.turns.find(t => t.peer === peer && t.id === id)
+  }
+
   query(q: TurnQuery = {}): StoredTurn[] {
     const limit = Math.max(1, Math.min(500, q.limit ?? 200))
     return this.turns

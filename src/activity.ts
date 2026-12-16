@@ -1457,6 +1457,11 @@ export class ActivityEngine {
     this.log('activity.runtime', { peer: watcher.peer, runtime, source: path })
   }
 
+  /** Read-only snapshot for an authorized disclosure. Never activate a watcher. */
+  detailEvents(peer: string): readonly ActivityEvent[] {
+    return this.watchers.get(peer)?.turnRing ?? []
+  }
+
   /** Live per-peer event stream for an open chat. Replays the current turn, then
    *  streams. Returns the unsubscribe. */
   subscribe(peer: string, fn: (e: ActivityEvent) => void): () => void {
