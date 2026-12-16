@@ -936,7 +936,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
 </dialog>
 <dialog id="fileChoice" aria-label="Attach">
   <button id="pickPhoto">Photo</button><button id="pickOriginal">Original file</button>
-  <p>Up to 20 photos or 20 files, 50 MiB total. Original files keep metadata. Downloads may time out after 3 minutes.</p>
+  <p>Up to 20 photos or 20 files, 50 MiB total. JPEG or PNG up to 16 MP per photo. Original files keep metadata. Downloads may time out after 3 minutes.</p>
   <button id="cancelPicker">Cancel</button>
 </dialog>
 <dialog id="viewer" aria-label="Photo"><button id="closePhoto">Close</button><img id="viewerPhoto" alt="Your photo"></dialog>
@@ -1837,8 +1837,9 @@ function uncertain(p) {
 // connection loss. The same UUID and captured peer bind every part and receipt.
 const staged=new WeakMap();
 async function stageUpload(p,opts,original,controller){
-  const family=receiptScope, signal=controller.signal;
+  const family=receiptScope, signal=controller.signal, deadline=Date.now()+240000;
   const check=()=>{
+    if(Date.now()>=deadline)controller.abort(new DOMException('Deadline','TimeoutError'));
     signal.throwIfAborted();
     if(!document.getElementById('input')||!state.pending.includes(p)||receiptScope!==family||!allowed(p.peer))throw Error();
   };
@@ -3376,10 +3377,14 @@ $('log').addEventListener('click',e=>{
   const el=e.target.closest('.open-photo');
   if(!el||!el.isConnected)return;
   const img=el.querySelector('.photo');
-  if(!img.naturalWidth){img.src=img.src;return}
+  if(gateLocked()||document.hidden)return;
+  // The lazy thumbnail may still be loading on the first tap.
+  $('viewerPhoto').alt='Loading photo…';
   $('viewerPhoto').src=img.src;
   $('viewer').showModal();
 });
+$('viewerPhoto').onload=()=>{$('viewerPhoto').alt='Your photo'};
+$('viewerPhoto').onerror=()=>{$('viewerPhoto').alt='Photo unavailable · close and try again'};
 $('closePhoto').onclick=()=>$('viewer').close();
 $('viewer').onclose=()=>$('viewerPhoto').removeAttribute('src');
 function voiceHint(text){
