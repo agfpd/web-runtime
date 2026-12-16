@@ -750,6 +750,7 @@ body:not([data-access=gate]) #lab-logout {display:none!important}
     <div id="approvals"></div>
     <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="search" autocomplete="off"></div>
     <div id="fleetLoad" role="status">Loading peers…</div>
+    <div id="pendingWarning" role="alert" hidden>Some pending messages could not be recovered or cleared. Check history before sending.</div>
     <div id="peers"></div>
     <div id="legend"></div>
   </div>
@@ -964,8 +965,18 @@ async function loadMeta() {
   if(gate ? body.accessProfile!=='gate-v1'||typeof body.sessionFamily!=='string'||!/^[0-9a-f]{32}$/.test(body.sessionFamily)
           : body.accessProfile!=='console-v1')return false;
   full=!gate;
+  const scope=full?'owner:'+body.owner:body.sessionFamily;
+  const hex=!full && body.pendingKey;
+  delete body.pendingKey;
   state.meta = body;
-  restorePending(full?'owner:'+body.owner:body.sessionFamily);
+  let restored=[];
+  if(!receiptScope && hex!==undefined && !full){
+    if(typeof hex!=='string'||!/^[0-9a-f]{64}$/.test(hex))return false;
+    try{restored=await openVault(hex,scope)}
+    catch{ vault={blocked:true};storageWarning() }
+  }
+  if(!$('input'))return false;
+  await restorePending(scope,restored);
   $('ownerLabel').textContent = 'owner: '+body.owner;
   $('daemonLabel').textContent = body.daemon?.version ? 'daemon '+body.daemon.version : 'daemon: ?';
   if(gate){
@@ -1159,6 +1170,7 @@ function peerRowHtml(p) {
   return '<div role="button" tabindex="0" class="peer' + (state.selected === p.personality ? ' sel' : '') + '" data-peer="' + esc(p.personality) + '" title="' + esc(p.description || p.personality) + '">' +
     '<span class="col"><span class="name">' + esc(p.personality) + '</span>' + warnMark(p) + '<br>' +
     '<span class="subrow"><span class="glyphs">' + glyphs + '</span>' + sub + '</span></span>' +
+    (state.pending.some(x=>x.peer===p.personality)?'<span class="badge">Pending</span>':'')+
     (unread ? '<span class="badge">' + unread + '</span>' : '') +
     '</div>';
 }
@@ -1388,7 +1400,58 @@ function typewrite(el, text) {
 // "not found" is proof of non-delivery. Only status reads are repeatable.
 const pendingKey = 'web.pending.v1';
 let receiptScope = null;
+// One device family, one ciphertext per UUID. No shared read-modify-write
+// snapshot: two tabs may be sending simultaneously. No attachment bytes.
+let vault=null;
+function storageWarning(){
+  const el=$('pendingWarning');
+  if(el)el.hidden=false;
+}
+function discardAttempt(p){
+  if(!vault || vault.blocked)return;
+  try{ localStorage.removeItem(vault.prefix+p.chatId); }catch{storageWarning()}
+}
+async function sealAttempt(p,replace=false){
+  const {prefix,key}=vault;
+  const name=prefix+p.chatId, enc=new TextEncoder();
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const {peer,chatId,text,files,at,status}=p;
+  const raw=enc.encode(JSON.stringify({peer,chatId,text,files,at,status}));
+  const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(name)},key,raw);
+  const packed=new Uint8Array(12+cipher.byteLength);
+  packed.set(iv);packed.set(new Uint8Array(cipher),12);
+  let value='';
+  for(let i=0;i<packed.length;i+=8192)value+=String.fromCharCode(...packed.subarray(i,i+8192));
+  if(!$('input') || gateLocked())throw Error();
+  if(replace && !localStorage.getItem(name))return;
+  localStorage.setItem(name,btoa(value));
+}
+async function openVault(hex,scope){
+  const raw=Uint8Array.from(hex.match(/../g),s=>parseInt(s,16));
+  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt']);
+  raw.fill(0);
+  const prefix='web.pending.v2.'+scope+'.';
+  vault={prefix,key};
+  const restored=[];
+  for(const name of Object.keys(localStorage)){
+    if(!name.startsWith(prefix))continue;
+    try{
+      const packed=Uint8Array.from(atob(localStorage.getItem(name)),c=>c.charCodeAt(0));
+      const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:packed.slice(0,12),
+        additionalData:new TextEncoder().encode(name)},key,packed.slice(12));
+      const p=JSON.parse(new TextDecoder().decode(data));
+      if(name!==prefix+p.chatId || !validAttempt(p))throw Error();
+      if(localStorage.getItem(name))restored.push(p);
+    }catch{storageWarning()}
+  }
+  return restored;
+}
+function validAttempt(p){
+  return p && typeof p.text==='string' && /^[a-z][a-z0-9-]{0,31}$/.test(p.peer) &&
+    typeof p.chatId==='string' && /^[0-9a-f-]{36}$/.test(p.chatId);
+}
 function savePending() {
+  if(vault)return true;
   if (!receiptScope || !document.getElementById('input')) return false;
   try {
     const rows = state.pending.map(({peer,chatId,text,files,at,status}) =>
@@ -1398,19 +1461,26 @@ function savePending() {
     return true;
   } catch { return false; }
 }
-function restorePending(scope) {
+async function restorePending(scope,rows) {
   if (receiptScope || !scope) return;
-  receiptScope = scope;
-  let data;
-  try { data = JSON.parse(sessionStorage.getItem(pendingKey)); } catch { return; }
-  if (!data) return;
-  if (data.scope !== scope || !Array.isArray(data.rows)) { savePending(); return; }
-  for (const p of data.rows) {
-    if (!p || typeof p.text !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(p.peer) ||
-        !/^[0-9a-f-]{36}$/.test(p.chatId) || state.messages.some(m=>matches(m,p))) continue;
+  let legacy;
+  try { legacy=JSON.parse(sessionStorage.getItem(pendingKey)); } catch { storageWarning() }
+  let migrated=true;
+  if(legacy?.scope===scope && Array.isArray(legacy.rows)){
+    for(const p of legacy.rows){
+      if(!validAttempt(p)||rows.some(x=>x.chatId===p.chatId))continue;
+      if(vault)try{await sealAttempt(p)}catch{migrated=false;storageWarning()}
+      rows.push(p);
+    }
+  }
+  if(!$('input'))return;
+  receiptScope=scope;
+  for(const p of rows.sort((a,b)=>a.at-b.at)){
+    if(state.messages.some(m=>matches(m,p))){discardAttempt(p);continue}
     state.pending.push({peer:p.peer,chatId:p.chatId,text:p.text,files:Number(p.files)||0,at:p.at,
       status:p.status==='rejected'?'rejected':'unknown'});
   }
+  if(vault && migrated)try{sessionStorage.removeItem(pendingKey)}catch{storageWarning()}
   savePending();
   if (state.selected) renderLog(true);
   checkPending();
@@ -1430,11 +1500,17 @@ function reconcilePending(m) {
   if (!m?.chatId || m.dir !== 'out') return false;
   const i = state.pending.findIndex(p=>matches(m,p));
   if (i < 0) return false;
+  discardAttempt(state.pending[i]);
   state.pending.splice(i,1);
+  if($('peers'))renderPeers();
   savePending();
   return true;
 }
 function beginAttempt(peer,text,files) {
+  if(vault?.blocked){
+    showSendError('Not sent · device storage unavailable. Keep this draft.');
+    return null;
+  }
   if (!receiptScope || !crypto.randomUUID) {
     showSendError('Not sent · session not ready. Try again.');
     loadMeta();
@@ -1447,6 +1523,7 @@ function beginAttempt(peer,text,files) {
     showSendError('Not sent · tab storage unavailable. Keep this draft.');
     return null;
   }
+  renderPeers();
   return p;
 }
 function setVerdict(p,body) {
@@ -1454,6 +1531,7 @@ function setVerdict(p,body) {
   if (body.status === 'rejected') {
     if(p.peer===state.selected && p.text.trimStart().startsWith('/'))loadCommands(p.peer);
     p.status='rejected';
+    if(vault)sealAttempt(p,true).catch(storageWarning);
     p.reason=typeof body.error==='string' ? body.error : '';
   } else if (['delivered','recorded'].includes(body.status) && Number.isSafeInteger(body.messageId)) {
     p.status=body.status;
@@ -1496,6 +1574,17 @@ function uncertain(p) {
   setTimeout(()=>{ if (p.status==='unknown' && state.pending.includes(p)) checkAttempt(p); },5000);
 }
 async function submitAttempt(p,opts) {
+  if(vault){
+    try{await sealAttempt(p)}
+    catch{
+      p.status='rejected';
+      p.reason='Could not save on this device · keep this draft';
+      repaintAttempt(p);
+      return;
+    }
+    if(!$('input') || !state.pending.includes(p))return;
+    if(gateLocked()){p.status='rejected';repaintAttempt(p);return}
+  }
   opts.headers['X-Chat-ID']=p.chatId;
   opts.redirect='error';
   const timer=setTimeout(()=>uncertain(p),15000);
@@ -1517,7 +1606,7 @@ function renderPending(p) {
   const button=p.status==='unknown' ? '<button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button>'
     : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
   return '<div class="msg out pending '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
-    '<span class="mmeta">'+(p.files ? p.files+' file(s) · ':'')+label+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
+    '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Photo not stored; reselect if needed · ':''):'')+label+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
 }
 $('log').addEventListener('click',e=>{
   const card=e.target.closest('.pending[data-chat-id]');
@@ -1527,7 +1616,9 @@ $('log').addEventListener('click',e=>{
   if (e.target.closest('.check-send')) checkAttempt(p);
   if (e.target.closest('.edit-send') && p.status==='rejected') {
     if ($('input').value || state.pendingFiles.length) { showSendError('Keep your current draft first'); return; }
+    discardAttempt(p);
     state.pending.splice(state.pending.indexOf(p),1);
+    renderPeers();
     repaintAttempt(p);
     rememberComposer();
     recoverDraft(p.peer,p.text,p.originalFiles||[],p.files&&!p.originalFiles?'Reattach files':'');
