@@ -107,7 +107,11 @@ try {
       await toggle.click()
       if (await page.locator('.wrapper.err:visible').count() !== 1) throw Error('hidden error')
       const first = page.locator('.outbound').first()
-      if (!(await first.innerText()).includes('arthur · telegram · accepted')) throw Error('receipt')
+      const assertCompact = async () => {
+        if (await first.locator('.tglyph').count() || await first.locator('.tname').textContent() !== 'IAP →' ||
+            await first.locator('.tlabel').textContent() !== 'arthur · telegram') throw Error('compact receipt')
+      }
+      await assertCompact()
       await page.evaluate(()=>handleActivity({kind:'turn-end',peer:'tester',turnId:'tester:1'}))
       await first.locator('.thdr').click({timeout:1500})
       if (!(await first.innerText()).includes('0.7.2')) throw Error('missing text')
@@ -120,6 +124,7 @@ try {
         renderLog()
       },turns)
       if (await page.locator('.outbound:visible').count()!==3) throw Error('history receipts')
+      await assertCompact()
       await first.locator('.thdr').click({timeout:1500})
       if (!(await first.innerText()).includes('0.7.2')) throw Error('history text')
       if (prefix) await page.screenshot({path:prefix+'-history-'+width+'.png'})
@@ -144,6 +149,30 @@ try {
       })
       const solo=page.locator('.turn[data-turn="tester:3"]')
       if (await solo.locator('.wrapper:visible').count()!==2 || await solo.locator('.script-toggle').count()) throw Error('pure JS')
+      const steps = ['accepted','queued','pending','unknown','failed'].map((outcome,i)=>({
+        tool:'IAP', outbound:true, outcome, isError:outcome==='failed', label:'arthur · telegram',
+        input:'Offline example', at:Date.now()+i
+      }))
+      for (const mode of ['live','history']) {
+        await page.evaluate(async ({mode,steps})=>{
+          state.turns.tester=[]
+          const turn = {peer:'tester',runtime:'codex',id:'tester:4',startedAt:steps[0].at,steps}
+          if (mode==='live') {
+            const emit=e=>handleActivity({...e,peer:turn.peer,turnId:turn.id})
+            emit({kind:'turn-start'})
+            for (const s of steps) emit({kind:'tool',...s})
+          } else {
+            fetchJson=async()=>({status:200,body:{turns:[turn],hasOlder:false}})
+            await loadPeerTurns(turn.peer,false)
+            renderLog()
+          }
+        },{mode,steps})
+        await assertCompact()
+        const labels = await page.locator('.outbound:visible .tlabel').allTextContents()
+        const expected = ['', ' · queued', ' · confirmation pending', ' · unknown', ' · failed']
+        if (labels.length!==5 || expected.some((suffix,i)=>labels[i]!=='arthur · telegram'+suffix)) throw Error(mode+' outcomes')
+        if (prefix) await page.screenshot({path:prefix+'-statuses-'+mode+'-'+width+'.png'})
+      }
     }
     await page.close()
   }

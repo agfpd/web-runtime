@@ -1564,8 +1564,9 @@ function renderStepHtml(s, i, tkey) {
     (s.outbound ? ' outbound' : '') + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
   let name = s.outbound ? 'IAP →' : s.tool;
   let label = s.label;
-  if (s.outbound) label += ' · ' + (s.outcome === 'accepted' ? 'accepted by transport' :
-    s.outcome === 'pending' ? 'confirmation pending' : s.outcome);
+  const compact = s.outbound && s.outcome === 'accepted' && !s.isError;
+  if (s.outbound && !compact) label += ' · ' + (s.isError ? 'failed' :
+    s.outcome === 'pending' ? 'confirmation pending' : s.outcome || 'unknown');
   if (s.tool === 'exec') { name = 'JavaScript'; label = s.isError ? 'Script failed' : running ? 'Started in background' :
     done ? 'Script input & output' : 'Awaiting result'; }
   if (s.tool === 'wait') { name = 'Wait'; label ||= 'Collect script output'; }
@@ -1587,7 +1588,8 @@ function renderStepHtml(s, i, tkey) {
       '</span>' + esc(s.output) + '</pre>';
   }
   return '<div class="' + cls + '" data-turn="' + tkey + '" data-step="' + i + '">' +
-    '<div class="thdr"><span class="tglyph">' + glyph + '</span><span class="tname">' + esc(name) + '</span>' +
+    '<div class="thdr">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
+    '<span class="tname">' + esc(name) + '</span>' +
     (label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
     '<div class="tbody">' + body + '</div></div>';
 }
