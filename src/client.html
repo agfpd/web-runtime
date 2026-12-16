@@ -1174,9 +1174,8 @@ function allowed(peer) {
 function ownerHeaders(peer) {
   return full ? {'X-Iapeer-Peer':peer} : {'X-Owner':'1'};
 }
-async function loadMeta() {
-  const { status, body } = await fetchJson('/api/meta',{cache:'no-store'});
-  if(status!==200 || !body || !body.owner) return false;
+async function loadMeta(body,valid) {
+  if(typeof body.owner!=='string'||!body.owner)return false;
   const gate = window.gateReady===true;
   if(gate ? body.accessProfile!=='gate-v1'||typeof body.sessionFamily!=='string'||!/^[0-9a-f]{32}$/.test(body.sessionFamily)
           : body.accessProfile!=='console-v1')return false;
@@ -1184,15 +1183,19 @@ async function loadMeta() {
   const scope=full?'owner:'+body.owner:body.sessionFamily;
   const hex=!full && body.pendingKey;
   delete body.pendingKey;
-  state.meta = body;
+  const current=()=>valid()&&(!gate||!window.gateVerifiedFamily||window.gateVerifiedFamily===scope)&&
+    (!receiptScope||scope===receiptScope);
+  if(!current())return false;
   let restored=[];
   if(!receiptScope && hex!==undefined && !full){
     if(typeof hex!=='string'||!/^[0-9a-f]{64}$/.test(hex))return false;
     try{restored=await openVault(hex,scope)}
     catch{ vault={blocked:true};storageWarning() }
   }
-  if(!$('input'))return false;
-  await restorePending(scope,restored);
+  if(!$('input')||!current())return false;
+  await restorePending(scope,restored,current);
+  if(!current())return false;
+  state.meta=body;
   $('ownerLabel').textContent = 'owner: '+body.owner;
   $('daemonLabel').textContent = body.daemon?.version ? 'daemon '+body.daemon.version : 'daemon: ?';
   if(gate){
@@ -1713,7 +1716,7 @@ function savePending() {
     return true;
   } catch { return false; }
 }
-async function restorePending(scope,rows) {
+async function restorePending(scope,rows,current=()=>true) {
   if (receiptScope || !scope) return;
   let legacy;
   try { legacy=JSON.parse(sessionStorage.getItem(pendingKey)); } catch { storageWarning() }
@@ -1725,7 +1728,7 @@ async function restorePending(scope,rows) {
       rows.push(p);
     }
   }
-  if(!$('input'))return;
+  if(!$('input')||!current())return;
   receiptScope=scope;
   for(const p of rows.sort((a,b)=>a.at-b.at)){
     if(state.messages.some(m=>matches(m,p))){discardAttempt(p);continue}
@@ -1766,7 +1769,7 @@ function beginAttempt(peer,text,files) {
   }
   if (!receiptScope || !crypto.randomUUID) {
     showSendError('Not sent · session not ready. Try again.');
-    loadMeta();
+    void bootstrap();
     return null;
   }
   const p = {peer,text,files:files.length,originalFiles:files,at:Date.now(),chatId:crypto.randomUUID(),status:'sending'};
@@ -4514,23 +4517,72 @@ function applyTheme(mode) {
 $('themeBtn').addEventListener('click', () => applyTheme(THEME_NEXT[currentTheme()] || 'light'));
 applyTheme(currentTheme());
 
+// Only bootstrap reads may repeat. No stream, peer data or send until a
+// fresh profile agrees with the session verified by the access overlay.
+let bootJob=null, pendingResume=false, resumeUsed=false;
+function cold(){return document.getElementById('accessStatus')&&!document.body.dataset.access}
+function bootResume(){
+  if(!cold()||gateLocked())return;
+  if(bootJob){pendingResume=true;return}
+  if(!resumeUsed){resumeUsed=true;void bootstrap()}
+}
+window.addEventListener('gate-suspend',()=>{
+  if(!cold())return;
+  pendingResume=false;
+  bootJob?.abort();
+});
+window.addEventListener('gate-resume',bootResume);
 async function bootstrap(){
-  if(!await loadMeta()){
-    const retry=document.createElement('button');
-    retry.textContent='Access unavailable · retry';
-    retry.onclick=()=>{retry.disabled=true;bootstrap()};
-    $('accessStatus').replaceChildren(retry);
-    return;
+  if(!cold()||bootJob||gateLocked())return;
+  const job=bootJob=new AbortController();
+  const banner=$('accessStatus');
+  const valid=()=>!job.signal.aborted&&cold()&&!gateLocked();
+  banner.textContent='Checking access…';
+  let reason='Invalid response';
+  try{
+    for(let round=0;round<2;round++){
+      const ctl=new AbortController(), abort=()=>ctl.abort();
+      const timer=setTimeout(()=>ctl.abort(new DOMException('Deadline','TimeoutError')),round?7500:4500);
+      job.signal.addEventListener('abort',abort,{once:true});
+      let res,body;
+      try{
+        res=await fetch('/api/meta',{cache:'no-store',redirect:'error',signal:ctl.signal});
+        if(res.status===200)body=await res.json();
+      }catch(e){
+        reason=e.name==='SyntaxError'?'Invalid response':healthLabel(transportFailure(e,ctl.signal));
+      }finally{clearTimeout(timer);job.signal.removeEventListener('abort',abort)}
+      if(!valid())return;
+      if(body){
+        reason='Invalid profile or changed session';
+        if(!await loadMeta(body,valid))break;
+        scheduleViewport();
+        loadSnapshot();
+        if(full){
+          loadVoiceHealth();loadApprovals();
+          state.ntcDismissed=loadDismissed();loadNotices();
+        }
+        initPush();
+        connectFleetEvents();connectActivitySummary();connectStream();loadRecent();
+        return;
+      }
+      if(res&&res.status!==200)reason=healthLabel(res.status);
+      if(round||res&&![408,502,503,504].includes(res.status))break;
+      banner.textContent='Loading profile · retrying…';
+      await new Promise(resolve=>setTimeout(resolve,250));
+      if(!valid())return;
+    }
+  }catch{reason='Profile setup interrupted'}
+  finally{
+    bootJob=null;
+    if(cold()&&!gateLocked()){
+      const retry=document.createElement('button');
+      retry.textContent='Try again';
+      retry.onclick=()=>{resumeUsed=false;void bootstrap()};
+      banner.replaceChildren('Profile unavailable · '+reason+' ',retry);
+      if(pendingResume&&!resumeUsed)queueMicrotask(bootResume);
+    }
+    pendingResume=false;
   }
-  scheduleViewport();
-  loadSnapshot();
-  if(full){
-    loadVoiceHealth(); loadApprovals();
-    state.ntcDismissed = loadDismissed();
-    loadNotices();
-  }
-  initPush();
-  connectFleetEvents(); connectActivitySummary(); connectStream(); loadRecent();
 }
 document.addEventListener('DOMContentLoaded',bootstrap,{once:true});
 let backgroundAt = 0;
