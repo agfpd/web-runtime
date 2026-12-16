@@ -24,6 +24,12 @@ test('strict alias binds current peer, name and template, no control or fallback
     return fetch(base+'/api/send',{method:'POST',headers,body:JSON.stringify({peer,message})})
   }
   try{
+    expect(await (await fetch(base+'/api/meta')).json()).toMatchObject({accessProfile:'console-v1'})
+    // A verbatim agent command must not silently expand if a profile gains an alias.
+    const literal=await fetch(base+'/api/send',{method:'POST',
+      headers:{'Content-Type':'application/json','X-Chat-ID':crypto.randomUUID(),'X-No-Alias':'1'},
+      body:JSON.stringify({peer:'blue',message:'/sample'})})
+    expect(await literal.json()).toMatchObject({status:'rejected'})
     const m=await menu()
     const id=crypto.randomUUID()
     expect(m['/sample']).toMatch(/^[a-f0-9]{64}$/)

@@ -530,6 +530,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           version: VERSION,
           chatReceipts: 1,
           strictAlias: 1,
+          accessProfile: 'console-v1',
           daemon: router ? { version: router.version ?? null, fleet: (router.fleet ?? 0) >= 1 } : null,
         })
       }
@@ -778,6 +779,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         if (files.length === 0 && message.trim().startsWith('/')) {
           const aliases = peerAliases(peer)
           const command = parseSlashCommand(message, Object.keys(aliases))
+          if (req.headers.has('x-no-alias') && command?.kind === 'alias') return reject('alias changed; refresh commands')
           // Compare and expand the same snapshot, before control or verbatim fallback.
           if (strict && (command?.kind !== 'alias' || command.key !== required
             || revision(peer, command.key, aliases[command.key]!) !== expected)) {
