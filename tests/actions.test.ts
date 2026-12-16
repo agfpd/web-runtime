@@ -52,10 +52,16 @@ test('nested batch: order, identity, errors, dedup, no inference from code or st
   expect(steps).toMatchObject([
     {tool:'exec', output:JSON.stringify(ack)},
     {tool:'IAP', outbound:true, at:Date.parse('2026-12-16T10:49:30.303Z'), label:'recipient · telegram', outcome:'accepted', input:send.arguments.message},
-    {tool:'Shell',label:'git status · npm view',isError:true,output:'Exit 1'},
+    {tool:'Shell',label:'In command: git status · npm view',isError:true,output:'Exit 1'},
     {tool:'IAP',outcome:'failed',isError:true,output:'not confirmed'},
   ])
   expect(JSON.stringify(steps)).not.toMatch(/SECRET|unused/)
+})
+
+test('shell headers ignore quoted mentions, arguments, comments and assignments', () => {
+  const cmd = 'X="secret; git push" Y=1 git status; echo "ok; git commit"; npm view package # git add; git push'
+  expect(replay([completed('exec-c',{type:'CommandExecution',command:['sh','-c',cmd],status:'completed',exit_code:0})]))
+    .toMatchObject([{label:'In command: git status · npm view'}])
 })
 
 test('pending is not confirmed, absent or inconsistent proof never goes green', () => {

@@ -6,6 +6,7 @@ import { join, basename, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createReadStream } from 'node:fs'
 const [, , source, pw, executablePath, prefix] = process.argv
+process.umask(0o077)
 const { chromium } = await import(resolve(pw, 'index.mjs'))
 const { createRichReader, ActivityEngine } = await import(resolve('src/activity.ts'))
 const { TurnStore } = await import(resolve('src/history.ts'))
@@ -78,6 +79,33 @@ try {
     if (!metrics.cards) throw Error('empty render')
     if (prefix) await page.screenshot({path:prefix+'-'+width+'.png'})
     if (events.some(e=>e.outbound)) {
+      const toggle = page.locator('.script-toggle').first()
+      const details = page.locator('.script-detail')
+      const visible = page.locator('.tcard:visible')
+      const count = await visible.count()
+      if (count !== 17 || await details.count() !== 11 || !(await toggle.innerText()).includes('11 calls hidden')) throw Error('mixed block')
+      await toggle.click({timeout:1500})
+      if (await visible.count() !== 28) throw Error('missing actions')
+      const wrapper = details.first()
+      await wrapper.locator('.thdr').click()
+      const before = (await wrapper.boundingBox()).y
+      await page.evaluate(()=>{
+        const add=e=>handleActivity({...e,peer:'tester',turnId:'tester:1'})
+        add({kind:'tokens',tokens:123})
+        add({kind:'tool',tool:'exec',callId:'oops',at:Date.now()})
+        add({kind:'tool-result',callId:'oops',output:'Script failed',isError:true})
+        add({kind:'thinking'})
+      })
+      const after = (await wrapper.boundingBox()).y
+      const original = events.find(e=>e.tool==='exec')
+      const result = events.find(e=>e.kind==='tool-result' && e.callId===original.callId)
+      const raw = await wrapper.textContent()
+      if (Math.abs(before-after)>1 || !raw.includes(original.input) || !raw.includes(result.output)) throw Error('script detail lost or moved')
+      console.log({visible:count,hidden:11,drift:after-before,input:original.input.length,output:result.output.length})
+      if (prefix) await page.screenshot({path:prefix+'-details-'+width+'.png'})
+      await wrapper.locator('.thdr').click()
+      await toggle.click()
+      if (await page.locator('.wrapper.err:visible').count() !== 1) throw Error('hidden error')
       const first = page.locator('.outbound').first()
       if (!(await first.innerText()).includes('arthur · telegram · accepted')) throw Error('receipt')
       await page.evaluate(()=>handleActivity({kind:'turn-end',peer:'tester',turnId:'tester:1'}))
@@ -95,6 +123,10 @@ try {
       await first.locator('.thdr').click({timeout:1500})
       if (!(await first.innerText()).includes('0.7.2')) throw Error('history text')
       if (prefix) await page.screenshot({path:prefix+'-history-'+width+'.png'})
+      await first.locator('.thdr').click()
+      await toggle.click()
+      await wrapper.locator('.thdr').click()
+      if (!(await wrapper.textContent()).includes(result.output)) throw Error('script history')
       await page.evaluate(()=>{
         handleActivity({kind:'turn-start',peer:'tester',turnId:'tester:2'})
         handleActivity({kind:'tool',peer:'tester',turnId:'tester:2',tool:'Computer Use',
@@ -103,6 +135,15 @@ try {
       const cua=page.locator('.tcard').last()
       if (!(await cua.innerText()).includes('Inspect <img>') || await cua.locator('img').count() ||
           (await cua.innerText()).includes('private details')) throw Error('CUA title')
+      await page.evaluate(()=>{
+        const emit=e=>handleActivity({...e,peer:'tester',turnId:'tester:3'})
+        emit({kind:'turn-start'})
+        emit({kind:'tool',tool:'exec',callId:'solo'})
+        emit({kind:'tool-result',callId:'solo',output:'Script completed\nOutput: 42'})
+        emit({kind:'tool',tool:'exec',callId:'no-result'})
+      })
+      const solo=page.locator('.turn[data-turn="tester:3"]')
+      if (await solo.locator('.wrapper:visible').count()!==2 || await solo.locator('.script-toggle').count()) throw Error('pure JS')
     }
     await page.close()
   }

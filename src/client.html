@@ -513,9 +513,11 @@
   .turn.collapsed .thead .chev { transform: rotate(-90deg); }
   @media (prefers-reduced-motion: reduce) { .turn .thead .chev { transition: none; } }
   .turn.collapsed .tlist > * { display: none; }
-  .turn.collapsed .tlist > :is(.outbound, .err, .tcard:nth-last-child(1 of .tcard:not(.wrapper, .outbound))),
+  .turn.collapsed .tlist > :is(.outbound, .err, .wrapper:not(.done), .tcard:nth-last-child(1 of .tcard:not(.wrapper, .outbound))),
   .turn.collapsed .tlist:not(:has(.tcard:not(.wrapper))) > .wrapper:nth-last-child(1 of .wrapper) { display: block; }
   .turn .thead { flex-wrap: wrap; }
+  .script-toggle { background: none; border: none; color: var(--tint); padding: 5px 0 5px 15px; cursor: pointer; font-size: 12px; }
+  .turn:not(.collapsed) .script-toggle[aria-expanded="false"] ~ .tlist > .script-detail { display: none; }
   .turn .tlist { margin-left: 3px; border-left: 1px solid var(--separator); padding-left: 12px; }
   .turn.live .thead .pulse {
     display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
@@ -1533,20 +1535,39 @@ function renderCommentHtml(s, i, tkey) {
     '</div>';
 }
 
+function scriptDetail(s) {
+  return (s.tool === 'exec' || s.tool === 'wait') && !s.isError && s.output?.startsWith('Script completed\n');
+}
+
+// No parent call ID on nested native actions. Offer the original script
+// chronology at block level instead of attributing any event to a neighbour.
+function scriptToggle(t, block) {
+  if (!block.steps.some(x => x.step.outcome)) return '';
+  const count = block.steps.filter(x => scriptDetail(x.step)).length;
+  if (!count) return '';
+  const open = !t.collapsed && t.scriptBlocks?.has(block.ref);
+  return '<button type="button" class="script-toggle" aria-expanded="' + !!open + '">' +
+    (open ? 'Hide' : 'Show') + ' script details · ' + count + (count === 1 ? ' call' : ' calls') +
+    (open ? '' : ' hidden') + '</button>';
+}
+
 function renderStepHtml(s, i, tkey) {
   if (s.kind === 'text') return renderCommentHtml(s, i, tkey);
   // Mid-turn входящий IAP — тот же конверт, что и причина в шапке, просто на
   // своём месте в ленте хода; своя свёртка (s.open), не свёртка шапки.
   if (s.kind === 'inbound') return inboundCardHtml(s, s.open, ' data-turn="' + tkey + '" data-step="' + i + '"');
-  const done = s.outcome ? ['accepted', 'finished'].includes(s.outcome) : s.output !== undefined;
+  const running = s.output?.startsWith('Script running with cell ID ');
+  const done = s.outcome ? ['accepted', 'finished'].includes(s.outcome) : !running && s.output !== undefined;
   const glyph = s.isError ? '✗' : done ? '✓' : s.outcome === 'unknown' ? '?' : s.outcome ? '◷' : '▸';
   const wrapper = s.tool === 'exec' || s.tool === 'wait';
-  const cls = 'tcard' + (wrapper ? ' wrapper' : '') + (s.outbound ? ' outbound' : '') + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
+  const cls = 'tcard' + (wrapper ? ' wrapper' : '') + (scriptDetail(s) ? ' script-detail' : '') +
+    (s.outbound ? ' outbound' : '') + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
   let name = s.outbound ? 'IAP →' : s.tool;
   let label = s.label;
   if (s.outbound) label += ' · ' + (s.outcome === 'accepted' ? 'accepted by transport' :
     s.outcome === 'pending' ? 'confirmation pending' : s.outcome);
-  if (s.tool === 'exec') { name = 'JavaScript'; label = done ? 'Script input & output' : 'Running script'; }
+  if (s.tool === 'exec') { name = 'JavaScript'; label = s.isError ? 'Script failed' : running ? 'Started in background' :
+    done ? 'Script input & output' : 'Awaiting result'; }
   if (s.tool === 'wait') { name = 'Wait'; label ||= 'Collect script output'; }
   if (s.tool === 'js' && !label) {
     name = 'JavaScript';
@@ -1626,7 +1647,7 @@ function renderTurnHtml(block) {
     '<div class="thead" title="' + esc(t.runtime || '') + '">' + state_ +
     '<span class="tinfo">' + turnInfo(t, block, isLast) + '</span>' + cause +
     (empty ? '' : '<span class="chev">⌄</span>') + '</div>' +
-    '<div class="tlist">' + inner + '</div></div>';
+    scriptToggle(t, block) + '<div class="tlist">' + inner + '</div></div>';
 }
 
 // Точечный патч кусков ОДНОГО хода — лента вокруг не трогается (никаких дёрганий).
@@ -1658,10 +1679,17 @@ function patchTurn(t, change, step) {
       const card = list.querySelector('.tcard[data-step="' + index + '"]');
       if (card) { card.outerHTML = renderStepHtml(step, index, t.key); patched = true; }
     }
-    if (patched) nodes[0].querySelector('.tinfo').textContent = turnInfo(t, b, true);
+    if (patched) {
+      nodes[0].querySelector('.tinfo').textContent = turnInfo(t, b, true);
+      if (step?.outcome || (change === 'result' && scriptDetail(step))) {
+        const toggle = scriptToggle(t, b), old = nodes[0].querySelector('.script-toggle');
+        if (old) old.outerHTML = toggle;
+        else if (toggle) list.insertAdjacentHTML('beforebegin', toggle);
+      }
+    }
   }
   if (!patched) blocks.forEach((b, i) => { nodes[i].outerHTML = renderTurnHtml(b); });
-  if (nearBottom) log.scrollTop = log.scrollHeight;
+  if (nearBottom && !t.scriptBlocks?.size) log.scrollTop = log.scrollHeight;
 }
 
 // Ход по его СЕРВЕРНОЙ идентичности (turnId = id durable-записи). Ищем с конца:
@@ -1705,6 +1733,7 @@ function handleActivity(e) {
       // живому транскрипту) либо SSE-реплей после реконнекта. Пересобираем НА
       // МЕСТЕ, второй объект не плодим; начало хода — истинное, прежнее.
       fresh.startedAt = prev.startedAt;
+      fresh.scriptBlocks = prev.scriptBlocks;
       arr[arr.indexOf(prev)] = fresh;
     } else if (prev) {
       // Реплей уже ЗАВЕРШЁННОГО хода: он запечатан (живым стримом или durable) —
@@ -1792,7 +1821,7 @@ function handleActivity(e) {
     t.thinking = false;
     t.durationMs = e.durationMs;
     if (e.tokens) t.tokens = e.tokens;
-    t.collapsed = true; // завершённая работа сворачивается (GPT-эталон), но ОСТАЁТСЯ
+    t.collapsed = !t.scriptBlocks?.size;
     patchTurn(t);
     return;
   }
@@ -2193,6 +2222,21 @@ document.addEventListener('keydown', e => {
 // потому что состояние open/collapsed живёт в state.turns, а не в DOM-узле.
 $('log').addEventListener('click', e => {
   if (!e.target.closest) return;
+  const toggle = e.target.closest('.script-toggle');
+  if (toggle) {
+    const block = toggle.closest('.turn');
+    const t = turnById(state.selected, block.dataset.turn);
+    if (!t) return;
+    t.scriptBlocks ||= new Set();
+    if (toggle.getAttribute('aria-expanded') === 'true') t.scriptBlocks.delete(block.dataset.block);
+    else t.scriptBlocks.add(block.dataset.block);
+    t.collapsed = false;
+    const top = toggle.getBoundingClientRect().top;
+    patchTurn(t);
+    const next = $('log').querySelector('.turn[data-block="' + block.dataset.block + '"] .script-toggle');
+    if (next) $('log').scrollTop += next.getBoundingClientRect().top - top;
+    return;
+  }
   const btn = e.target.closest('.spk');
   if (btn) { speakMessage(btn, Number(btn.dataset.mid)); return; }
   const more = e.target.closest('.inmore');
@@ -2234,7 +2278,7 @@ $('log').addEventListener('click', e => {
   if (turnHead) {
     const block = turnHead.parentElement;
     const t = (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
-    if (t) { t.collapsed = !t.collapsed; block.classList.toggle('collapsed', t.collapsed); }
+    if (t) { t.collapsed = !t.collapsed; patchTurn(t); }
   }
 });
 // Автодогрузка старших страниц при скролле к верху — только когда владелец УЖЕ

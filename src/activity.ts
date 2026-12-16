@@ -420,6 +420,7 @@ function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[]
     return [
       {
         kind: 'tool-result',
+        ...(capped.text.startsWith('Script failed\n') ? { isError: true } : {}),
         ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
         output: capped.text,
         ...(capped.truncated ? { outputTruncated: true } : {}),
@@ -557,13 +558,41 @@ function publicTitle(value: unknown): string | undefined {
 // Only fixed vocabulary reaches the collapsed header. Never copy shell arguments,
 // interpolate scripts, or treat command names as evidence of an IAP send.
 function commandLabel(cmd: string): string {
-  const names = new Set<string>()
-  for (const part of cmd.slice(0, 1024).split(/[;&|\n]/, 24)) {
-    const name = part.trimStart().match(/^(?:git\s+(?:status|remote|ls-remote|diff|show|log|add|commit|push|fetch|switch)|npm\s+(?:view|test|run|version)|bun\s+(?:test|run|build)|rg|grep|ls|cat|sed|find|head|tail|python3|node|curl|git|bun|npm|cd)(?=\s|$)/)?.[0]
-    if (name && name !== 'cd') names.add(oneLine(name))
-    if (names.size === 4) break
+  const names = new Set<string>(), utilities = new Set<string>()
+  const source = cmd.slice(0, 2048)
+  // Bounded lexer, not a shell. Stop on unsupported expansions and here-docs.
+  let head = true
+  for (let pos = 0; pos < source.length && names.size < 4;) {
+    const c = source[pos]!
+    if (/[ \t]/.test(c)) { pos++; continue }
+    if (/[;&|\n]/.test(c)) { head = true; pos++; continue }
+    if (c === '#') break
+    const start = pos
+    let quote = ''
+    while (pos < source.length) {
+      const ch = source[pos]!
+      if (!quote && /[\s;&|]/.test(ch)) break
+      if (quote !== "'") {
+        if (ch === '\\') { pos += 2; continue }
+        if (ch === '\x60' || (ch === '$' && /[({]/.test(source[pos+1] ?? '')) ||
+            (!quote && /[()<>]/.test(ch))) { pos = source.length; quote = '?'; break }
+      }
+      if (quote === ch) quote = ''
+      else if (!quote && (ch === "'" || ch === '"')) quote = ch
+      pos++
+    }
+    if (quote || pos === start || (pos === source.length && cmd.length > pos)) break
+    if (!head) continue
+    const word = source.slice(start, pos)
+    if (/^[A-Za-z_]\w*=/.test(word)) continue
+    head = false
+    if (/^(git|npm|bun)$/.test(word)) {
+      const sub = source.slice(pos, pos + 30).match(/^[ \t]+(status|remote|ls-remote|diff|show|log|add|commit|push|fetch|switch|view|test|run|version|build)(?=[ \t;&|\n]|$)/)?.[1]
+      names.add(sub ? word + ' ' + sub : word)
+    } else if (/^(rg|grep|ls|cat|sed|find|head|tail|python3|node|curl)$/.test(word)) utilities.add(word)
   }
-  return [...names].join(' · ') || 'Run command'
+  const tags = [...names, ...utilities].slice(0, 4)
+  return tags.length ? 'In command: ' + tags.join(' · ') : 'Run command'
 }
 
 function nativeCompletion(i: any): RawEvent | undefined {
