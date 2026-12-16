@@ -729,6 +729,7 @@ body:not([data-access=gate]) #lab-logout {display:none!important}
 body:not([data-access=gate]) #healthBtn{display:none}
 #healthBtn{color:var(--tint);background:none;font:inherit;border:none;min-height:44px;cursor:pointer;flex:none}
 #healthRows{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}
+#latest { position:absolute;bottom:calc(var(--comp-h) + 8px);right:14px;z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid var(--separator);background:var(--bg);color:var(--tint);font:24px system-ui;box-shadow:0 2px 10px #0003;cursor:pointer }
 </style>
 </head>
 <body>
@@ -771,7 +772,7 @@ body:not([data-access=gate]) #healthBtn{display:none}
       </div>
       <div id="warnList"></div>
     </div>
-    <div id="log"><div id="empty">select a peer to chat</div></div>
+    <button id="latest" hidden aria-label="Jump to latest message">↓</button><div id="log" role="region" aria-label="Chat history"><div id="empty">select a peer to chat</div></div>
     <div id="dropOverlay">drop files to attach</div>
     <div id="composerWrap">
       <div id="slashMenu"></div>
@@ -1397,7 +1398,7 @@ async function loadOlder() {
   state.showAll[peer] = true;
   state.historyError[peer] = false;
   const log = $('log');
-  const keepFrom = log.scrollHeight - log.scrollTop;
+
   try {
     if (!state.noOlder[peer]) {
       const before = state.olderBefore[peer];
@@ -1416,7 +1417,7 @@ async function loadOlder() {
     state.loadingOlder[peer] = false;
     if (state.selected === peer) {
       renderLog(true);
-      log.scrollTop = log.scrollHeight - keepFrom;
+
     }
   }
 }
@@ -1458,7 +1459,7 @@ function renderAttachment(m, idx) {
 
 function renderMessage(m, fresh) {
   if (m.kind === 'system') {
-    return '<div class="sysnote" data-execution="' + esc(m.execution||'unknown') + '">' + esc(m.text) + ' · ' + esc(fmtTs(m.ts)) + '</div>';
+    return '<div class="sysnote" data-row="' + m.id + '" data-execution="' + esc(m.execution||'unknown') + '">' + esc(m.text) + ' · ' + esc(fmtTs(m.ts)) + '</div>';
   }
   const metaBits = [];
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
@@ -1466,7 +1467,7 @@ function renderMessage(m, fresh) {
   if (m.dir === 'in' && m.runtime && m.runtime !== 'web') metaBits.push('via ' + esc(m.runtime));
   if (full && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak" aria-label="speak">' + ICON_SPEAK + '</button>');
   const atts = !full ? photos(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
-  return '<div class="msg ' + esc(m.dir) + (fresh ? ' fresh' : '') + '"><span class="mtext md">' +
+  return '<div class="msg ' + esc(m.dir) + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '"><span class="mtext md">' +
     renderMarkdown(m.text) + '</span>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span></div>';
 }
@@ -1483,8 +1484,8 @@ function typewrite(el, text) {
     const t = Math.min(1, (now - start) / durationMs);
     el.textContent = text.slice(0, Math.ceil(text.length * t));
     if (t < 1) requestAnimationFrame(frame);
-    const nearBottom = touchScreen ? followTail : log.scrollHeight - log.scrollTop - log.clientHeight < 160;
-    if (nearBottom) log.scrollTop = log.scrollHeight;
+    const nearBottom = syncReading();
+    if (nearBottom) jumpLatest();
   }
   requestAnimationFrame(frame);
 }
@@ -1814,6 +1815,9 @@ $('log').addEventListener('click',e=>{
 });
 
 function renderLog(keepScroll) {
+  const same=chatLog.dataset.peer===state.selected;
+  if(same)syncReading();
+  else {chatLog.dataset.peer=state.selected||'';readingAnchor=null;followTail=true;$('latest').hidden=true}
   const log = $('log');
   const sel = state.selected;
   if (!sel) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
@@ -1874,7 +1878,7 @@ function renderLog(keepScroll) {
       loadOlder();
     });
   }
-  if (!keepScroll) { followTail = true; log.scrollTop = log.scrollHeight; }
+  preserveReading();
   // Пересборки живого блока через SSE-replay здесь БОЛЬШЕ НЕТ: ходы лежат в
   // состоянии и отрисовываются вместе с сообщениями — блок не срывается вниз и
   // не мигает при каждой перерисовке (корень п.4/п.5 круга №4).
@@ -1943,7 +1947,8 @@ function showRecovery() {
 function rememberComposer() {
   if (!state.selected) return;
   const input = $('input');
-  drafts.set(state.selected, { text: input.value, files: state.pendingFiles, error: $('sendError').dataset.reason,
+  syncReading();
+  drafts.set(state.selected, { anchor:readingAnchor, text: input.value, files: state.pendingFiles, error: $('sendError').dataset.reason,
     start: input.selectionStart, end: input.selectionEnd, top: $('log').scrollTop, tail: followTail });
 }
 function restoreComposer(name) {
@@ -1966,7 +1971,7 @@ function selectPeer(name) {
   restoreComposer(name);
   renderPeers(); renderChatHeader(); renderLog();
   const saved = drafts.get(name);
-  if (saved?.tail === false) { followTail = false; $('log').scrollTop = saved.top; }
+  if (saved?.tail === false) { followTail = false; readingAnchor=saved.anchor; $('log').scrollTop = saved.top; preserveReading(); }
   if (!state.historyLoaded[name]) loadPeerHistory(name);
   makePicker();loadCommands(name);
   connectActivity(name);
@@ -1996,7 +2001,7 @@ function appendLive(m) {
   }
   if (m.peer !== state.selected || !state.historyLoaded[m.peer]) return;
   const log = $('log');
-  const nearBottom = touchScreen ? followTail : log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+  const nearBottom = syncReading();
   // Полная перерисовка нужна, только когда меняется СТРУКТУРА ленты (сообщение
   // встаёт между ходами / снялся pending). Иначе — дешёвая дозапись в конец.
   const liveT = liveTurn(state.selected);
@@ -2012,7 +2017,7 @@ function appendLive(m) {
     const span = log.querySelector('.msg:last-of-type .mtext');
     if (span) typewrite(span, m.text);
   }
-  if (nearBottom) log.scrollTop = log.scrollHeight;
+  if (nearBottom) jumpLatest();
 }
 
 // ── activity: ходы работы в ЛЕНТЕ (правки владельца п.4/п.5) ───────────────────
@@ -2302,7 +2307,7 @@ function patchTurn(t, change, step) {
     renderLog(true);
     return;
   }
-  const nearBottom = touchScreen ? followTail : log.scrollHeight - log.scrollTop - log.clientHeight < 160;
+  const nearBottom = syncReading();
   // Fast path only for a stable single live block. Splits, out-of-order
   // insertions and placeholder transitions still use the full ledger render.
   let patched = false;
@@ -2329,7 +2334,7 @@ function patchTurn(t, change, step) {
     }
   }
   if (!patched) blocks.forEach((b, i) => { nodes[i].outerHTML = renderTurnHtml(b); });
-  if (nearBottom && !t.scriptBlocks?.size) log.scrollTop = log.scrollHeight;
+  if(!nearBottom || !t.scriptBlocks?.size)preserveReading();else notePosition();
 }
 
 // Ход по его СЕРВЕРНОЙ идентичности (turnId = id durable-записи). Ищем с конца:
@@ -2348,6 +2353,7 @@ function turnById(peer, id) {
 // плодил полную копию хода — на экране его ход ×3, куски вперемешку («не в одном
 // свертке все и дублируется»). Дубль теперь непредставим по построению.
 function handleActivity(e) {
+  if(e.peer===state.selected)syncReading();
   const peer = e.peer;
   const arr = turnsFor(peer);
   const known = e.turnId ? turnById(peer, e.turnId) : null;
@@ -2461,7 +2467,7 @@ function handleActivity(e) {
     t.thinking = false;
     t.durationMs = e.durationMs;
     if (e.tokens) t.tokens = e.tokens;
-    t.collapsed = !t.scriptBlocks?.size;
+    t.collapsed = !t.scriptBlocks?.size && !(peer===state.selected && !followTail && readingAnchor?.attr==='block' && blocksForTurn(t).some(b=>b.ref===readingAnchor.id));
     patchTurn(t);
     return;
   }
@@ -3115,7 +3121,7 @@ $('log').addEventListener('click', e => {
     const card = stepHdr.parentElement;
     const t = (state.turns[state.selected] || []).find(x => x.key === card.dataset.turn);
     const s = t && t.steps[Number(card.dataset.step)];
-    if (s) { s.open = !s.open; card.outerHTML = renderStepHtml(s, Number(card.dataset.step), t.key); }
+    if (s) { syncReading(); s.open = !s.open; card.outerHTML = renderStepHtml(s, Number(card.dataset.step), t.key); if (!followTail) preserveReading(); else notePosition(); }
     return;
   }
   const turnHead = e.target.closest('.turn > .thead');
@@ -3156,25 +3162,51 @@ const chatLog = $('log');
 let followTail = true;
 let viewportFrame = 0;
 let readingAnchor = null;
-function notePosition() {
-  if (!chatLog.clientHeight) return;
-  followTail = chatLog.scrollHeight - chatLog.clientHeight - chatLog.scrollTop < 24;
-  readingAnchor = null;
-  if (!followTail) {
-    const y = chatLog.getBoundingClientRect().top + 16;
-    const x = chatLog.getBoundingClientRect().left + chatLog.clientWidth / 2;
-    const node = document.elementFromPoint(x, y)?.closest('#log > *');
-    if (node) readingAnchor = { node, offset: node.getBoundingClientRect().top - chatLog.getBoundingClientRect().top };
+let lastTop=0;
+function readPosition(){
+  const rows=chatLog.children, top=chatLog.getBoundingClientRect().top;
+  const y=Math.max(top,$('chatHeader').getBoundingClientRect().bottom)+6;
+  let lo=0, hi=rows.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>1;
+    if(rows[mid].getBoundingClientRect().bottom<y)lo=mid+1;else hi=mid;
   }
+  for(let i=lo;i<rows.length;i++){
+    const node=rows[i], d=node.dataset;
+    const attr=['row','block','chatId'].find(k=>d[k]!=null);
+    if(attr)return {attr,id:d[attr],offset:node.getBoundingClientRect().top-top};
+  }
+  return null;
 }
-chatLog.addEventListener('scroll', notePosition, { passive: true });
-function preserveReading() {
-  if (!chatLog.clientHeight) return;
-  if (followTail) chatLog.scrollTop = chatLog.scrollHeight;
-  else if (readingAnchor?.node.isConnected) {
-    const drift = readingAnchor.node.getBoundingClientRect().top - chatLog.getBoundingClientRect().top - readingAnchor.offset;
-    if (Math.abs(drift) > 1) chatLog.scrollTop += drift;
+function notePosition(){
+  if(!chatLog.clientHeight || !state.selected)return;
+  lastTop=chatLog.scrollTop;
+  followTail=chatLog.scrollHeight-chatLog.clientHeight-lastTop<=2;
+  $('latest').hidden=followTail;
+  readingAnchor=followTail?null:readPosition();
+}
+function syncReading(){
+  // A scroll event can arrive after the next activity event.
+  if(chatLog.scrollTop!==lastTop)notePosition();
+  return followTail;
+}
+function jumpLatest(){
+  chatLog.scrollTop=chatLog.scrollHeight;
+  lastTop=chatLog.scrollTop;
+  followTail=true;readingAnchor=null;$('latest').hidden=true;
+}
+$('latest').addEventListener('click',jumpLatest);
+chatLog.addEventListener('scroll',notePosition,{passive:true});
+function preserveReading(){
+  if(!chatLog.clientHeight || !state.selected)return;
+  if(followTail){jumpLatest();return}
+  if(readingAnchor){
+    const {attr,id,offset}=readingAnchor;
+    const field=attr==='chatId'?'chat-id':attr;
+    const node=chatLog.querySelector('[data-'+field+'="'+CSS.escape(id)+'"]');
+    if(node)chatLog.scrollTop+=node.getBoundingClientRect().top-chatLog.getBoundingClientRect().top-offset;
   }
+  notePosition();
 }
 // A frame may be delayed while the keyboard is moving. Fit the controls to
 // the reported viewport in the event itself; only reading-anchor work waits.
