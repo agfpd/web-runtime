@@ -22,6 +22,7 @@
 // History: bounded in-memory ring (MessageHub) for SSE + page bootstrap, backed by
 // the durable JSONL HistoryStore (history.ts) when wired (cli run does).
 
+import { createHmac, randomBytes } from 'node:crypto'
 import { CHAT_ID, SendReceipts } from './sendReceipts.ts'
 import { noteFleetSnapshot } from './opencode.ts'
 import { existsSync, statSync } from 'fs'
@@ -380,6 +381,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const recordSystem = (peer: string, text: string): ConsoleMessage =>
     opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text })
 
+  // Opaque, per-process menu binding. Restart invalidates open menus safely;
+  // unlike an unkeyed digest it does not expose guesses of a short template.
+  const aliasKey = randomBytes(32)
+  const revision = (peer: string, name: string, template: string) =>
+    createHmac('sha256', aliasKey).update(JSON.stringify([peer, name, template])).digest('hex')
   const receipts = new SendReceipts(env)
   const incidents: IncidentIndex = new Map()
   const ingress = new WebIngress(assessmentRoot(env))
@@ -523,6 +529,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           runtime: RUNTIME,
           version: VERSION,
           chatReceipts: 1,
+          strictAlias: 1,
           daemon: router ? { version: router.version ?? null, fleet: (router.fleet ?? 0) >= 1 } : null,
         })
       }
@@ -759,10 +766,23 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           }
         }
 
+        const required = req.headers.get('x-require-alias')
+        const expected = req.headers.get('x-alias-revision')
+        const strict = required !== null || expected !== null
+        if (strict && (!chatId || !required || !expected || !/^\/[a-z0-9_]{1,32}$/i.test(required)
+          || !/^[0-9a-f]{64}$/.test(expected) || !message.trim().startsWith('/') || files.length || topic
+          || contentType.startsWith('multipart/') || required.toLowerCase() === '/activity'
+          || required.slice(1).toLowerCase() in CONTROL_COMMANDS)) return reject('invalid strict alias')
+
         // Slash commands: pure-text messages only (a file with a /caption is a send).
         if (files.length === 0 && message.trim().startsWith('/')) {
           const aliases = peerAliases(peer)
           const command = parseSlashCommand(message, Object.keys(aliases))
+          // Compare and expand the same snapshot, before control or verbatim fallback.
+          if (strict && (command?.kind !== 'alias' || command.key !== required
+            || revision(peer, command.key, aliases[command.key]!) !== expected)) {
+            return reject('alias changed; refresh commands')
+          }
           if (command?.kind === 'control') {
             const runtime = controlTargetRuntime(command.fleet, opts.activity?.controlRuntime(peer))
             log('command.control', { peer, verb: command.verb, fleet: command.fleet, runtime })
@@ -858,6 +878,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           })),
           aliases: Object.entries(aliases).map(([name, template]) => ({
             name,
+            revision: revision(peer, name, template),
             preview: template.replace(/\s+/g, ' ').trim().slice(0, 80),
           })),
           activity: activityEnabled(peer, env),

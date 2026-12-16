@@ -294,12 +294,12 @@ describe('peer command surfaces', () => {
     const res = await fetch(`${base}/api/peer/boris/commands`)
     const body = (await res.json()) as {
       control: Array<{ name: string }>
-      aliases: Array<{ name: string; preview: string }>
+      aliases: Array<{ name: string; preview: string; revision: string }>
       activity: boolean
     }
     expect(res.status).toBe(200)
     expect(body.control.map(c => c.name)).toEqual(['/new', '/compact', '/stop', '/wake', '/activity'])
-    expect(body.aliases).toEqual([{ name: '/alias_new', preview: 'ШАБЛОН НОВОЙ СЕССИИ' }])
+    expect(body.aliases).toEqual([{ name: '/alias_new', preview: 'ШАБЛОН НОВОЙ СЕССИИ', revision: expect.stringMatching(/^[a-f0-9]{64}$/) }])
     expect(typeof body.activity).toBe('boolean')
   })
 
