@@ -945,8 +945,16 @@ const VIDEO_EXT = new Set(['mp4','webm','mov']);
 // Accept only enumerated phases/outcomes. Do not retain an error, request,
 // response, timestamp per action, identity, or free-form label.
 const healthRows=new Map();
-const healthPhases={access:'Access check',receipt:'Delivery check',photo:'Photo send',text:'Message send',voice:'Voice upload / recognition'};
-const healthNames={timeout:'deadline exceeded',aborted:'aborted',offline:'browser offline',network:'network error',invalid:'invalid response'};
+const healthPhases={
+  picker:'Photo picker',visibility:'Page',connectivity:'Browser',lock:'Access paused',
+  access:'Access check',receipt:'Delivery check',photo:'Photo send',text:'Message send',voice:'Voice upload / recognition'
+};
+const healthNames={
+  open:'open requested',change:'selection changed',cancel:'cancel event',started:'request started',
+  hidden:'hidden',visible:'visible',offline:'offline event',online:'online event',
+  timeout:'deadline exceeded',aborted:'aborted',network:'Fetch failed',invalid:'invalid response',
+  suspended:'page suspended',renew:'session renewal'
+};
 function expireHealth(){
   for(const [key,row] of healthRows)if(row.until<=Date.now())healthRows.delete(key);
 }
@@ -961,7 +969,7 @@ function renderHealth(){
   const list=$('healthRows');
   if(!list)return;
   list.textContent=Array.from(healthRows.values(),row=>
-    row.name+' × '+row.count+' · max '+row.max+' ms').join('\n') || 'No recent checks';
+    row.name+' × '+row.count+(row.max?' · max '+row.max+' ms':'')).join('\n') || 'No recent checks';
 }
 window.gateHealth=function(phase,result,ms){
   if(window.gateReady!==true || typeof phase!=='string' || !Object.hasOwn(healthPhases,phase) ||
@@ -977,6 +985,9 @@ window.gateHealth=function(phase,result,ms){
   healthRows.set(name,row);
   if($('healthDialog').open)renderHealth();
 };
+// Browser lifecycle signals are not evidence of the cause of a failed request.
+document.addEventListener('visibilitychange',()=>window.gateHealth('visibility',document.hidden?'hidden':'visible',0));
+for(const event of ['offline','online'])window.addEventListener(event,()=>window.gateHealth('connectivity',event,0));
 $('healthBtn').onclick=()=>{
   if(full || gateLocked())return;
   expireHealth();renderHealth();$('healthDialog').showModal();
@@ -991,7 +1002,7 @@ setInterval(()=>{
 function transportFailure(e,signal){
   if(signal?.reason?.name==='TimeoutError'||e?.name==='TimeoutError')return 'timeout';
   if(signal?.aborted||e?.name==='AbortError')return 'aborted';
-  return navigator.onLine===false?'offline':'network';
+  return 'network';
 }
 
 async function fetchJson(path, opts) {
@@ -1004,6 +1015,7 @@ async function fetchJson(path, opts) {
   const timer = read ? setTimeout(() => controller.abort(new DOMException("Deadline","TimeoutError")), 12000) : null;
   let res, text;
   try {
+    if(phase==='photo')window.gateHealth(phase,'started',0);
     res = await fetch(path, read ? { ...opts, signal: controller.signal } : opts);
     text = await res.text();
   } catch (e) {
@@ -2710,14 +2722,16 @@ function makePicker(){
   const picker=document.createElement('input');
   const peer=state.selected,epoch=generation;
   Object.assign(picker,{id:'fileInput',type:'file',hidden:true,multiple:true,accept:full?'':'image/jpeg,image/png'});
+  picker.oncancel=()=>window.gateHealth('picker','cancel',0);
   picker.onchange=()=>{
+    window.gateHealth('picker','change',0);
     const batch=Array.from(picker.files);picker.value='';
     if($('fileInput')===picker)addPhotos(batch,peer,epoch);
   };
   $('composerWrap').append(picker);
   return picker;
 }
-$('attachBtn').onclick=()=>{hideMenu(); makePicker().click()};
+$('attachBtn').onclick=()=>{hideMenu();window.gateHealth('picker','open',0);makePicker().click()};
 function photos(m){
   if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return '';
   return m.photos.slice(0,4).map((id,i)=>{
