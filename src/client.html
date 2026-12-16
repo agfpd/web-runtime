@@ -1422,10 +1422,12 @@ async function loadOlder() {
   }
 }
 
+let clockFormatter;
 function fmtTs(iso) {
   try {
     const d = new Date(iso);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    clockFormatter ||= new Intl.DateTimeFormat([], {hour:'2-digit',minute:'2-digit'});
+    return clockFormatter.format(d);
   } catch { return ''; }
 }
 
@@ -1590,7 +1592,7 @@ function matches(m,p) {
 }
 function repaintAttempt(p) {
   savePending();
-  if (p.peer === state.selected && document.getElementById('log')) renderLog(!followTail);
+  if (p.peer === state.selected && document.getElementById('log')) paintPending(!followTail);
 }
 function reconcilePending(m) {
   if (!m?.chatId || m.dir !== 'out') return false;
@@ -1814,6 +1816,29 @@ $('log').addEventListener('click',e=>{
   }
 });
 
+// The receipt queue is a suffix, never part of chronological turn ordering.
+// An optimistic send or a transport verdict need not replace every message.
+function paintPending(keepScroll,confirmed) {
+  const peer=state.selected, log=$('log');
+  if(!peer || !state.historyLoaded[peer] || !log.querySelector('.msg:not(.pending)')){
+    renderLog(keepScroll);return;
+  }
+  for(const card of log.querySelectorAll(':scope > .pending'))card.remove();
+  const html=(confirmed?renderMessage(confirmed,false):'')+
+    state.pending.filter(p=>p.peer===peer).map(renderPending).join('');
+  log.insertAdjacentHTML('beforeend',html);
+  if(!keepScroll){followTail=true;log.scrollTop=log.scrollHeight}
+}
+function atLedgerEnd(m){
+  const peer=m.peer;
+  const rows=ledgerMessages(peer);
+  // The reference ordering decides ties and hidden history. A new session
+  // divider, turn split or filtered row always uses the complete renderer.
+  const starts=state.sessionStarts[peer]||[];
+  if(starts.length && !rows.some(x=>x!==m && Date.parse(x.ts)>=Math.max(...starts)))return false;
+  const last=ledgerOrder(rows,state.turns[peer]||[]).at(-1);
+  return last?.kind==='msg' && last.ref===m.id;
+}
 function renderLog(keepScroll) {
   const same=chatLog.dataset.peer===state.selected;
   if(same)syncReading();
@@ -2005,7 +2030,10 @@ function appendLive(m) {
   // Полная перерисовка нужна, только когда меняется СТРУКТУРА ленты (сообщение
   // встаёт между ходами / снялся pending). Иначе — дешёвая дозапись в конец.
   const liveT = liveTurn(state.selected);
-  const structural = reconciled || liveT !== null || state.messages.filter(x => x.peer === state.selected).length === 1;
+  if(reconciled && !liveT && atLedgerEnd(m)){
+    paintPending(!nearBottom,m);return;
+  }
+  const structural = state.pending.some(p=>p.peer===m.peer) || reconciled || liveT !== null || state.messages.filter(x => x.peer === state.selected).length === 1;
   if (structural) {
     renderLog(!nearBottom);
     return;
@@ -2690,7 +2718,7 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   if(confirmed&&!full)headers['X-Confirm-Control']=peer+':'+text.slice(1).split(' ')[0]+':'+pending.chatId;
   showSendError('');
   $('input').value='';state.pendingFiles=[];
-  renderChips();autosize();updateSendState();rememberComposer();renderLog();
+  renderChips();autosize();updateSendState();rememberComposer();paintPending(false);
   return submitAttempt(pending,{method:'POST',headers,body});
 }
 $('confirmControl').oncancel=()=>{confirmation=null};
@@ -2928,7 +2956,7 @@ async function transcribe(r){
     if(!pending){
       rememberComposer();recoverDraft(r.peer,message,[],error||'Not sent · keep this draft');return;
     }
-    renderLog();
+    paintPending(false);
     await submitAttempt(pending,{method:'POST',headers:{...ownerHeaders(r.peer),'Content-Type':'application/json'},
       body:JSON.stringify({peer:r.peer,message})});
   }catch{if(recording===r)cancelRecording('Transcription failed · not sent')}
