@@ -1529,7 +1529,8 @@ function renderMessage(m, fresh) {
   }
   const metaBits = [];
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
-  metaBits.push(esc(fmtTs(m.ts)));
+  const confirmed=m.dir==='out' && m.peer===state.selected && m.chatId && Number.isSafeInteger(m.id);
+  metaBits.push(esc(fmtTs(m.ts))+(confirmed?' <span role="img" aria-label="Confirmed by server, not a read receipt" title="Confirmed by server, not a read receipt">✓✓</span>':''));
   if (m.dir === 'in' && m.runtime && m.runtime !== 'web') metaBits.push('via ' + esc(m.runtime));
   if (full && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak" aria-label="speak">' + ICON_SPEAK + '</button>');
   const atts = !full ? photos(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
@@ -1855,19 +1856,26 @@ $('pendingConfirm').onclick=e=>{
   }
 };
 function renderPending(p) {
-  const label={sending:'Sending…',unknown:'Delivery unknown · not resent',rejected:'Not sent',recorded:'Command recorded',delivered:'Sent'}[p.status];
+  const label={sending:'✓ Sending…',unknown:'? Delivery unknown · not resent',rejected:'! Not sent',recorded:'Command recorded',delivered:'✓✓ Server confirmed'}[p.status];
+  const stamp=p.at ? esc(fmtTs(p.at))+' ' : '';
   const button=p.status==='unknown' ? '<span role="status" class="check-result">'+esc(p.checking?'Checking…':p.checkResult||'')+'</span><button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button> '+
       (p.text || p.originalFiles?.length ? '<button type="button" class="copy-send">Copy to draft</button> ' : '')+
       '<button type="button" class="dismiss-send">Dismiss</button>'
     : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
+  const help=p.status==='unknown'?'No confirmation. It may still arrive. Sending again could duplicate it.':p.status==='rejected'?'This attempt was rejected. Edit the draft to make a new attempt.':'';
+  const badge=help?'<button type="button" class="pending-status">'+label+'</button><span hidden class="status-help">'+help+'</span>':label;
   return '<div class="msg out pending '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
-    '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Photo not stored; reselect if needed · ':''):'')+label+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
+    '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Photo not stored; reselect if needed · ':''):'')+stamp+badge+(p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
 }
 $('log').addEventListener('click',e=>{
   const card=e.target.closest('.pending[data-chat-id]');
   if (!card) return;
   const p=state.pending.find(x=>x.peer===state.selected && x.chatId===card.dataset.chatId);
   if (!p) return;
+  if(e.target.closest('.pending-status')){
+    const explanation=card.querySelector('.status-help');
+    explanation.hidden=!explanation.hidden;return;
+  }
   if (e.target.closest('.check-send')) checkAttempt(p);
   if (e.target.closest('.copy-send')) askPending(p,false);
   if (e.target.closest('.dismiss-send')) askPending(p,true);
