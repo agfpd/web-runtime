@@ -1399,8 +1399,26 @@ function renderPeers() {
     .filter(p => !q || p.personality.includes(q) || (p.description || '').toLowerCase().includes(q))
     .sort(peerCompare);
   // Системных в боковой панели нет вовсе — они в шапке (renderSysInd).
-  $('peers').innerHTML = all.filter(p => !isSystemPeer(p) && !isHumanPeer(p)).map(peerRowHtml).join('');
-  for (const el of document.querySelectorAll('#peers .peer')) {
+  // Keep the pointer target through snapshot refreshes. Never retarget a
+  // mounted row to a different peer, even when the list is re-sorted.
+  const list=$('peers');
+  const rows=all.filter(p => !isSystemPeer(p) && !isHumanPeer(p));
+  while(list.children.length>rows.length)list.lastElementChild.remove();
+  for (const [i,p] of rows.entries()) {
+    const old=list.children[i], html=peerRowHtml(p);
+    if(old && old.rowMarkup===html)continue;
+    const template=document.createElement('template');
+    template.innerHTML=html;
+    const el=template.content.firstElementChild;
+    if(old && old.dataset.peer===p.personality){
+      old.className=el.className;
+      old.title=el.title;
+      old.replaceChildren(...el.childNodes);
+      old.rowMarkup=html;
+      continue;
+    }
+    el.rowMarkup=html;
+    if(old)old.replaceWith(el);else list.append(el);
     el.addEventListener('click', () => selectPeer(el.dataset.peer));
     el.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPeer(el.dataset.peer); }
