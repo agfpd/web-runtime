@@ -395,6 +395,8 @@
     display: inline-flex; align-items: center; vertical-align: middle;
   }
   .spk svg { width: 14px; height: 14px; display: block; }
+  .spk::after { content:"Speak · 2,000 chars max"; margin-left:4px; font-size:11px; }
+  .spk:is(.playing,.busy)::after { content:"Stop"; }
   .spk:hover { opacity: 1; }
   .spk.playing { opacity: 1; }
   .spk.busy { opacity: .45; }
@@ -934,7 +936,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
 </dialog>
 <dialog id="fileChoice" aria-label="Attach">
   <button id="pickPhoto">Photo</button><button id="pickOriginal">Original file</button>
-  <p>Original files include metadata. Up to 20 files, 50 MiB total.</p>
+  <p>Original files keep metadata. Up to 20 files, 50 MiB total. Downloads may time out after 3 minutes.</p>
   <button id="cancelPicker">Cancel</button>
 </dialog>
 <dialog id="viewer" aria-label="Photo"><button id="closePhoto">Close</button><img id="viewerPhoto" alt="Your photo"></dialog>
@@ -1600,7 +1602,7 @@ function renderMessage(m, fresh) {
   metaBits.push(esc(fmtTs(m.ts))+(confirmed?' <span role="img" aria-label="Confirmed by server, not a read receipt" title="Confirmed by server, not a read receipt">✓✓</span>':''));
   const compact=!m.topic&&!m.files?.length&&!m.photos?.length&&!m.attachments?.length&&!(feature('tts')&&m.dir==='in');
   if(m.dir==='in'&&m.runtime&&m.runtime!=='web')metaBits[0]+='<span class="sourceText"> · via '+esc(m.runtime)+'</span>';
-  if (feature('tts') && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="speak" aria-label="speak">' + ICON_SPEAK + '</button>');
+  if (feature('tts') && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>');
 
   const atts = !full ? photos(m)+boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
   return '<div class="msg ' + esc(m.dir) + (compact?' compact-time':'') + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '"><span class="mtext md">' +
@@ -3206,12 +3208,17 @@ $('log').addEventListener('click',async e=>{
   if(!f||!/^[a-f0-9]{64}$/.test(f.token))return;
   const ctl=downloadJob=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),210000);
-  button.disabled=true;
+  let failure='Download interrupted · no file saved';
+  const label=button.textContent;
+  button.disabled=true;button.textContent='Downloading…';
   const valid=()=>downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked();
   try{
     const r=await fetch('/api/owner-file/'+encodeURIComponent(peer)+'/'+m.id+'/'+f.index+'/'+f.token,{
       headers:{'X-Session-Family':family,'X-Owner':'1'},redirect:'error',cache:'no-store',signal:ctl.signal
     });
+    if(r.status===408||r.status===504)failure='Download timed out · no file saved';
+    else if(r.status===429)failure='Download busy · try again later';
+    else if(!r.ok)failure='File unavailable · HTTP '+r.status+' · no file saved';
     const length=Number(r.headers.get('Content-Length'));
     if(r.status!==200||r.headers.get('Content-Type')!=='application/octet-stream'||
        !/^attachment;/.test(r.headers.get('Content-Disposition'))||
@@ -3225,8 +3232,8 @@ $('log').addEventListener('click',async e=>{
     a.href=URL.createObjectURL(blob);
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-  }catch{if(valid())showSendError('File unavailable · refresh the chat to check again')}
-  finally{button.disabled=false;clearTimeout(timer);if(downloadJob===ctl)downloadJob=null}
+  }catch{if(valid())showSendError(ctl.signal.aborted?'Download timed out after 210 s · no file saved':failure)}
+  finally{button.disabled=false;button.textContent=label;clearTimeout(timer);if(downloadJob===ctl)downloadJob=null}
 });
 let pickerContext=null;
 function chooseAttachment(original){
@@ -3439,7 +3446,7 @@ function stopSpeech(){
   speech=null;
   job.abort.abort();
   if(job.audio){job.audio.pause();URL.revokeObjectURL(job.audio.src)}
-  job.btn.classList.remove('busy','playing');job.btn.innerHTML=ICON_SPEAK;
+  job.btn.classList.remove('busy','playing');job.btn.innerHTML=ICON_SPEAK;job.btn.setAttribute('aria-label',job.btn.title);
 }
 async function speakMessage(btn,mid) {
   const same=speech?.mid===mid;
@@ -3450,7 +3457,7 @@ async function speakMessage(btn,mid) {
   const job=speech={btn,mid,abort:new AbortController()};
   const valid=()=>speech===job && state.selected===peer && receiptScope===scope &&
     !document.hidden && !gateLocked() && allowed(peer) && feature('tts');
-  btn.classList.add('busy');
+  btn.setAttribute('aria-label','Stop reading');btn.classList.add('busy');
   const timer=setTimeout(()=>job.abort.abort(),60000);
   try {
     const headers={'content-type':'application/json'};
@@ -3613,7 +3620,7 @@ $('log').addEventListener('click', e => {
     return;
   }
   const btn = e.target.closest('.spk');
-  if (feature('tts') && btn) { speakMessage(btn, Number(btn.dataset.mid)); return; }
+  if (feature('tts') && btn && e.isTrusted) { speakMessage(btn, Number(btn.dataset.mid)); return; }
   const more = e.target.closest('.inmore');
   if (more) {
     // Разворот тела конверта. Состояние — в state.turns, не в DOM: patchTurn
