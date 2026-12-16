@@ -13,6 +13,19 @@ function reply(m: ConsoleMessage): boolean {
     (!!m.text.trim() || !!m.attachments?.length)
 }
 
+// Pull only, after the gateway has found a consenting subscriber. Do not
+// render markdown, read attachments, or include topics / diagnostics. This is
+// an excerpt of user-visible text, not a general-purpose secret scrubber.
+function excerpt(m: ConsoleMessage): string | undefined {
+  if (!reply(m) || m.attachments?.length || m.topic === 'delivery-acceptance') return
+  const text = m.text.slice(0, 1024).replace(/\r\n?|[\u2028\u2029]/g, '\n')
+    .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .trim().split('\n', 2).map(line => line.replace(/\s+/gu, ' ').trim()).join('\n').trim()
+  if (!text || /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|(?:mailto|data|file):|(?:^|[\s(])\/|<\/?(?:iap|attachments|message|msg)\b|\[iapeer\b|originalEnvelope|delivery-acceptance)/i.test(text)) return
+  const chars = Array.from(text)
+  return chars.length > 160 ? chars.slice(0, 159).join('') + '…' : text
+}
+
 // A hard kill leaves a filesystem socket behind. Only reclaim the explicitly
 // configured private socket on a positive refusal and unchanged inode. Never
 // unlink on timeout, permission errors, an active listener or a different type.
@@ -62,13 +75,22 @@ export async function startGatePush(path: string | undefined, hub: MessageHub) {
 
   let ready = false
   const encoder = new TextEncoder()
+  const emitted = new WeakMap<ConsoleMessage, number>()
   const listeners = new Set<() => void>()
   const server = Bun.serve({
     unix: path,
     fetch(req) {
-      if (!ready || req.method !== 'GET' || req.url !== 'http://localhost/api/gate-push/events' ||
-          req.headers.get('host') !== 'localhost' || req.headers.has('origin')) {
-        return new Response(null, { status: 404 })
+      const deny = () => new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
+      if (!ready || req.method !== 'GET' || req.headers.get('host') !== 'localhost' || req.headers.has('origin')) return deny()
+      if (req.url !== 'http://localhost/api/gate-push/events') {
+        const match = /^http:\/\/localhost\/api\/gate-push\/preview\/([1-9][0-9]{0,15})$/.exec(req.url)
+        if (!match) return deny()
+        const id = Number(match[1])
+        const m = Number.isSafeInteger(id) && hub.find(id)
+        if (!m || (emitted.get(m) ?? 0) <= performance.now()) return deny()
+        const preview = excerpt(m)
+        if (!preview) return deny()
+        return Response.json({ id, peer: m.peer, preview }, { headers: { 'Cache-Control': 'no-store' } })
       }
       let close: () => void
       const stream = new ReadableStream<Uint8Array>({
@@ -81,7 +103,9 @@ export async function startGatePush(path: string | undefined, hub: MessageHub) {
             } catch { close() }
           }
           const off = hub.subscribe(m => {
-            if (reply(m)) send('event: message\ndata: ' + JSON.stringify({ id: m.id, peer: m.peer }) + '\n\n')
+            if (!reply(m)) return
+            emitted.set(m, performance.now() + 15_000)
+            send('event: message\ndata: ' + JSON.stringify({ id: m.id, peer: m.peer }) + '\n\n')
           })
           const ping = setInterval(() => send(': ping\n\n'), 4000)
           close = () => { clearInterval(ping); off(); listeners.delete(close) }

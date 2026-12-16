@@ -96,3 +96,10 @@ The full console supplies `console-v1`; a compatible gateway pins the client's
 bytes, supplies its authentication adapter and `gate-v1` profile, and must
 enforce all privileges on the server. Only that gateway serves `gate-sw.js`.
 The two origins retain separate login state, workers and push permissions.
+
+Only after per-device opt-in may the gateway request a plain-text excerpt via
+the same private socket (GET /api/gate-push/preview/{id}). Only recently emitted
+replies still in memory qualify (15 seconds, two lines, 160 code points).
+Never proxy or log this response. The gateway must encrypt the preview and
+revalidate its revocable grant against the authenticated browser before display.
+The excerpt can include sensitive reply content; disable it on shared devices.

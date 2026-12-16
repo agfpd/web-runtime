@@ -703,6 +703,9 @@
 @media(max-width:440px){body[data-access=gate] :is(#linkFleet,#sysInd){display:none}}
 @media(max-width:350px){header .title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 #pushDialog {width:min(340px,88vw)}
+#previewOptions label {display:flex;align-items:center;gap:8px;min-height:44px;cursor:pointer}
+#pushPreview {width:20px;height:20px;flex:none}
+#previewWarning,#previewStatus {font-size:14px;color:var(--secondary-label);margin:4px 0 12px}
 #pushEnable {background:var(--accent);color:white}
   .slash-item { width:100%; color:var(--label); background:none; text-align:left; border:none; font:inherit }
   .open-photo { background:none; border:none; color:inherit; cursor:zoom-in; max-width:100%; padding:0; }
@@ -787,6 +790,12 @@ body:not([data-access=gate]) #lab-logout {display:none!important}
   <strong id="pushTitle">Notifications</strong>
   <p id="pushDescription"></p>
   <p id="pushState" role="status"></p>
+  <div id="previewOptions" hidden>
+    <label><input type="checkbox" id="pushPreview" disabled aria-describedby="previewWarning"> Show message preview</label>
+    <p id="previewWarning">The agent’s name and the beginning of the reply may appear on your lock screen.</p>
+    <p id="previewStatus" role="status"></p>
+    <button type="button" id="previewRevoke" hidden>Turn off preview permission</button>
+  </div>
   <button type="button" id="pushEnable" hidden>Enable</button>
   <button type="button" id="pushDisable" hidden>Disable</button>
   <button type="button" id="pushClose" autofocus>Close</button>
@@ -3387,10 +3396,93 @@ function subscriptionData(sub){
   const {endpoint,keys}=sub.toJSON();
   return {endpoint,keys};
 }
+function previewCapable(){
+  return !full && state.meta?.gatePreview===1;
+}
+async function localEndpoint(reg){
+  const sub=await reg?.pushManager.getSubscription();
+  if(!sub?.endpoint)return null;
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
+  return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
+}
+// Check the *active* worker, not the file that register() just downloaded.
+function workerReady(reg){
+  const worker=reg?.active;
+  if(!worker || (worker.state && worker.state!=='activated'))return Promise.resolve(false);
+  return new Promise(resolve=>{
+    const channel=new MessageChannel();
+    const done=ok=>{
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(ok && worker===reg.active);
+    };
+    const timer=setTimeout(()=>done(false),1200);
+    channel.port1.onmessage=e=>done(e.data?.version===2);
+    try{worker.postMessage({type:'gate-worker-version'},[channel.port2])}
+    catch{done(false)}
+  });
+}
+function previewControls(body){
+  if(!previewCapable() || !body.enabled || typeof body.preview!=='boolean' ||
+     !/^[a-f0-9]{32}$/.test(body.subscriptionId) || !/^[a-f0-9]{64}$/.test(body.endpointHash))return;
+  const box=$('pushPreview');
+  $('previewOptions').hidden=false;
+  $('previewRevoke').hidden=!body.preview;
+  $('previewStatus').textContent=body.preview?'Permission saved · device not verified':'Preview off';
+}
+async function changePreview(e){
+  const box=$('pushPreview'), info=pushInfo;
+  const revoke=e.currentTarget===$('previewRevoke');
+  const enable=!revoke && box.checked;
+  const old=info?.settings;
+  box.checked=old?.preview===true && $('previewRevoke').hidden;
+  if(!e.isTrusted || pushBusy || !previewCapable() || !old || old.preview===enable ||
+     !$('pushDialog').open || e.currentTarget.disabled || e.currentTarget.hidden || document.hidden || document.body.style.visibility==='hidden')return;
+  pushBusy=true;
+  box.disabled=true;
+  $('pushDisable').disabled=true;
+  const epoch=++pushEpoch;
+  const current=()=>epoch===pushEpoch && !!$('pushPreview');
+  $('previewRevoke').disabled=true;
+  $('previewStatus').textContent='Saving…';
+  let sent=false;
+  try{
+    const data={subscriptionId:old.subscriptionId,preview:enable};
+    if(enable){
+      const hash=await localEndpoint(info.reg);
+      if(!hash || hash!==old.endpointHash || !await workerReady(info.reg))throw Error();
+      if(!current() || !$('pushDialog').open || document.hidden || Notification.permission!=='granted')throw Error();
+      data.endpointHash=hash;
+      data.worker=2;
+    }
+    sent=true;
+    if(!await pushPost('preview',data))throw Error();
+    if(!current())return;
+    pushBusy=false;
+    await readPush();
+  }catch{
+    if(current()){
+      box.indeterminate=sent;
+      $('previewStatus').textContent=sent?'Change not confirmed · reopen to check':'Device or worker changed · reopen to check';
+    }
+  }finally{
+    pushBusy=false;
+    if($('pushDisable'))$('pushDisable').disabled=false;
+  }
+}
+$('previewRevoke').addEventListener('click',changePreview);
+$('pushPreview').addEventListener('click',changePreview);
+
 async function readPush(resync=false){
   if(pushBusy)return;
   const epoch=++pushEpoch;
   pushInfo=null;
+  $('previewOptions').hidden=true;
+  $('previewRevoke').hidden=true;
+  $('previewRevoke').disabled=false;
+  $('pushPreview').indeterminate=false;
+  $('pushPreview').checked=false;
+  $('pushPreview').disabled=true;
   pushStatus('Checking notifications…');
   const current=()=>epoch===pushEpoch && !!$('pushBtn');
   let timeout;
@@ -3400,7 +3492,8 @@ async function readPush(resync=false){
     if(status!==200 || typeof body?.key!=='string' || !body.key ||
        (!full && typeof body.enabled!=='boolean'))throw Error();
     const serverOn=!full && body.enabled;
-    pushInfo={serverOn};
+    pushInfo={serverOn,settings:body};
+    previewControls(body);
     if(!full && body.ready!==true){
       pushStatus('Reply channel unavailable',false,false,serverOn);return;
     }
@@ -3417,7 +3510,7 @@ async function readPush(resync=false){
     if(!current())return;
     const sub=await reg.pushManager.getSubscription();
     if(!current())return;
-    pushInfo={reg,sub,key:body.key,serverOn};
+    pushInfo={reg,sub,key:body.key,serverOn,settings:body};
     const permission=Notification.permission;
     if(permission==='denied'){
       pushStatus('Notifications blocked in device settings',false,false,serverOn||!!sub);return;
@@ -3429,6 +3522,16 @@ async function readPush(resync=false){
     }
     const on=!!sub && permission==='granted' && (full||serverOn);
     pushStatus(on?'Notifications on':serverOn?'Reconnect this device':'Notifications off',on,!on,on||serverOn||!!sub);
+    if(on && !$('previewOptions').hidden){
+      const matches=await localEndpoint(reg)===body.endpointHash;
+      const active=matches && await workerReady(reg);
+      if(!current())return;
+      $('pushPreview').disabled=!active;
+      $('pushPreview').checked=active && body.preview;
+      $('previewRevoke').hidden=active || !body.preview;
+      $('previewStatus').textContent=active?(body.preview?'Preview on':'Preview off'):
+        (body.preview?'Permission saved · ':'')+(matches?'Updating notifications · reopen to check':'Subscription changed · reconnect this device');
+    }
   }catch{
     if(current())pushStatus('Notifications unavailable · reopen to check',false,false,!!pushInfo?.serverOn);
   }finally{clearTimeout(timeout)}
@@ -3439,6 +3542,7 @@ async function changePush(e,enable){
   const info=pushInfo, epoch=++pushEpoch;
   const current=()=>epoch===pushEpoch && !!$('pushBtn');
   pushBusy=true;
+  $('previewOptions').hidden=true;
   pushStatus(enable?'Enabling…':'Disabling…');
   try{
     if(enable){
@@ -3454,7 +3558,10 @@ async function changePush(e,enable){
       if(!current())return;
       info.sub=sub;
       if(!await pushPost('enable',subscriptionData(sub)))throw Error();
-      if(current())pushStatus('Notifications on',true);
+      if(current() && previewCapable()){
+        pushBusy=false;
+        await readPush();
+      }else if(current())pushStatus('Notifications on',true);
     }else{
       if(full&&!info.sub)throw Error();
       if(!await pushPost('disable',full?{endpoint:info.sub.endpoint}:{}))throw Error();
@@ -3479,7 +3586,7 @@ function initPush(){
 $('pushBtn').onclick=e=>{
   if(!e.isTrusted || $('pushDialog').open)return;
   $('pushDescription').textContent=full?'Replies, notices and approvals on this device.':
-    'Replies only. No names or message text. Signing out stops new notifications.';
+    'Replies only. Signing out stops new notifications.';
   $('pushDialog').showModal();
   readPush();
 };
