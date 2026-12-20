@@ -184,7 +184,8 @@
     display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer;
     min-height: 44px;
   }
-  .peer:hover { background: var(--bg3); }
+  @media (hover:hover) and (pointer:fine) { .peer:hover { background: var(--bg3); } }
+  .peer[data-held] { background: var(--bg3); }
   .peer.sel { background: var(--bg3); box-shadow: inset 3px 0 0 var(--accent); }
   /* Кружки — часть строки статуса, а не колонка слева: фиксированной ширины больше
      нет, они прижаты к «last active» и с ним же выровнены по базовой линии текста. */
@@ -196,8 +197,8 @@
   .rdot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--rt); flex: none; }
   .rdot.r-live { background: var(--rt); }
   .rdot.r-asleep { background: transparent; }
-  .rdot.r-stopped { position:relative;width:12px;height:12px;border-width:1.5px;background:transparent; }
-  .rdot.r-stopped::before,.rdot.r-stopped::after {content:'';position:absolute;left:50%;top:50%;width:7px;height:1.5px;border-radius:1px;background:var(--rt);transform:translate(-50%,-50%) rotate(45deg)}
+  .rdot.r-stopped { position:relative;background:transparent; }
+  .rdot.r-stopped::before,.rdot.r-stopped::after {content:'';position:absolute;left:50%;top:50%;width:6px;height:1.3px;border-radius:1px;background:var(--rt);transform:translate(-50%,-50%) rotate(45deg)}
   .rdot.r-stopped::after {transform:translate(-50%,-50%) rotate(-45deg); }
   #legend {
     padding: 7px 12px; border-top: 1px solid var(--separator); color: var(--tertiary-label);
@@ -905,7 +906,16 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #legend {padding:6px 4px;line-height:16px;background:color-mix(in srgb,var(--label) 6%,var(--bg));color:var(--secondary-label);font-size:13px}
   #legend>.lrow {justify-content:safe center;gap:4px clamp(6px,3vw,12px);flex-wrap:nowrap;overflow:auto;scrollbar-width:none}
   #legend>.lrow2 {margin-top:4px}
-  #legend>.lrow>span {flex:none}
+  #legend>.lrow>span {flex:none;flex-wrap:nowrap}
+  @supports (grid-template-columns:subgrid) {
+    #legend:has(>.lrow:first-child>span:nth-child(3):last-child) {
+      display:grid;grid-template-columns:repeat(3,max-content);column-gap:10px;
+      justify-content:safe center;overflow-x:auto;scrollbar-width:none
+    }
+    #legend:has(>.lrow:first-child>span:nth-child(3):last-child)>.lrow {
+      display:grid;grid-column:1/-1;grid-template-columns:subgrid;column-gap:inherit;overflow:visible
+    }
+  }
   #healthBtn {background:color-mix(in srgb,var(--label) 6%,var(--bg));font-weight:600}
   #emptySearch:not([hidden]) {flex:1}
   #peers:empty:has(+ #emptySearch:not([hidden])) {display:none}
@@ -956,6 +966,7 @@ body[inert] #refreshSpinner,#refreshSpinner[hidden],body:has(dialog[open]) #refr
       background:var(--glass);border:1px solid var(--edge);box-shadow:var(--glint);
       -webkit-backdrop-filter:var(--lens);backdrop-filter:var(--lens)
     }
+    #legend {box-shadow:none}
     #composer #cmdBtn {background:color-mix(in srgb,#1267dc 92%,transparent);border:1px solid #ffffff40;box-shadow:var(--glint)}
     #composer #input::placeholder {opacity:1;color:color-mix(in srgb,var(--label) 74%,var(--bg))}
     #settings {background:color-mix(in srgb,var(--bg2) 73%,transparent);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
@@ -967,9 +978,8 @@ body[inert] #refreshSpinner,#refreshSpinner[hidden],body:has(dialog[open]) #refr
     @media(min-height:290px){
       html:not(.short) #log {
         top:0;bottom:0;
-        /* Backdrop support alone does not imply a composited blur in WebKit.
-           Filter only the two covered strips, never the readable center. */
-        filter:url(#edgeGlass);
+        /* Keep the scroll surface unfiltered. Only the small overlaid
+           controls sample the backdrop, never the history itself. */
         padding-block:calc(var(--head-h) + 6px) calc(var(--comp-h) + 10px);
         scroll-padding-block:calc(var(--head-h) + 6px) calc(var(--comp-h) + 10px)
       }
@@ -990,15 +1000,15 @@ body[inert] #refreshSpinner,#refreshSpinner[hidden],body:has(dialog[open]) #refr
       }
       html:not(.short) #chatHeader::before,html:not(.short) #composerWrap::after{
         content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
-        background:color-mix(in srgb,var(--bg) 32%,transparent);
+        background:color-mix(in srgb,var(--bg) 72%,transparent);
         -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
         mask-image:linear-gradient(black calc(100% - 5px),transparent)
       }
       html:not(.short) #composerWrap::after {mask-image:linear-gradient(transparent,black 3px)}
 
       html:not(.short) #sidebar:has(#fleetLoad[hidden]):not(:has(#pendingWarning:not([hidden]))) #peers {
-        mask-image:linear-gradient(transparent,var(--depth-list) 40px,black 48px,black calc(100% - 42px),var(--depth-list) calc(100% - 37px),transparent);
-        margin-block:-48px -42px;padding-block:48px 42px;scroll-padding-block:48px 42px
+        mask-image:linear-gradient(transparent,var(--depth-list) 40px,black 48px);
+        margin-top:-48px;padding-top:48px;scroll-padding-top:48px
       }
     }
   }
@@ -1069,15 +1079,6 @@ body[inert] #refreshSpinner,#refreshSpinner[hidden],body:has(dialog[open]) #refr
       </div>
       <div id="warnList"></div>
     </div>
-    <svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
-      <defs><filter id="edgeGlass" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
-        <feGaussianBlur in="SourceGraphic" stdDeviation="10" result="soft"/>
-        <feFlood id="readingBand" flood-color="black" y="0" height="0" result="band"/>
-        <feComposite in="SourceGraphic" in2="band" operator="in" result="sharp"/>
-        <feComposite in="soft" in2="band" operator="out" result="edges"/>
-        <feMerge><feMergeNode in="edges"/><feMergeNode in="sharp"/></feMerge>
-      </filter></defs>
-    </svg>
     <button id="latest" hidden aria-label="Jump to latest message">↓</button><div id="log" role="region" aria-label="Chat history"><div id="empty">select a peer to chat</div></div>
     <div id="dropOverlay">drop files to attach</div>
     <div id="speechNotice" hidden><span id="speechStatus" role="status"></span><button id="speechRetry" hidden>Слушать</button><button id="speechClose" aria-label="Закрыть">✕</button></div>
@@ -1692,6 +1693,21 @@ function renderRuntimeRows() {
   ).join('');
 }
 
+// Touch hover may outlive navigation in WebKit. Bind feedback to a
+// particular pressed node, not the row index or a visited peer.
+let heldRow=null;
+function releaseRow(){
+  if(heldRow)delete heldRow.dataset.held;
+  heldRow=null;
+}
+$('peers').addEventListener('pointerdown',e=>{
+  releaseRow();
+  if(e.isPrimary && e.button===0)heldRow=e.target.closest('.peer');
+  if(heldRow)heldRow.dataset.held='';
+});
+for(const event of ['pointerup','pointercancel','lostpointercapture','pagehide','blur'])
+  window.addEventListener(event,releaseRow,true);
+document.addEventListener('visibilitychange',releaseRow);
 function renderPeers() {
   const total=Object.values(state.unread).reduce((a,b)=>a+b,0);
   $('unreadTotal').textContent=total>99?'99+':total||'';
@@ -1726,6 +1742,7 @@ function renderPeers() {
     el.addEventListener('click', e => {
       if(e.detail&&e.clientY&&e.clientY>0&&
          (e.clientY<$('filterWrap').getBoundingClientRect().bottom||e.clientY>$('legend').getBoundingClientRect().top))return;
+      releaseRow();
       selectPeer(el.dataset.peer);
     });
     el.addEventListener('keydown', e => {
@@ -4530,12 +4547,10 @@ chatEl.addEventListener('drop', e => {
 if (window.ResizeObserver) {
   const ro = new ResizeObserver(() => {
     if (!chatEl.clientHeight) return;
-    if(!$('readingBand'))return;
+    if(!$('chatHeader')||!$('composerWrap'))return;
     const h=$('chatHeader').offsetHeight,c=$('composerWrap').offsetHeight;
     chatEl.style.setProperty('--head-h',h+'px');
     chatEl.style.setProperty('--comp-h',c+'px');
-    $('readingBand').setAttribute('y',h);
-    $('readingBand').setAttribute('height',Math.max(0,chatEl.clientHeight-h-c));
     preserveReading();
   });
   ro.observe(chatEl);

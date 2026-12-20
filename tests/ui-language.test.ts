@@ -126,6 +126,13 @@ describe('панель — один масштаб', () => {
   test('нет переопределений размера кружка под конкретное место', () => {
     // `#legend .rdot { width: … }` — ровно так и разъезжается «один размер».
     expect(/#legend\s+\.rdot\s*\{[^}]*width:/.test(css())).toBe(false)
+    expect(/\.rdot\.r-\w+\s*\{[^}]*(?<![-\w])(?:width|height):/.test(css())).toBe(false)
+  })
+
+  test('история не проходит через фильтр всей поверхности скролла', () => {
+    for (const rule of css().matchAll(/#log\s*\{([^}]*)\}/g)) {
+      for (const prop of rule[1].matchAll(/\bfilter:\s*([^;}]+)/g)) expect(prop[1].trim()).toBe('none')
+    }
   })
 
   test('мелкий шрифт панели — один: статус пира = легенда', () => {
