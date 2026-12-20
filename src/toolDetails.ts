@@ -2,7 +2,7 @@ import {fields,restricted,publicText,correspondence} from './visibility.ts'
 import {createHmac, randomBytes} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname, join} from 'node:path'
-import {historyFilePath, type StoredTurn, type StoredToolStep} from './history.ts'
+import {liveCommitments,historyFilePath, type StoredTurn, type StoredToolStep} from './history.ts'
 import type {ActivityEvent} from './activity.ts'
 import type {ConsoleServerOptions} from './server.ts'
 import {primary,supported,type Target} from './primary.ts'
@@ -51,7 +51,9 @@ export class ToolDetails{
     return ()=>this.listeners.delete(fn)
   }
   private id(peer:string,turn:string,index:string,s:StoredToolStep){
-    return createHmac('sha256',this.key).update(JSON.stringify([peer,turn,index,s])).digest('hex').slice(0,32)
+    const live=liveCommitments.get(s)
+    const key=live?[peer,turn,'invocation',live,s.tool,s.sourceHash]:[peer,turn,index,s]
+    return createHmac('sha256',this.key).update(JSON.stringify(key)).digest('hex').slice(0,32)
   }
   private project(s:StoredToolStep,peer:string,turn:string,index:string){
     const {input,output,label}=s
@@ -82,7 +84,8 @@ export class ToolDetails{
   }
   private find(opts:ConsoleServerOptions,peer:string,turn:string,id:string):Target|undefined{
     // Read the original record only. No second history, no transcript or file API.
-    const row=opts.turns?.getTurn?.(peer,turn)??opts.turns?.query({peer,limit:500}).find(t=>t.peer===peer&&t.id===turn)
+    const row=opts.turns?.getTurn?.(peer,turn)??opts.activity?.detailTurn?.(peer,turn)??
+      (!opts.turns?.getTurn?opts.turns?.query({peer,limit:500}).find(t=>t.peer===peer&&t.id===turn):undefined)
     const h=row?.steps.find((s,i)=>s.kind!=='text'&&s.kind!=='inbound'&&this.id(peer,turn,'h'+i,s)===id)
     if(row&&h&&h.kind!=='text'&&h.kind!=='inbound'){
       const sequence=row.steps.filter((s):s is StoredToolStep=>s.kind!=='text'&&s.kind!=='inbound')
@@ -143,6 +146,7 @@ export class ToolDetails{
       const target=this.find(opts,peer,turnId,detailId)
       if(!target||!eligible(target.step))return reply(404)
       const {step}=target
+      if(step.ambiguousCall)return reply(200,{peer,turnId,detailId,revision,tool:step.tool,unavailable:'ambiguous'})
       const lower=['bash','read','edit','write','grep','glob'].includes(step.tool)
       const native=supported(target.runtime,step.tool)
       // Legacy exact records already have the paired data. Do not rescan
@@ -152,7 +156,7 @@ export class ToolDetails{
         const result=await primary(this.env,peer,target,null,req.signal)
         if(!this.current().enabled||revision!==this.revision||req.signal.aborted)return reply(409)
         const fresh=this.find(opts,peer,turnId,detailId)
-        if(!fresh||!eligible(fresh.step)||fresh.runtime!==target.runtime)return reply(404)
+        if(!fresh||fresh.step.ambiguousCall||!eligible(fresh.step)||fresh.runtime!==target.runtime)return reply(404)
         // For an in-flight invocation, the producer has not written a
         // result yet. Reveal only the bound request; never join by time.
         const partial=step.input!==undefined&&(step.inputTruncated||step.outputTruncated||

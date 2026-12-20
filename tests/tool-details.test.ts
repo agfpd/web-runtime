@@ -86,3 +86,58 @@ test('history and live allow message bodies, not wrappers, raw labels, private p
     expect(body).toContain('accepted')
   }
 })
+
+test('exact live card survives 400-event eviction and handoff; similar calls cannot substitute',async()=>{
+  const {ActivityEngine}=await import('../src/activity.ts')
+  const root=mkdtempSync(join(tmpdir(),'live-identity-'))
+  const env={IAPEER_ROOT:root,HOME:root}
+  const activity=new ActivityEngine({env})
+  try{
+    const mode=new ToolDetails(env)
+    const turns=new TurnStore(join(root,'turns.jsonl'))
+    const opts:ConsoleServerOptions={env,turns,activity,hub:new MessageHub(),port:0,owner:'sample',send:async()=>({ok:true})}
+    const watcher={turnActive:true,turnStartedAt:10,peer:'echo',runtime:'codex',turnRing:[],turnSteps:[],turnByCall:new Map(),subscribers:new Set(),steps:0,seq:0}
+    // Drive actual ingest/emit without timers, sockets or a host transcript.
+    const engine=activity as any
+    engine.watchers.set('echo',watcher)
+    const ingest=(event:object)=>engine.ingest(watcher,event)
+    const headers={'content-type':'application/json','x-owner':'1','sec-fetch-site':'same-origin',origin:'http://localhost',host:'localhost','x-iapeer-peer':'echo'}
+    const post=(value:unknown,change=false)=>{
+      const body=JSON.stringify(value)
+      return mode.handle(new Request('http://localhost/',{method:'POST',headers:{...headers,'content-length':String(body.length)},body}),opts,change)
+    }
+    const initial=await (await mode.handle(new Request('http://localhost/'),opts,true)).json() as any
+    const on=await (await post({...initial,enabled:true},true)).json() as any
+    const call={kind:'tool',tool:'exec',input:'text(42)',at:10}
+    ingest({...call,callId:'first'})
+    const id=(mode.event(activity.detailEvents('echo')[0]!) as any).detailId
+    const query={peer:'echo',turnId:'echo:10',revision:on.revision,detailId:id}
+    const verify=async()=>{
+      const r=await post(query)
+      expect(r.status).toBe(200)
+      expect(await r.json()).toMatchObject({input:'text(42)',output:'FIRST',detailId:id})
+    }
+    ingest({kind:'tool-result',callId:'first',output:'FIRST'})
+    await verify()
+    for(let i=0;i<211;i++){
+      ingest({...call,callId:'other'+i})
+      ingest({kind:'tool-result',callId:'other'+i,output:'OTHER'})
+    }
+    expect(activity.detailEvents('echo')).toHaveLength(400)
+    await verify()
+    const record={id:'echo:10',peer:'echo',runtime:'codex',startedAt:10,endedAt:20,durationMs:10,afterId:0,tokens:null,steps:watcher.turnSteps}
+    turns.append(record)
+    watcher.turnStartedAt=30;watcher.turnRing=[];watcher.turnSteps=[];watcher.turnByCall=new Map()
+    ingest({...call,callId:'first'})
+    await verify()
+    expect((await post({...query,turnId:'echo:30'})).status).toBe(404)
+    expect(JSON.stringify(mode.history(record))).not.toContain('FIRST')
+    const key=(mode.event(activity.detailEvents('echo')[0]!) as any).detailId
+    ingest({...call,callId:'first'})
+    ingest({kind:'tool-result',callId:'first',output:'WRONG'})
+    const conflict=await post({...query,turnId:'echo:30',detailId:key})
+    expect(await conflict.json()).toMatchObject({unavailable:'ambiguous'})
+    await post({...on,enabled:false},true)
+    expect((await post(query)).status).toBe(409)
+  }finally{activity.stop();rmSync(root,{recursive:true,force:true})}
+})

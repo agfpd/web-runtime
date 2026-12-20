@@ -44,7 +44,7 @@ type Harness = {
 function freshClient(): Harness {
   const harness = [
     'const state = { turns: {}, pending: [], messages: [], selected: null };',
-    'let turnSeq = 0;',
+    'let turnSeq = 0, disclosure = null;',
     'const patchTurn = () => {}; const renderLog = () => {};',
     extract('turnsFor'),
     extract('liveTurn'),

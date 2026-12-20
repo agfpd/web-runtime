@@ -35,7 +35,7 @@ import { activeAssessment, assessmentId, AssessmentTrace, type ActiveAssessment 
 import { NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { extractIapEnvelopes, parseIapEnvelope, type IapEnvelope } from './envelope.ts'
-import { isOwnConsoleEnvelope } from './history.ts'
+import { isOwnConsoleEnvelope, liveCommitments } from './history.ts'
 import { isSessionTransitionCommand } from './sessionTransitionGesture.ts'
 import {
   OPENCODE_RUNTIME,
@@ -1526,6 +1526,12 @@ export class ActivityEngine {
   }
 
   /** Read-only snapshot for an authorized disclosure. Never activate a watcher. */
+  detailTurn(peer:string,id:string) {
+    const w=this.watchers.get(peer)
+    if (!w?.turnActive || id!==peer+':'+w.turnStartedAt) return
+    return {runtime:w.runtime,steps:w.turnSteps}
+  }
+
   detailEvents(peer: string): readonly ActivityEvent[] {
     return this.watchers.get(peer)?.turnRing ?? []
   }
@@ -1648,7 +1654,7 @@ export class ActivityEngine {
 
   /** Накопить событие в собираемый ход (шаги/тела/токены) — общий путь для живого
    *  тика и для добора шагов при подключении посреди хода. */
-  private absorbStep(watcher: Watcher, raw: RawEvent): void {
+  private absorbStep(watcher: Watcher, raw: RawEvent): StoredToolStep | undefined {
     // Реплика агента — часть хода наравне с тулами и встаёт на СВОЁ место в
     // последовательности. В счётчик «N steps» не идёт: шаги — это действия.
     if (raw.kind === 'text') {
@@ -1681,7 +1687,12 @@ export class ActivityEngine {
       }
       watcher.steps++
       watcher.turnSteps.push(step)
-      if (raw.callId) watcher.turnByCall.set(raw.callId, step)
+      if (raw.callId) {
+        const prior = watcher.turnByCall.get(raw.callId)
+        if (prior) prior.ambiguousCall = step.ambiguousCall = true
+        watcher.turnByCall.set(raw.callId, step)
+      }
+      return step
     }
     if (raw.kind === 'inbound-step') {
       const { kind: _k, boundary: _b, at, ...inb } = raw
@@ -1690,6 +1701,7 @@ export class ActivityEngine {
     if (raw.kind === 'tool-result' && raw.callId) {
       const step = watcher.turnByCall.get(raw.callId)
       if (step) {
+        if (step.output !== undefined) step.ambiguousCall = true
         step.output = raw.output ?? ''
         if (raw.outputTruncated) step.outputTruncated = true
         if (raw.isError) step.isError = true
@@ -1774,8 +1786,8 @@ export class ActivityEngine {
       this.emit(watcher, { kind: 'inbound-step', ...(at !== undefined ? { at } : {}), ...inb })
       return
     }
-    this.absorbStep(watcher, raw)
-    this.emit(watcher, raw)
+    const step = this.absorbStep(watcher, raw)
+    this.emit(watcher, raw, step)
   }
 
   /** ПЕРЕПРИВЯЗКА посреди хода: появился более свежий транскрипт (свежая сессия
@@ -1832,7 +1844,7 @@ export class ActivityEngine {
     this.emit(watcher, { kind: 'inbound', ...inbound })
   }
 
-  private emit(watcher: Watcher, e: DistributiveOmit<ActivityEvent, 'ts' | 'seq' | 'peer' | 'turnId'>): void {
+  private emit(watcher: Watcher, e: DistributiveOmit<ActivityEvent, 'ts' | 'seq' | 'peer' | 'turnId'>, step?: StoredToolStep): void {
     const event = {
       ...e,
       peer: watcher.peer,
@@ -1842,6 +1854,13 @@ export class ActivityEngine {
       // записанный ход — ОДНА сущность, клиент дедуплицирует оба пути одним ключом.
       turnId: `${watcher.peer}:${watcher.turnStartedAt}`,
     } as ActivityEvent
+    // Bind the emitted event and exactly its own accumulator before callbacks.
+    // Never recover an invocation by proximity, tool name or a recycled call id.
+    if (step && event.kind==='tool') {
+      const commitment=createHash('sha256').update(JSON.stringify(event)).digest('hex')
+      liveCommitments.set(step,commitment)
+      liveCommitments.set(event,commitment)
+    }
     watcher.turnRing.push(event)
     if (watcher.turnRing.length > TURN_RING_CAP) watcher.turnRing.splice(0, watcher.turnRing.length - TURN_RING_CAP)
     for (const fn of watcher.subscribers) {

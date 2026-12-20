@@ -164,6 +164,8 @@ export class HistoryStore {
 export interface StoredToolStep {
   /** Private primary-event commitment. Never projected to either client. */
   sourceHash?: string
+  /** Multiple requests or results shared one call id. Never guess a pairing. */
+  ambiguousCall?: true
   kind?: 'tool'
   /** ИСТИННОЕ время шага (мс) из строки транскрипта. Лента строится по времени:
    *  «вся история последовательна» — инвариант владельца. Отсутствует у записей до
@@ -268,6 +270,10 @@ export const TURN_BODIES_BUDGET = Number(process.env.WEB_RUNTIME_TURN_BODIES_BUD
 export const TURNS_ROTATE_BYTES = 64 * 1024 * 1024
 export const TURNS_MEMORY_MAX = 2000
 
+// Exact live invocation commitment. Process-local like the disclosure key;
+// no persistence, no public field, no copy of the original request.
+export const liveCommitments = new WeakMap<object,string>()
+
 /** Ужать ход до бюджета: тела режем с САМЫХ СТАРЫХ шагов — свежие интереснее. */
 export function trimTurnBodies(turn: StoredTurn, budget = TURN_BODIES_BUDGET): StoredTurn {
   const size = (s: StoredStep): number =>
@@ -275,7 +281,12 @@ export function trimTurnBodies(turn: StoredTurn, budget = TURN_BODIES_BUDGET): S
   let total = 0
   for (const s of turn.steps) total += size(s)
   if (total <= budget) return turn
-  const steps: StoredStep[] = turn.steps.map(s => ({ ...s }))
+  const steps: StoredStep[] = turn.steps.map(s => {
+    const copy = { ...s }
+    const ref = liveCommitments.get(s)
+    if (ref) liveCommitments.set(copy,ref)
+    return copy
+  })
   for (const s of steps) {
     if (total <= budget) break
     // Реплики агента и mid-turn конверты не режем: они малы (тело конверта ≤16КБ
