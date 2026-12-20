@@ -899,10 +899,94 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   .peer .badge {min-width:20px;text-align:center;padding:0 6px;line-height:19px}
   .peer .glyphs {margin-right:5px;vertical-align:2px}
   #emptySearch {padding:30px;text-align:center;color:var(--secondary-label)}
+/* Keep status out of the layout and out of the hit-test path. */
+#refreshSpinner {
+  position:fixed;z-index:20;pointer-events:none;
+  top:calc(var(--pan) + env(safe-area-inset-top,0px) + 17px);left:calc(50% - 8px);
+  width:16px;height:16px;border:2px solid #80808052;border-top-color:currentColor;
+  border-radius:50%;animation:refresh .8s linear infinite
+}
+@keyframes refresh { to {transform:rotate(1turn)} }
+body[inert] #refreshSpinner,#refreshSpinner[hidden],body:has(dialog[open]) #refreshSpinner {display:none}
+@media (prefers-reduced-motion:reduce){#refreshSpinner{animation:none}}
+#accessStatus:empty {display:none}
+@media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
+  body.chatting #refreshSpinner {left:auto;right:calc(env(safe-area-inset-right,0px) + 18vw)}
+  body:not(.chatting) #refreshSpinner {left:max(167px,calc(50% - 8px))}
+  html.short #refreshSpinner {top:calc(var(--pan) + 10px)}
+  #settingsOpen {height:44px;width:44px}
+  #filterWrap,#legend {z-index:1;flex:none}
+  #legend {border-radius:22px;margin:0 9px 5px;color:color-mix(in srgb,var(--label) 80%,var(--bg))}
+  #filter::placeholder {color:color-mix(in srgb,var(--label) 69%,var(--bg));opacity:1}
+  #filterWrap .ficon {color:color-mix(in srgb,var(--label) 69%,var(--bg))}
+  #filterWrap {height:44px}
+  #legend>.lrow {gap:4px clamp(4px,2.5vw,11px)}
+  #legend .rdot.mono {--rt:currentColor}
+  #settings section>button:not([hidden]),#fleetDetails {border:1px solid color-mix(in srgb,var(--label) 12%,transparent)}
+  @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+    body {
+      --glass:color-mix(in srgb,color-mix(in srgb,var(--label) 14%,var(--bg)) 68%,transparent);
+      --edge:color-mix(in srgb,var(--label) 13%,transparent);
+      --lens:saturate(175%) blur(15px);
+      --depth:#0003;--depth-list:#0004;
+      --glint:inset 0 1px 1px #ffffff52,inset 0 -1px 1px #ffffff18,0 1px 4px #00000010
+    }
+    #back,#chatPeer,#latest,#composer .iconbtn:not(#cmdBtn),#composer #input,
+    #filterWrap,#settingsOpen,#legend {
+      background:var(--glass);border:1px solid var(--edge);box-shadow:var(--glint);
+      -webkit-backdrop-filter:var(--lens);backdrop-filter:var(--lens)
+    }
+    #composer #cmdBtn {background:color-mix(in srgb,#1267dc 92%,transparent);border:1px solid #ffffff40;box-shadow:var(--glint)}
+    #composer #input::placeholder {opacity:1;color:color-mix(in srgb,var(--label) 74%,var(--bg))}
+    #settings {background:color-mix(in srgb,var(--bg2) 73%,transparent);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+    #settings section>button:not(#settingsClose):not([hidden]),#fleetDetails {background:color-mix(in srgb,var(--bg) 77%,transparent);box-shadow:var(--glint)}
+    #settings::backdrop {background:transparent}
+    @media(prefers-reduced-transparency:no-preference){
+      body {--depth:#0008;--depth-list:#000a}
+    }
+    @media(min-height:290px){
+      html:not(.short) #log {
+        top:0;bottom:0;
+        /* Headless WebKit can report backdrop support but paint no blur.
+           Attenuate only the covered edges, never the reading area. */
+        mask-image:linear-gradient(transparent,var(--depth) calc(var(--head-h) - 6px),black calc(var(--head-h) + 4px),black calc(100% - var(--comp-h) - 4px),var(--depth) calc(100% - var(--comp-h) + 8px),transparent);
+        padding-block:calc(var(--head-h) + 6px) calc(var(--comp-h) + 10px);
+        scroll-padding-block:calc(var(--head-h) + 6px) calc(var(--comp-h) + 10px)
+      }
+      html:not(.short) #chatHeader {pointer-events:auto}
+      html:not(.short) #composerWrap::before {
+        top:0;background:linear-gradient(transparent,var(--bg) 130%)
+      }
+      html:not(.short) :is(#sendError,#chips:not(:empty),#limits:not(:empty),#peerWarn.on) {
+        background:var(--bg);border-radius:12px
+      }
+      html:not(.short) #chatHeader::before,html:not(.short) #composerWrap::after{
+        content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
+        -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+        mask-image:linear-gradient(black 45%,transparent)
+      }
+      html:not(.short) #composerWrap::after {mask-image:linear-gradient(transparent,black 55%)}
+      html:not(.short) #sidebar:has(#fleetLoad[hidden]):not(:has(#pendingWarning:not([hidden]))) #peers {
+        mask-image:linear-gradient(transparent,var(--depth-list) 49px,black 61px,black calc(100% - 54px),var(--depth-list) calc(100% - 44px),transparent);
+        margin-block:-61px -54px;padding-block:61px 54px;scroll-padding-block:61px 54px
+      }
+    }
+  }
+  @media(prefers-reduced-transparency:reduce){
+    body {--lens:none;--glass:var(--bg3)}
+    html:not(.short) #log {top:var(--head-h);bottom:var(--comp-h);padding-block:6px 10px;scroll-padding-block:6px 10px;mask-image:none}
+    html:not(.short) #sidebar:has(#fleetLoad[hidden]):not(:has(#pendingWarning:not([hidden]))) #peers {margin-block:0;padding-block:0;scroll-padding-block:0;mask-image:none}
+    html:not(.short) #chatHeader::before,html:not(.short) #composerWrap::after {display:none}
+    #settings {background:var(--bg2);backdrop-filter:none;-webkit-backdrop-filter:none}
+    #settings section>button:not(#settingsClose):not([hidden]),#fleetDetails {background:var(--bg)}
+    #composer #cmdBtn {background:#1267dc}
+  }
+}
 </style>
 </head>
 <body>
-<div id="accessStatus" role="status">Checking access…</div>
+<div id="refreshSpinner" role="status" aria-label="Обновление" hidden></div>
+<div id="accessStatus" role="status"></div>
 <header class="bar">
   <span class="title">iapeer console</span>
   <button id="settingsOpen" type="button" aria-label="Настройки"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4.2l2 3.5-1.9 1.9v4.8l1.9 1.9-2 3.5-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.5 1.9-1.9V9.6L3 7.7l2-3.5 2.4 1.3 2-.9Z"/><circle cx="12" cy="12" r="3.6"/></svg></button>
@@ -939,7 +1023,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
     </div>
     <div id="approvals"></div>
     <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="Поиск" autocomplete="off"></div>
-    <div id="fleetLoad" role="status">Loading peers…</div>
+    <div id="fleetLoad" role="status" hidden></div>
     <div id="pendingWarning" role="alert" hidden>Some pending messages could not be recovered or cleared. Check history before sending.</div>
     <div id="peers"></div><div id="emptySearch" hidden>Ничего не найдено</div>
     <div id="legend"></div>
@@ -950,7 +1034,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
       <div id="peerPill" class="bar">
         <button id="back" title="Back to chats and settings" aria-label="Back to chats and settings"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12L15 20" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="unreadTotal"></span></button>
         <span id="peerAvatar"></span>
-        <span id="chatPeer" data-link="Connecting…">—</span>
+        <span id="chatPeer" data-link="Agent">—</span>
         <span id="peerWarn" title=""></span><span id="limits"></span>
       </div>
       <div id="warnList"></div>
@@ -1021,7 +1105,7 @@ const state = {
   peers: [],                    // fleet snapshot rows
   messages: [],                 // ConsoleMessage[] sorted by id
   msgIds: new Set(),
-  previews:new Map(),
+  previews:new Map(),refreshChat:on=>refreshing('chat',on),
   selected: null,               // personality
   unread: Object.create(null),
   filter: '',
@@ -1284,16 +1368,39 @@ async function loadMeta(body,valid) {
 
 // ── fleet panel ──────────────────────────────────────────────────────────────
 let snapshotGeneration = 0;
+// One delayed signal for bootstrap, the selected chat and interrupted streams.
+// The access overlay owns the locked page; no chat data is needed for a hint.
+const waiting=new Set();
+let refreshDelay=0;
+function refreshing(key,on){
+  if(on)waiting.add(key);else waiting.delete(key);
+  const indicator=$('refreshSpinner');
+  if(!indicator)return;
+  if(!waiting.size){
+    clearTimeout(refreshDelay);refreshDelay=0;
+    indicator.hidden=true;
+  }else if(!refreshDelay&&indicator.hidden){
+    refreshDelay=setTimeout(()=>{
+      refreshDelay=0;
+      if(waiting.size)indicator.hidden=false;
+    },350);
+  }
+}
+window.addEventListener('offline',()=>refreshing('network',true));
+window.addEventListener('online',()=>refreshing('network',false));
 async function loadSnapshot() {
   if(!receiptScope)return;
+  if(!state.peers.length)refreshing('fleet',true);
   const generation = ++snapshotGeneration;
   const banner = $('fleetLoad');
   const { status, body } = await fetchJson('/api/fleet/snapshot');
   if (generation !== snapshotGeneration) return;
+  refreshing('fleet',false);
   if (status !== 200 || !body || !Array.isArray(body.peers)) {
+    if(gateLocked())return;
     banner.hidden = false;
     banner.innerHTML = '<button type="button">Fleet unavailable · retry</button>';
-    banner.firstChild.onclick = () => { banner.textContent = 'Retrying…'; loadSnapshot(); };
+    banner.firstChild.onclick = () => { banner.hidden = true; loadSnapshot(); };
     resetPanel();
     $('daemonLabel').textContent = 'daemon unreachable';
     return;
@@ -1581,7 +1688,11 @@ function renderPeers() {
     mountAvatar(el.firstElementChild,p.personality);
     el.rowMarkup=html;
     if(old)old.replaceWith(el);else list.append(el);
-    el.addEventListener('click', () => selectPeer(el.dataset.peer));
+    el.addEventListener('click', e => {
+      if(e.detail&&e.clientY&&e.clientY>0&&
+         (e.clientY<$('filterWrap').getBoundingClientRect().bottom||e.clientY>$('legend').getBoundingClientRect().top))return;
+      selectPeer(el.dataset.peer);
+    });
     el.addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPeer(el.dataset.peer); }
     });
@@ -1643,6 +1754,7 @@ async function loadRecent() {
 async function loadPeerHistory(peer) {
   if (state.historyLoading[peer]) return;
   state.historyLoading[peer] = true;
+  if(state.selected===peer)state.refreshChat?.(true);
   state.historyLoadError[peer] = false;
   try {
   // Never use unscoped prefetch to infer the visible session boundary.
@@ -1675,6 +1787,7 @@ async function loadPeerHistory(peer) {
     state.historyLoadError[peer] = true;
   } finally {
     state.historyLoading[peer] = false;
+    if(state.selected===peer)state.refreshChat?.(false);
     if (state.selected === peer) renderLog();
   }
 }
@@ -2272,13 +2385,14 @@ function renderLog(keepScroll) {
   else {chatLog.dataset.peer=state.selected||'';readingAnchor=null;followTail=true;$('latest').hidden=true}
   const log = $('log');
   const sel = state.selected;
+  refreshing('chat',!!sel&&!!state.historyLoading[sel]&&!state.historyLoadError[sel]);
   if (!sel) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
   // Пока границы сессии не знаем — не рисуем ничего: иначе на миг протекло бы
   // раннее из общего префетча (ровно та утечка, что чиним). Запрос локальный, мс.
   if (!state.historyLoaded[sel]) {
     log.innerHTML = state.historyLoadError[sel]
       ? '<button id="retryHistory">could not load history · retry</button>'
-      : '<div class="sysnote">loading…</div>';
+      : '';
     log.insertAdjacentHTML('beforeend',state.pending.filter(p=>p.peer===sel).map(renderPending).join(''));
     const retry = document.getElementById('retryHistory');
     if (retry) retry.addEventListener('click', () => { loadPeerHistory(sel); renderLog(true); });
@@ -2292,7 +2406,7 @@ function renderLog(keepScroll) {
   const hiddenByCutoff = all.length - rows.length;
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
-  const older = state.historyLoading[sel]?'<span class="sysnote" role="status">Loading actions…</span>':
+  const older = state.historyLoading[sel]?'':
     state.historyLoadError[sel]?'<button id="retryActions">Actions unavailable · retry</button>': ((!state.showAll[sel] && hiddenByCutoff > 0) || hasOlderHistory(sel))
     ? '<button id="older">' + (state.historyError[sel] ? 'could not load earlier history · retry' : 'show earlier') + '</button>' : '';
   // Лента = сообщения И блоки ходов в одной хронологии (правка владельца п.4):
@@ -3772,7 +3886,6 @@ window.addEventListener('gate-suspend',suspend);
 window.addEventListener('gate-resume',()=>{
   if (full || gateLocked() || !receiptScope) return;
   backgroundAt=0;
-  loadSnapshot();
   loadNotices();
   scheduleViewport();
   checkPending();
@@ -3885,6 +3998,7 @@ function connectStream() {
   if (gateLocked()) return;
   if (esStream) { try { esStream.close(); } catch {} esStream = null; }
   const after = state.lastMsgId > 0 ? '?after=' + state.lastMsgId : '';
+  refreshing('dotStream',true);
   const es = new EventSource('/api/stream' + after);
   esStream = es;
   lastStreamEventAt = Date.now();
@@ -3894,7 +4008,7 @@ function connectStream() {
     state.streamEpoch++;
     if(state.selected)recoverChat(state.selected);
     setLink('dotStream', 'linkStream', 'chat stream', 'on'); lastStreamEventAt = Date.now(); };
-  es.onerror = () => setLink('dotStream', 'linkStream', 'chat stream', 'off');
+  es.onerror = () => {if(es===esStream)setLink('dotStream','linkStream','chat stream','off')};
   es.addEventListener('hb', () => { lastStreamEventAt = Date.now(); });
   es.addEventListener('message', ev => {
     lastStreamEventAt = Date.now();
@@ -3925,7 +4039,7 @@ setInterval(() => {
 // красный — только по onerror (реальный обрыв). Красный до подключения сообщал
 // «нет связи» без доказательства отказа (приёмка Бориса 18.10).
 function setLink(dotId, linkId, label, st) {
-  if(dotId==='dotStream')$('chatPeer').dataset.link=st==='on'?'Agent':st==='conn'?'Connecting…':'Disconnected';
+  if(dotId==='dotStream'||dotId==='dotFleet')refreshing(dotId,st!=='on');
   const d = $(dotId);
   d.classList.toggle('conn', st === 'conn');
   d.classList.toggle('on', st === 'on');
@@ -3936,9 +4050,10 @@ let fleetStream;
 function connectFleetEvents() {
   if (gateLocked()) return;
   fleetStream?.close();
+  refreshing('dotFleet',true);
   const es = fleetStream = new EventSource('/api/fleet/events');
-  es.onopen = () => { setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
-  es.onerror = () => setLink('dotFleet', 'linkFleet', 'fleet events', 'off');
+  es.onopen = () => { if(es!==fleetStream)return;setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
+  es.onerror = () => {if(es===fleetStream)setLink('dotFleet','linkFleet','fleet events','off')};
   es.onmessage = () => scheduleSnapshotRefetch();
   for (const kind of ['turn-started','turn-ended','wake','supervise','stopped','started','delivery','attach','attach-end',
                       'hosted-deliver','session-exit','topic-note','ephemeral-drain']) {
@@ -3980,7 +4095,7 @@ $('log').addEventListener('click', e => {
     const top = toggle.getBoundingClientRect().top;
     patchTurn(t);
     const next = $('log').querySelector('.turn[data-block="' + block.dataset.block + '"] .script-toggle');
-    if (next) $('log').scrollTop += next.getBoundingClientRect().top - top;
+    if (next) $('log').scrollTop += Math.round(next.getBoundingClientRect().top - top);
     return;
   }
   const btn = e.target.closest('.spk');
@@ -4147,7 +4262,7 @@ function preserveReading(){
   if(!chatLog.clientHeight || !state.selected)return;
   if(press && !press.cancel && press.peer===state.selected && press.target.isConnected){
     if(Math.abs(chatLog.scrollTop-press.top)<=1){
-      chatLog.scrollTop+=press.target.getBoundingClientRect().top-press.y;
+      chatLog.scrollTop+=Math.round(press.target.getBoundingClientRect().top-press.y);
       press.top=chatLog.scrollTop;
       notePosition();return;
     }
@@ -4159,7 +4274,9 @@ function preserveReading(){
     const {attr,id,offset}=readingAnchor;
     const field=attr==='chatId'?'chat-id':attr;
     const node=chatLog.querySelector('[data-'+field+'="'+CSS.escape(id)+'"]');
-    if(node)chatLog.scrollTop+=node.getBoundingClientRect().top-chatLog.getBoundingClientRect().top-offset;
+    // WebKit truncates fractional assignments. Repeated restore/patch
+    // cycles otherwise drift up a pixel on every negative fractional delta.
+    if(node)chatLog.scrollTop+=Math.round(node.getBoundingClientRect().top-chatLog.getBoundingClientRect().top-offset);
   }
   notePosition();
 }
@@ -4837,8 +4954,9 @@ async function bootstrap(){
   const job=bootJob=new AbortController();
   const banner=$('accessStatus');
   const valid=()=>!job.signal.aborted&&cold()&&!gateLocked();
-  banner.textContent='Checking access…';
-  let reason='Invalid response';
+  refreshing('profile',true);
+  banner.replaceChildren();
+  let signIn=false;
   try{
     for(let round=0;round<2;round++){
       const ctl=new AbortController(), abort=()=>ctl.abort();
@@ -4849,11 +4967,11 @@ async function bootstrap(){
         res=await fetch('/api/meta',{cache:'no-store',redirect:'error',signal:ctl.signal});
         if(res.status===200)body=await res.json();
       }catch(e){
-        reason=e.name==='SyntaxError'?'Invalid response':healthLabel(transportFailure(e,ctl.signal));
+        window.gateHealth?.('access',transportFailure(e,ctl.signal),0);
       }finally{clearTimeout(timer);job.signal.removeEventListener('abort',abort)}
       if(!valid())return;
       if(body){
-        reason='Invalid profile or changed session';
+
         if(!await loadMeta(body,valid))break;
         scheduleViewport();
         loadSnapshot();
@@ -4865,20 +4983,21 @@ async function bootstrap(){
         connectFleetEvents();connectActivitySummary();connectStream();loadRecent();
         return;
       }
-      if(res&&res.status!==200)reason=healthLabel(res.status);
+      if(res&&res.status!==200){signIn=res.status===401||res.status===403;window.gateHealth?.('access',res.status,0)}
       if(round||res&&![408,502,503,504].includes(res.status))break;
-      banner.textContent='Loading profile · retrying…';
+
       await new Promise(resolve=>setTimeout(resolve,250));
       if(!valid())return;
     }
-  }catch{reason='Profile setup interrupted'}
+  }catch{window.gateHealth?.('access','invalid',0)}
   finally{
+    refreshing('profile',false);
     bootJob=null;
     if(cold()&&!gateLocked()){
       const retry=document.createElement('button');
       retry.textContent='Try again';
       retry.onclick=()=>{resumeUsed=false;void bootstrap()};
-      banner.replaceChildren('Profile unavailable · '+reason+' ',retry);
+      banner.replaceChildren(signIn?'Sign in again. ':'Cannot open the console. ',retry);
       if(pendingResume&&!resumeUsed)queueMicrotask(bootResume);
     }
     pendingResume=false;
