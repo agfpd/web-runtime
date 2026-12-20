@@ -50,15 +50,15 @@ function markupStrings(html: string): string[] {
   return out
 }
 
-describe('UI консоли англоязычен — оба способа задать строку', () => {
-  test('строковые литералы в <script> — без кириллицы', () => {
+describe('UI — русский список и настройки от 21.12; остальное на английском', () => {
+  test('локализация времени и превью', () => {
     const bad = scriptLiterals(clientHtml()).filter(s => CYRILLIC.test(s))
-    expect(bad).toEqual([])
+    expect([...new Set(bad)]).toEqual([' с',' мин',' ч','сейчас',' назад','вчера','Работает','Вложение','Вы: '])
   })
 
-  test('текст и атрибуты РАЗМЕТКИ — без кириллицы (тут и жила «скрыть все»)', () => {
+  test('список и настройки: согласованные подписи', () => {
     const bad = markupStrings(clientHtml()).filter(s => CYRILLIC.test(s))
-    expect(bad).toEqual([])
+    expect([...new Set(bad)]).toEqual(['‹ Назад','Настройки','Выйти','Состояние флота','Ничего не найдено','Тема','Уведомления','Режим истории','Поиск'])
   })
 
   test('тексты пуш-баннеров — тоже наш текст на экране владельца', () => {
@@ -112,7 +112,7 @@ describe('панель — один масштаб', () => {
   test('кружок ровно одного размера во всём интерфейсе', () => {
     const sizes = circleSizes()
     expect(sizes.length).toBeGreaterThan(0)
-    expect([...new Set(sizes)]).toEqual(['8px']) // было ['7px','8px','9px']
+    expect([...new Set(sizes)]).toEqual(['10px']) // было ['7px','8px','9px']
   })
 
   test('нет переопределений размера кружка под конкретное место', () => {

@@ -158,7 +158,7 @@
   /* Шрифт как раньше, но в новых (узких) границах — правка владельца. */
   header .title { font-weight: 600; font-size: 15px; }
   header .meta { color: var(--secondary-label); font-size: 12px; margin-left: auto; display: flex; gap: 11px; align-items: center; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--stopped); vertical-align: middle; margin-right: 4px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--stopped); vertical-align: middle; margin-right: 4px; }
   .dot.on { background: var(--live); }
   /* Связь ещё устанавливается: доказательства отказа нет — не красный (0.22.3). */
   .dot.conn { background: var(--asleep); opacity: .6; }
@@ -194,7 +194,7 @@
   /* ОДИН размер кружка на весь интерфейс. Было три (7px в шапке, 8px в легенде,
      9px у пира) — глаз владельца поймал рассинхрон, которого в коде «не видно»:
      каждое место по отдельности выглядит осмысленно. Замер mrbrowser это и показал. */
-  .rdot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--rt); flex: none; }
+  .rdot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--rt); flex: none; }
   .rdot.r-live { background: var(--rt); }
   .rdot.r-asleep { background: transparent; }
   /* ◐ booting (ядро 0.4.136, docs/15): супервизор поднят, ready-gate ещё не пройден —
@@ -450,7 +450,7 @@
     display: flex; align-items: center; gap: 8px; padding: 8px 12px;
     cursor: pointer; font-size: 12.5px; color: var(--label); user-select: none; min-height: 36px;
   }
-  #ntc-head .ntc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--stopped); flex: none; }
+  #ntc-head .ntc-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--stopped); flex: none; }
   #ntc-head .ntc-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ntc-head .chev { color: var(--tertiary-label); font-size: 11px; transition: transform .15s ease-out; }
   #notices.open #ntc-head .chev { transform: rotate(180deg); }
@@ -547,7 +547,7 @@
   .turn:not(.collapsed) .script-toggle[aria-expanded="false"] ~ .tlist > .script-detail { display: none; }
   .turn .tlist { margin-left: 3px; border-left: 1px solid var(--separator); padding-left: 12px; }
   .turn.live .thead .pulse {
-    display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none;
+    display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: none;
   }
   @media (prefers-reduced-motion: no-preference) {
     .turn.live .thead .pulse { animation: pulse 1.2s ease-in-out infinite; }
@@ -818,7 +818,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #composer .iconbtn,#composer #input {background:color-mix(in srgb,var(--label) 14%,var(--bg));border:2px solid transparent;background-clip:padding-box;box-shadow:inset 0 1px 1px #ffffff45}
   #composer #input {padding:9px 12px;min-height:44px;line-height:22px}
   #composer #cmdBtn {order:-1;flex:0 0 95px;width:95px;font-size:0;background:#3478ef;background-clip:padding-box;box-shadow:inset 0 0 0 3px #292929,inset 0 2px 3px #fff5}
-  #composer #cmdBtn:after {content:'☰  Menu';font:600 15px/20px system-ui}
+  #composer #cmdBtn:after {content:'☰  Меню';font:600 15px/20px system-ui}
   #composer #attachBtn svg:first-child {display:none}
   #composer #attachBtn svg.clipIcon {display:block;width:24px;height:24px}
   #composer #micBtn {order:3}
@@ -827,6 +827,8 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #composer #sendBtn:disabled {background:transparent}
   #composer #sendBtn:disabled svg {width:19px;height:19px}
   #composer #micBtn svg {height:26px;width:26px}
+  #composer:has(#input:focus,#input:not(:placeholder-shown)) #cmdBtn {width:44px;flex-basis:44px}
+  #composer:has(#input:focus,#input:not(:placeholder-shown)) #cmdBtn:after {content:'☰';font-size:18px}
   @media (max-width:375px) {
     #composer #cmdBtn {width:44px;flex-basis:44px}
     #composer #cmdBtn:after {content:'☰';font-size:18px}
@@ -839,23 +841,95 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
 }
 .bound-file,#fileChoice button {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
 #fileChoice {max-width:min(90vw,340px)}
+  /* Chat directory and in-app settings */
+  body > header.bar { justify-content:space-between;padding:calc(7px + env(safe-area-inset-top)) 14px 0;border:0;background:var(--bg) }
+  header.bar .title {font-size:22px;font-weight:700;letter-spacing:-.45px}
+  #fleetDetails {margin-top:3px;background:var(--bg);border-radius:14px;padding:0 18px}
+  #fleetDetails summary {line-height:56px;cursor:pointer}
+  #fleetDetails .meta,#runtimeRows > div {display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:14px;padding:6px 0}
+  #fleetDetails #sysInd {flex-wrap:wrap}
+  #fleetDetails #linkFleet,#settings footer span {display:inline}
+  #runtimeRows small {color:var(--secondary-label)}
+  #sidebar {background:var(--bg)}
+  body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle):not(.boot)) #settingsOpen {box-shadow:inset 0 0 0 2px var(--stopped)}
+  #settingsOpen {color:var(--accent);background:var(--bg2);border:1px solid var(--chip-bg);border-radius:50%;width:41px;height:41px;display:grid;place-items:center;cursor:pointer}
+  #settings {width:100%;height:var(--visible);max-width:none;max-height:none;border:0;border-radius:0;padding:calc(8px + env(safe-area-inset-top)) 16px calc(20px + var(--safe-b))}
+  #settings section {max-width:500px;margin:auto}
+  #settings h2 {font-size:17px;text-align:center;line-height:44px;margin:0 0 24px}
+  #settingsClose {float:left;margin-right:-100%;color:var(--tint);padding:0 8px;background:none;min-height:44px}
+  #settings section > button:not(#settingsClose):not([hidden]) {width:100%;min-height:56px;display:flex;align-items:center;justify-content:space-between;background:var(--bg);border-radius:14px;margin-bottom:3px;padding:0 18px;color:var(--tint);font:inherit}
+  #settings button[data-label]:before {content:attr(data-label);color:var(--label)}
+  #settings .themebtn svg {width:21px;height:21px}
+  #settings section > #lab-logout {color:var(--stopped);margin-top:24px;justify-content:center}
+  #settings footer {margin:18px;color:var(--secondary-label);font-size:13px}
+  #filterWrap {position:relative;margin:11px 14px 6px;border-radius:24px;background:color-mix(in srgb,var(--label) 6%,var(--bg));min-height:41px}
+  #filterWrap:has(:placeholder-shown:not(:focus)) .ficon {position:absolute;left:calc(50% - 39px);pointer-events:none}
+  #filter:placeholder-shown:not(:focus) {text-align:center;padding-left:25px}
+  #filterWrap .ficon {color:var(--secondary-label)}
+  #filterWrap .ficon svg {width:18px;height:18px}
+  #filter::placeholder {color:var(--secondary-label)}
+  #peers {background:var(--bg)}
+  #peers .peer {gap:11px;padding:0 14px}
+  .portrait {display:grid;place-items:center;flex:none;border-radius:50%;width:55px;height:55px;color:white;font:600 23px system-ui;background:linear-gradient(155deg,hsl(var(--h) 82% 68%),hsl(calc(var(--h) + 22) 74% 49%))}
+  .peer .col {border-bottom:1px solid var(--separator)}
+  .peer .headline {display:flex;align-items:center;gap:6px;line-height:21px}
+  .peer .headline .name {font-size:16px;font-weight:600;letter-spacing:-.25px}
+  .peer time {margin-left:auto;color:var(--secondary-label);white-space:nowrap;font-size:13px}
+  .peer .preview {align-self:flex-start;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;color:var(--secondary-label);font-size:14px;line-height:17px;white-space:normal}
+  .peer .preview.act {color:var(--tint);display:flex;gap:4px}
+  .peer .actionName {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .peer .duration {white-space:nowrap;flex:none}
+  .peer .status .rdot {flex:none}
+  .peer .status {display:flex;align-items:center;gap:6px;min-width:0;color:var(--secondary-label);font-size:13px;line-height:18px}
+  .peer .body {display:flex;align-items:center;gap:6px}
+  .peer .lines {flex:1;min-width:0}
+  .peer .col {padding:7px 0 9px}
+  .peer .preview {min-height:18px;line-height:18px;-webkit-line-clamp:1}
+  .peer .portrait,#peerAvatar {position:relative;overflow:hidden}
+  .portrait img,#peerAvatar img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  #peers {flex:1 0 110px;overflow-y:auto;overscroll-behavior:contain}
+  #legend {padding:12px 6px 1px;background:color-mix(in srgb,var(--label) 6%,var(--bg));color:var(--secondary-label);font-size:13px}
+  #legend>.lrow {justify-content:center;gap:6px 14px}
+  #legend>.lrow2 {margin-top:10px}
+  #healthBtn {background:color-mix(in srgb,var(--label) 6%,var(--bg));font-weight:600}
+  #emptySearch:not([hidden]) {flex:1}
+  #peers:empty:has(+ #emptySearch:not([hidden])) {display:none}
+  #limits {font:500 12px/16px system-ui;color:var(--secondary-label);text-align:center;grid-column:1/-1;pointer-events:none}
+  #limits:empty {display:none}
+  @media(max-height:480px){#legend {padding-block:4px}#legend>.lrow2{margin-top:2px}}
+  .peer .badge {min-width:20px;text-align:center;padding:0 6px;line-height:19px}
+  .peer .glyphs {margin-right:5px;vertical-align:2px}
+  #emptySearch {padding:30px;text-align:center;color:var(--secondary-label)}
 </style>
 </head>
 <body>
 <div id="accessStatus" role="status">Checking access…</div>
 <header class="bar">
   <span class="title">iapeer console</span>
+  <button id="settingsOpen" type="button" aria-label="Настройки"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4.2l2 3.5-1.9 1.9v4.8l1.9 1.9-2 3.5-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.5 1.9-1.9V9.6L3 7.7l2-3.5 2.4 1.3 2-.9Z"/><circle cx="12" cy="12" r="3.6"/></svg></button>
+</header>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <section>
+    <button type="button" id="settingsClose">‹ Назад</button>
+    <h2 id="settingsTitle">Настройки</h2>
+    <button id="themeBtn" class="iconbtn themebtn" data-label="Тема" title="theme" aria-label="theme"></button>
+    <button id="pushBtn" class="iconbtn themebtn" data-label="Уведомления" title="notifications" aria-label="notifications" hidden></button>
+    <button id="detailBtn" type="button" data-label="Режим истории" hidden>Standard</button>
+    <button type="button" id="lab-logout">Выйти</button>
+    <details id="fleetDetails">
+      <summary>Состояние флота</summary>
   <span class="meta">
-    <button type="button" id="lab-logout">Sign out</button>
-    <button id="pushBtn" class="iconbtn themebtn" title="notifications" aria-label="notifications" hidden></button>
-    <button id="detailBtn" type="button" hidden>Standard</button><button id="themeBtn" class="iconbtn themebtn" title="theme" aria-label="theme"></button>
-    <span id="ownerLabel"></span>
     <span id="linkStream" title="chat stream — connecting…"><span class="dot conn" id="dotStream"></span>chat</span>
     <span id="linkFleet" title="fleet events — connecting…"><span class="dot conn" id="dotFleet"></span>fleet</span>
     <span id="sysInd"></span>
-    <span id="daemonLabel"></span>
   </span>
-</header>
+
+      <div id="runtimeRows"></div>
+
+    </details>
+    <footer><span id="ownerLabel"></span> <span id="daemonLabel"></span></footer>
+  </section>
+</dialog>
 <main>
   <div id="sidebar">
     <div id="notices">
@@ -864,12 +938,13 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
       <div id="ntc-actions"><button id="ntc-clear">dismiss all</button></div>
     </div>
     <div id="approvals"></div>
-    <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="search" autocomplete="off"></div>
+    <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="Поиск" autocomplete="off"></div>
     <div id="fleetLoad" role="status">Loading peers…</div>
     <div id="pendingWarning" role="alert" hidden>Some pending messages could not be recovered or cleared. Check history before sending.</div>
-    <div id="peers"></div>
+    <div id="peers"></div><div id="emptySearch" hidden>Ничего не найдено</div>
     <div id="legend"></div>
     <button id="healthBtn" type="button">Connection details</button>
+
   </div>
   <div id="chat">
     <div id="chatHeader">
@@ -877,7 +952,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
         <button id="back" title="Back to chats and settings" aria-label="Back to chats and settings"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12L15 20" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="unreadTotal"></span></button>
         <span id="peerAvatar"></span>
         <span id="chatPeer" data-link="Connecting…">—</span>
-        <span id="peerWarn" title=""></span>
+        <span id="peerWarn" title=""></span><span id="limits"></span>
       </div>
       <div id="warnList"></div>
     </div>
@@ -947,6 +1022,7 @@ const state = {
   peers: [],                    // fleet snapshot rows
   messages: [],                 // ConsoleMessage[] sorted by id
   msgIds: new Set(),
+  previews:new Map(),rememberPreview,
   selected: null,               // personality
   unread: Object.create(null),
   filter: '',
@@ -1219,6 +1295,7 @@ async function loadSnapshot() {
     banner.hidden = false;
     banner.innerHTML = '<button type="button">Fleet unavailable · retry</button>';
     banner.firstChild.onclick = () => { banner.textContent = 'Retrying…'; loadSnapshot(); };
+    resetPanel();
     $('daemonLabel').textContent = 'daemon unreachable';
     return;
   }
@@ -1361,7 +1438,7 @@ function renderSysInd() {
       '<span class="dot' + (live ? ' on' : booting ? ' boot' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
   }).join('');
   for (const b of $('sysInd').querySelectorAll('.sysind')) {
-    b.addEventListener('click', () => selectPeer(b.dataset.peer));
+    b.addEventListener('click', () => { $('settings').close(); selectPeer(b.dataset.peer); });
   }
 }
 
@@ -1370,28 +1447,81 @@ function warnMark(p) {
   return w.length ? '<span class="pwarn" title="' + esc(w.join('\n')) + '">⚠</span>' : '';
 }
 
-function peerRowHtml(p) {
-  const glyphs = (p.runtimes || []).map(glyphFor).join('');
-  const unread = state.unread[p.personality] || 0;
-  const s = state.activitySummary[p.personality];
-  let sub;
-  if (s && s.busy) {
-    sub = '<span class="act">▸ ' + esc(s.tool || 'working') + (s.label ? ': ' + esc(s.label) : '') +
-      (s.since ? ' · ' + fmtDur(Date.now() - new Date(s.since).getTime()) : '') + '</span>';
-  } else if (typeof p.last_active_ms === 'number' && p.last_active_ms > 0) {
-    sub = '<span class="last">last active ' + fmtAgo(p.last_active_ms) +
-      (p.last_active_runtime ? ' · ' + esc(p.last_active_runtime) : '') + '</span>';
-  } else {
-    sub = '<span class="last">—</span>';
+function elapsed(ms) {
+  const sec=Math.max(1,Math.floor(ms/1000));
+  return sec<60?sec+' с':sec<3600?Math.floor(sec/60)+' мин':Math.floor(sec/3600)+' ч';
+}
+function chatStamp(ms) {
+  if (!ms || !Number.isFinite(ms)) return '';
+  const age=Date.now()-ms;
+  if(age<60000)return 'сейчас';
+  if(age<86400000)return elapsed(age)+' назад';
+  const d=new Date(ms), today=new Date();
+  today.setHours(0,0,0,0);
+  today.setDate(today.getDate()-1);
+  if(ms>=today.getTime())return 'вчера';
+  today.setDate(today.getDate()-5);
+  return d.toLocaleDateString('ru-RU',ms>=today.getTime()?{weekday:'short'}:{day:'2-digit',month:'2-digit'});
+}
+
+// Only scoped session rows and live deliveries. Never the global replay seed,
+// drafts, tool history, old pages or an additional per-peer history request.
+function rememberPreview(peer,rows) {
+  let latest=state.previews.get(peer);
+  for(const m of rows){
+    if(m.peer!==peer||m.kind||!['in','out'].includes(m.dir)||!Number.isSafeInteger(m.id))continue;
+    if(!latest||m.id>latest.id)latest=m;
   }
-  // Кружки рантаймов стоят ПЕРЕД статусом, в одной строке с ним (правка владельца):
-  // они и есть часть статуса пира, а не отдельная колонка слева от имени.
-  return '<div role="button" tabindex="0" class="peer' + (state.selected === p.personality ? ' sel' : '') + '" data-peer="' + esc(p.personality) + '" title="' + esc(p.description || p.personality) + '">' +
-    '<span class="col"><span class="name">' + esc(p.personality) + '</span>' + warnMark(p) + '<br>' +
-    '<span class="subrow"><span class="glyphs">' + glyphs + '</span>' + sub + '</span></span>' +
-    (state.pending.some(x=>x.peer===p.personality)?'<span class="badge">Pending</span>':'')+
-    (unread ? '<span class="badge">' + unread + '</span>' : '') +
-    '</div>';
+  if(latest&&Date.parse(latest.ts)>=(state.cutoff[peer]??0))state.previews.set(peer,latest);
+  else state.previews.delete(peer);
+  if(state.historyLoading[peer]||state.selected===peer)renderPeers();
+}
+
+function mountAvatar(container,id) {
+  const img=document.createElement('img');
+  img.alt='';img.loading='lazy';img.style.opacity='0';
+  img.onload=()=>{img.style.opacity='1'};
+  img.onerror=()=>img.remove();
+  img.src='/api/avatar/'+encodeURIComponent(id);
+  container.append(img);
+}
+
+function peerRowHtml(p,m) {
+  const id=p.personality, s=state.activitySummary[id];
+  const glyphs=(p.runtimes||[]).map(glyphFor).join('');
+  const unread=state.unread[id]||0;
+  const initials=id.split('-').filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase();
+  let hue=0;
+  for(const c of id) hue=(hue*31+c.charCodeAt(0))%360;
+  const active=p.last_active_ms>0 ? p.last_active_ms : 0;
+  let preview='';
+  if (s?.busy) {
+    const start=Date.parse(s.since);
+    const name=['exec_command','shell'].includes(s.tool)?'Shell':s.tool||'Работает';
+    preview='<span class="actionName">▸ '+esc(name+(s.label?': '+s.label:''))+'</span>'+
+      (start?'<span class="duration">· '+elapsed(Date.now()-start)+'</span>':'');
+  } else if (m) {
+    const text=(m.text||'').slice(0,300).trim() || (m.files?.length||m.photos?.length||m.attachments?.length?'Вложение':'');
+    preview=esc(text && (m.dir==='out'?'Вы: ':'')+text);
+  }
+  const runtime=s?.busy?s.runtime:p.last_active_runtime;
+  const title=[p.description||id,active?'last active '+fmtAgo(active)+' '+(p.last_active_runtime||''):''].filter(Boolean).join(' · ');
+  return '<div role="button" tabindex="0" class="peer'+(state.selected===id?' sel':'')+'" data-peer="'+esc(id)+'" title="'+esc(title)+'">'+
+    '<span class="portrait" aria-hidden="true" style="--h:'+((hue+7)%360)+'">'+esc(initials)+'</span>'+
+    '<span class="col"><span class="headline"><span class="name">'+esc(id[0].toUpperCase()+id.slice(1))+'</span>'+warnMark(p)+
+    (state.pending.some(x=>x.peer===id)?'<span class="badge">Pending</span>':'')+
+    '<time>'+(s?.busy?'сейчас':chatStamp(active))+'</time></span>'+
+    '<span class="body"><span class="lines"><span class="status">'+glyphs+esc(runtime||'')+'</span>'+
+    '<span class="preview '+(s?.busy?'act':'last')+'">'+preview+'</span></span>'+
+    (unread?'<span class="badge">'+unread+'</span>':'')+'</span></span></div>';
+}
+
+function renderRuntimeRows() {
+  if (!$('fleetDetails').open) return;
+  $('runtimeRows').innerHTML=state.peers.filter(p=>!isSystemPeer(p)&&!isHumanPeer(p)).map(p=>
+    '<div>'+esc(p.personality)+(p.runtimes||[]).map(glyphFor).join('')+
+    '<small>'+esc([p.last_active_runtime,p.last_active_ms?fmtAgo(p.last_active_ms):''].filter(Boolean).join(' · '))+'</small></div>'
+  ).join('');
 }
 
 function renderPeers() {
@@ -1406,9 +1536,11 @@ function renderPeers() {
   // mounted row to a different peer, even when the list is re-sorted.
   const list=$('peers');
   const rows=all.filter(p => !isSystemPeer(p) && !isHumanPeer(p));
+  $('emptySearch').hidden=!q||!!rows.length;
+  const previews=state.previews;
   while(list.children.length>rows.length)list.lastElementChild.remove();
   for (const [i,p] of rows.entries()) {
-    const old=list.children[i], html=peerRowHtml(p);
+    const old=list.children[i], html=peerRowHtml(p,previews.get(p.personality));
     if(old && old.rowMarkup===html)continue;
     const template=document.createElement('template');
     template.innerHTML=html;
@@ -1416,10 +1548,11 @@ function renderPeers() {
     if(old && old.dataset.peer===p.personality){
       old.className=el.className;
       old.title=el.title;
-      old.replaceChildren(...el.childNodes);
+      old.lastElementChild.replaceWith(el.lastElementChild);
       old.rowMarkup=html;
       continue;
     }
+    mountAvatar(el.firstElementChild,p.personality);
     el.rowMarkup=html;
     if(old)old.replaceWith(el);else list.append(el);
     el.addEventListener('click', () => selectPeer(el.dataset.peer));
@@ -1429,11 +1562,22 @@ function renderPeers() {
   }
   renderSysInd();
   renderLegend();
+  renderRuntimeRows();
 }
 
 // Относительное время в панели тикает и без fleet-событий.
 setInterval(() => { if (!document.hidden) renderPeers(); }, 30_000);
 
+setInterval(()=>{
+  if(document.hidden||gateLocked())return;
+  for(const row of $('peers').children){
+    const s=state.activitySummary[row.dataset.peer];
+    if(s?.busy&&s.since){
+      const el=row.querySelector('.duration');
+      if(el)el.textContent='· '+elapsed(Date.now()-Date.parse(s.since));
+    }
+  }
+},1000);
 let fleetRefetch = null;
 function scheduleSnapshotRefetch() {
   if (fleetRefetch) return;
@@ -1457,7 +1601,7 @@ function mergeMessages(list) {
 
 async function loadRecent() {
   try {
-  // The sidebar uses fleet state, not history. Seed the SSE replay
+  // Seed the SSE replay
   // cursor without downloading every chat before one is selected.
   const { status, body } = await fetchJson(state.meta?.messagePage===40?'/api/messages?limit=1':'/api/messages?limit=300');
   if (status !== 200 || !Array.isArray(body.messages)) return;
@@ -1490,6 +1634,7 @@ async function loadPeerHistory(peer) {
   state.noOlder[peer] = body.hasOlder === false;
   state.olderBefore[peer] = body.messages[0]?.id;
   mergeMessages(body.messages);
+  state.rememberPreview?.(peer,body.messages);
   if(state.meta?.recoverPage===40 && !state.recovery.has(peer)){
     state.recovery.set(peer,{epoch,id:body.messages.at(-1)?.id||0});
     recoverChat(peer);
@@ -2217,7 +2362,11 @@ function renderChatHeader() {
   }
   pill.style.removeProperty('visibility'); // inherit the session lock
   $('chatPeer').textContent = state.selected;
-  $('peerAvatar').textContent = state.selected.charAt(0);
+  if($('peerAvatar').dataset.id!==state.selected||!$('peerAvatar').textContent){
+    $('peerAvatar').dataset.id=state.selected;
+    $('peerAvatar').textContent=state.selected.charAt(0).toUpperCase();
+    mountAvatar($('peerAvatar'),state.selected);
+  }
   const p = state.peers.find(x => x.personality === state.selected);
   pill.title = p && p.description ? p.description : state.selected; // описание — в подсказку, не в полосу
   const warns = peerWarnings(p);
@@ -2283,11 +2432,33 @@ function restoreComposer(name) {
   autosize();
   if (d?.start != null) input.setSelectionRange(d.start, d.end);
 }
+let limitEpoch=0;
+async function loadLimits(){
+  const peer=state.selected, epoch=++limitEpoch;
+  if($('limits').dataset.peer!==peer){
+    $('limits').textContent='';
+    $('limits').dataset.peer=peer;
+  }
+  if(!peer||gateLocked()||document.hidden||!state.peers.find(p=>p.personality===peer)?.runtimes?.some(r=>r.runtime==='codex'))return;
+  const {body,status}=await fetchJson('/api/codex-limits?peer='+encodeURIComponent(peer),{cache:'no-store'});
+  if(epoch!==limitEpoch||state.selected!==peer||gateLocked())return;
+  if(status!==200||body?.peer!==peer||!Array.isArray(body.windows)){$('limits').textContent='';return}
+  const fmt=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const today=fmt.format(Date.now()).slice(0,5);
+  $('limits').textContent=body.windows.flatMap(w=>{
+    if(![300,10080].includes(w.minutes)||!Number.isInteger(w.remaining)||w.remaining<0||w.remaining>100||!(w.resetAt*1000>Date.now()))return [];
+    const date=fmt.format(w.resetAt*1000).replace(',','');
+    return [(w.minutes===300?'5h ':'7d ')+w.remaining+'% ↻ '+(date.startsWith(today)?date.slice(-5):date)];
+  }).join(' · ');
+}
+setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
+
 function selectPeer(name) {
   if (!allowed(name)) return;
   resetComposer();
   rememberComposer();
   state.selected = name; $('input').dataset.recipient = name;
+  loadLimits();
   delete state.unread[name];
   document.body.classList.add('chatting');
   restoreComposer(name);
@@ -2309,6 +2480,7 @@ function appendLive(m) {
   state.msgIds.add(m.id);
   const outOfOrder=m.id < state.lastMsgId;
   state.messages.push(m);
+  rememberPreview(m.peer,[m]);
   if(outOfOrder)state.messages.sort((a,b)=>a.id-b.id);
   if (m.id > state.lastMsgId) state.lastMsgId = m.id; // якорь SSE-replay не отстаёт
   // Ход, стартовавший до записи нашего сообщения (гонка verdict/turn-start),
@@ -2324,6 +2496,7 @@ function appendLive(m) {
     state.unread[m.peer] = (state.unread[m.peer] || 0) + 1;
     renderPeers();
   }
+  else if (m.peer!==state.selected) renderPeers();
   if (m.peer !== state.selected || !state.historyLoaded[m.peer]) return;
   const log = $('log');
   const nearBottom = syncReading();
@@ -2492,7 +2665,12 @@ function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 
 // хода целиком, поэтому только у последнего куска: они не делятся между кусками.
 function turnInfo(t, block, isLast) {
   const bits = [];
-  if (t.live && isLast) bits.push(fmtDur(Date.now() - t.startedAt));
+  if (t.live && isLast) {
+    const panel=state.activitySummary?.[t.peer];
+    const start=panel?.runtime===t.runtime && Date.parse(panel?.since);
+    if(start)bits.push(fmtDur(Date.now()-start));
+    else if(!state.peers?.some(p=>p.personality===t.peer))bits.push(fmtDur(Date.now()-t.startedAt));
+  }
   // «Шаги» — это ДЕЙСТВИЯ: реплики агента и mid-turn конверты в счёт не идут,
   // иначе «2 steps» у хода без единого тула читалось бы как работа, которой не было.
   const steps = block.steps.filter(x => !x.step.kind || x.step.kind === 'tool').length;
@@ -2853,8 +3031,9 @@ function applyMode(value){
   if(!modeVisible()||typeof value?.enabled!=='boolean'||!/^[a-f0-9]{32}$/.test(value?.revision))value=null;
   modeVersion++;
   clearTimeout(leaseTimer);clearTimeout(renewTimer);
-  if(!value?.enabled||value.revision!==detailMode?.revision)clearDisclosure();
+  if(!value?.enabled||value.revision!==detailMode?.revision){clearDisclosure();clearLabels()}
   if(!value||value.revision!==detailMode?.revision)$('detailDialog')?.close();
+  const entering=value?.enabled&&value.revision!==detailMode?.revision;
   detailMode=value;
   detailLease=value?.enabled?Date.now()+15000:0;
   const btn=$('detailBtn');
@@ -2863,6 +3042,7 @@ function applyMode(value){
   btn.textContent=value?(value.enabled?'Detailed':'Standard'):'Mode · retry';
   document.body.classList.toggle('detailed',!!value?.enabled);
   if(value?.enabled){
+    if(entering)Object.values(state.activitySummary).forEach(currentLabel);
     leaseTimer=setTimeout(()=>applyMode(null),15000);
     renewTimer=setTimeout(()=>readMode(),10000);
   }
@@ -2927,6 +3107,13 @@ async function disclose(card,s,t){
   }
   syncReading();
   body.replaceChildren();
+  if(result.unavailable){
+    show(({missing:'Primary event not found or rotated.',incomplete:'Primary record incomplete.',ambiguous:'No unique match in primary records.',restricted:'Restricted source or step.',limit:'Primary lookup limit reached.'})[result.unavailable]||'Details unavailable.')
+    return
+  }
+  const status=result.isError||s.isError?'Error':result.outcome||s.outcome||
+    (result.completed||s.completed||result.output!==undefined?'Completed':t.live?'No result yet':'Result not recorded');
+  body.append(document.createTextNode((result.source?'Source: '+result.source+' · ':'')+status));
   for(const key of ['label','input','output']){
     const value=result[key],truncated=result[key+'Truncated'];
     if(value===undefined&&!truncated)continue;
@@ -2936,7 +3123,7 @@ async function disclose(card,s,t){
     line.append(label,document.createTextNode(typeof value==='string'?value:'Unavailable'));
     body.append(line);
   }
-  if(!body.childElementCount)body.textContent='Not recorded or no result yet.';
+  if(!body.childElementCount)body.append(document.createTextNode(' · Not recorded or no result yet.'));
   else if(result.input===undefined&&!result.inputTruncated)body.append(document.createTextNode('Input not recorded.'));
   else if(result.output===undefined&&!result.outputTruncated)body.append(document.createTextNode('No recorded result yet.'));
   preserveReading();
@@ -2946,10 +3133,28 @@ window.addEventListener('online',()=>readMode());
 window.addEventListener('pageshow',e=>{if(e.persisted)readMode()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)readMode()});
 
+function resetPanel(){
+  state.activitySummary=Object.create(null);
+  if($('peers'))renderPeers();
+}
+function clearLabels(){
+  let changed=false;
+  for(const s of Object.values(state.activitySummary))if(s.label){delete s.label;changed=true}
+  if(changed&&$('peers'))renderPeers();
+}
+async function currentLabel(s){
+  if(!s.tool||!s.since||!detailMode?.enabled||!modeVisible()||!allowed(s.peer))return;
+  const revision=detailMode.revision;
+  const info=await detailRequest('/api/current-tool',{peer:s.peer,revision});
+  if(!info||!modeVisible()||!detailMode?.enabled||revision!==detailMode.revision||detailLease<=Date.now()||
+     s!==state.activitySummary[s.peer]||info.peer!==s.peer||info.since!==s.since||info.revision!==revision||info.tool!==s.tool)return;
+  if(typeof info.label==='string'){s.label=info.label;renderPeers()}
+}
 let summaryStream;
 function connectActivitySummary() {
   if (gateLocked()) return;
   summaryStream?.close();
+  resetPanel();
   const es = summaryStream = new EventSource('/api/activity/summary');
   if(state.meta?.toolDetails){
     es.addEventListener('detail-mode',ev=>{
@@ -2959,11 +3164,18 @@ function connectActivitySummary() {
     es.addEventListener('error',()=>{if(es===summaryStream)applyMode(null)});
     readMode();
   }
+  es.addEventListener('error',()=>{if(es===summaryStream)resetPanel()});
   es.addEventListener('summary', ev => {
+    if(es!==summaryStream||gateLocked())return;
     try {
       const parsed = JSON.parse(ev.data);
       state.activitySummary = Object.create(null);
-      for (const s of parsed.peers || []) state.activitySummary[s.peer] = s;
+      for(const s of parsed.peers||[]){
+        if(!s.busy)continue;
+        delete s.label;
+        state.activitySummary[s.peer]=s;
+        currentLabel(s);
+      }
       renderPeers();
     } catch {}
   });
@@ -3629,6 +3841,7 @@ async function recoverChat(peer){
       const next=result.body.nextAfter??last;
       if(!Number.isSafeInteger(next)||next<last||(more && next<=cursor.id))break;
       const added=mergeMessages(rows);
+      rememberPreview(peer,rows);
       cursor.id=next;
       if(!more)cursor.epoch=epoch;
       if(added || cursor.failed){cursor.failed=false;renderLog(true)}
@@ -3697,7 +3910,7 @@ function connectFleetEvents() {
   es.onopen = () => { setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
   es.onerror = () => setLink('dotFleet', 'linkFleet', 'fleet events', 'off');
   es.onmessage = () => scheduleSnapshotRefetch();
-  for (const kind of ['wake','supervise','stopped','started','delivery','attach','attach-end',
+  for (const kind of ['turn-started','turn-ended','wake','supervise','stopped','started','delivery','attach','attach-end',
                       'hosted-deliver','session-exit','topic-note','ephemeral-drain']) {
     es.addEventListener(kind, () => scheduleSnapshotRefetch());
   }
@@ -3714,7 +3927,11 @@ function connectFleetEvents() {
 // ── wiring ───────────────────────────────────────────────────────────────────
 document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
 $('peerWarn').addEventListener('click', e => { e.stopPropagation(); $('warnList').classList.toggle('open'); });
-$('filter').addEventListener('input', e => { state.filter = e.target.value; renderPeers(); });
+$('fleetDetails').ontoggle=renderRuntimeRows;
+window.addEventListener('gate-suspend',()=>{$('settings')?.close();applyMode(null);resetPanel()});
+$('settingsOpen').onclick=()=>$('settings').showModal();
+$('settingsClose').onclick=()=>$('settings').close();
+$('filter').addEventListener('input', e => { state.filter = e.target.value; $('peers').scrollTop=0; renderPeers(); });
 $('back').addEventListener('click', () => { resetComposer(); rememberComposer(); document.body.classList.remove('chatting'); state.selected = null; delete $('input').dataset.recipient; restoreComposer(null); disconnectActivity(); renderPeers(); renderLog(); updateSendState(); });
 $('sendBtn').addEventListener('click', e=>{lastSendTap=performance.now();sendCurrent(e)});
 // Клики в ленте — делегированием: раскрывашки ходов/шагов переживают перерисовку,
@@ -4646,7 +4863,7 @@ function resumeConsole() {
   backgroundAt = 0;
   scheduleViewport();
   if (elapsed < 3000 && navigator.onLine) return;
-  loadSnapshot(); loadApprovals(); loadNotices();
+  loadSnapshot(); loadLimits(); loadApprovals(); loadNotices();
   connectStream();
   connectFleetEvents(); connectActivitySummary();
   const peer = state.selected;
@@ -4661,6 +4878,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pageshow', e => { if (e.persisted) { backgroundAt = 1; resumeConsole(); } });
 window.addEventListener('online', () => { backgroundAt = 1; resumeConsole(); });
+setInterval(()=>{if(!document.hidden&&!gateLocked()&&Object.keys(state.activitySummary).length)scheduleSnapshotRefetch()},15000);
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
 // Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —
 // он ждёт живого человека и сгорит по таймауту брокера через 300с.

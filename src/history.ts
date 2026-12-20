@@ -146,6 +146,8 @@ export class HistoryStore {
 /** Шаг-инструмент. `kind` отсутствует у записей ДО 0.16.0 — читаем их как 'tool'
  *  (durable-формат обязан переживать смену схемы: на диске лежит история). */
 export interface StoredToolStep {
+  /** Private primary-event commitment. Never projected to either client. */
+  sourceHash?: string
   kind?: 'tool'
   /** ИСТИННОЕ время шага (мс) из строки транскрипта. Лента строится по времени:
    *  «вся история последовательна» — инвариант владельца. Отсутствует у записей до

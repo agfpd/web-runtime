@@ -1,3 +1,5 @@
+import {avatar} from './panel.ts'
+import {codexLimits} from './activity.ts'
 // The console server — ONE loopback HTTP surface serving both console faces:
 //
 //   • CHAT: POST /api/send (browser → fleet: text, uploaded attachments, slash
@@ -391,6 +393,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const revision = (peer: string, name: string, template: string) =>
     createHmac('sha256', aliasKey).update(JSON.stringify([peer, name, template])).digest('hex')
   const details = new ToolDetails(env)
+  if(opts.activity)details.listen(mode=>{opts.activity!.primaryEnabled=mode.enabled})
   const receipts = new SendReceipts(env)
   const projected: IncidentIndex = new Map()
   const incidents: IncidentIndex = new Map()
@@ -413,7 +416,16 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       }
 
       if (path.startsWith('/api/owner-file/')) return bound.download(req,url)
-      if (path === '/api/detail-mode' || path === '/api/tool-detail') {
+      if(path.startsWith('/api/avatar/')||path==='/api/codex-limits'){
+        const photo=path.startsWith('/api/avatar/')
+        const peer=photo?path.slice('/api/avatar/'.length):url.searchParams.get('peer')
+        if(method!=='GET'||!peer||!NAME_RE.test(peer)||peer==='iapeer-system')return json(404,{})
+        const headers={'cache-control':'private, no-store','x-content-type-options':'nosniff'}
+        if(!photo)return Response.json({peer,windows:codexLimits(peer,env)},{headers})
+        const bytes=avatar(peer,env)
+        return bytes?new Response(new Uint8Array(bytes),{headers:{...headers,'content-type':'image/jpeg'}}):new Response(null,{status:404,headers})
+      }
+      if (path === '/api/detail-mode' || path === '/api/tool-detail'||path==='/api/current-tool') {
         return details.handle(req,opts,path === '/api/detail-mode')
       }
 

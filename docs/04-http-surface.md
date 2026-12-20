@@ -16,7 +16,12 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/peer/<p>/commands` | GET | composer menu: `{ control:[{name,hint}], aliases:[{name,preview}], activity }` |
 | `/api/peer/<p>/command` | POST | `{ command }` → daemon control verb via Fleet API |
 | `/api/activity?peer=<p>` | GET | SSE: live turn events for one peer (replays the current turn on connect) |
-| `/api/activity/summary` | GET | SSE: busy-peers summary for the panel (`{peers:[{peer,busy,since,tool,label}]}`) |
+| `/api/activity/summary` | GET | SSE: busy-peers summary for the panel (peer, busy; optional runtime, since, tool; no arguments) |
+| `/api/avatar/<peer>` | GET | no-store JPEG from the local Telegram cache, or 404 |
+| `/api/codex-limits?peer=<p>` | GET | recorded unexpired windows only (minutes, remaining percent, resetAt in epoch seconds) |
+| `/api/detail-mode` | GET, POST | read revision or explicitly change the owner-wide Standard / Detailed preference |
+| `/api/current-tool` | POST | Detailed only: peer + current revision → active tool, since and a bounded label |
+| `/api/tool-detail` | POST | Detailed only: peer + turnId + detailId + revision → scoped detail or an explicit unavailable reason |
 | `/api/voice/health` | GET | voice provider discovery verdict |
 | `/api/voice/tts` | POST | `{ text, lang?, voice? }` → Ogg/Opus bytes (voice-connect `/v1/audio/speech`) |
 | `/api/voice/stt` | POST | multipart `file` → `{ ok, text }` (voice-connect `/v1/audio/transcriptions`) |
@@ -282,3 +287,34 @@ reports a stale or unavailable iapeer-monitor log. Revision 2 confirms it
 is updating again. The card shows static text, no delivery counts. Only a
 newly observed alert can push; restoration and restarts are silent. The
 source of both states is Doc via Fleet, never a local inference by Web.
+
+## Owner directory and disclosure (0.22.27)
+
+The list keeps the original Fleet order (busy first, then last activity).
+Incoming counts are per-tab, not Telegram read receipts. Previews use live
+delivery and sessions already fetched for that chat. No additional history
+requests. A cold list may have blank previews. Settings retain the existing
+controls; a missing capability stays hidden. The elapsed time is the turn's,
+not the age of a shell process. Fleet events invalidate snapshots. For a
+working runtime the daemon marker in logs/iapeer/turns.log supplies the start
+if retained. A terminal Codex marker stops a hot-pane watcher even without
+a final answer.
+
+Optional avatars: current passport interfaces.telegram.bot_username → local
+state/telegram-runtime/avatars/<normalized username>.jpg under IAPEER_ROOT.
+Private file and directory, up to 256 KiB, refreshed by the producer within
+24 hours. Web has no Telegram credentials or external image URLs. Initials are
+the fallback. Limits use the latest recorded Codex rate-limit sample in the
+bounded transcript tail. The display uses Moscow time.
+
+Detailed requires explicit consent, affects all authorized sessions, and is
+revoked by switching back to Standard. Tool bodies are not in the list, replay
+or ordinary tool events. Existing owner-visible IAP messages are not tool
+bodies. Disclosure is a separate no-store request bound to the current mode
+revision and exact step. For supported native records the server verifies the
+source event or a unique, anchored legacy sequence. Never match by timestamp
+alone. Truncated bodies are marked. Restricted internal records, unresolved
+wrappers, missing or ambiguous sources and lookup limits are not a reason to
+disclose another call. Discovery reads at most 1 MiB per header; native lookup
+has a 160 MiB journal budget and a 2.4 s cooperative deadline. Use a paired
+gateway with the correct HTML digest and explicit route support.

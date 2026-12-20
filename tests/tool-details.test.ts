@@ -24,12 +24,13 @@ test('disclose scoped tool records only after explicit mode change, never on ord
       {tool:'Shell',input:'pwd',output:'Exit 2',isError:true},
       {tool:'send_to_peer',input:'SYNTHETIC'},
       {tool:'Computer Use',input:'{"code":"synthetic"}',output:'SYNTHETIC'},
-      {tool:'exec_command',input:'pwd',output:'SYNTHETIC',outputTruncated:true}
+      {tool:'exec_command',input:'pwd',output:'SYNTHETIC',outputTruncated:true},
+      {tool:'calendar.lookup',input:'day',output:'SYNTHETIC',isError:true}
     ]}
     turns.append(records)
     const projected=mode.history(records).steps as {detailId?:string}[]
     expect(JSON.stringify(projected)).not.toContain('SYNTHETIC')
-    expect(projected.map(s=>!!s.detailId)).toEqual([true,true,false,false,false,false,true,false,true,true])
+    expect(projected.map(s=>!!s.detailId)).toEqual([true,true,false,false,false,false,true,false,true,true,true])
     const raw=codexRichEvents({type:'response_item',payload:{type:'custom_tool_call',name:'exec',call_id:'k',input:'text(await tools.exec_command({cmd:"pwd"}))'}})[0]!
     expect(raw.kind).toBe('tool')
     const event=mode.event({...raw,seq:1,ts:'x',turnId:'echo:10',peer:'echo'} as any)
@@ -49,6 +50,8 @@ test('disclose scoped tool records only after explicit mode change, never on ord
     const body=await post(query)
     expect(body.headers.get('cache-control')).toContain('no-store')
     expect(await body.json()).toMatchObject({output:'SYNTHETIC'})
+    const custom=await post({...query,detailId:projected.at(-1)!.detailId})
+    expect(await custom.json()).toMatchObject({tool:'calendar.lookup',input:'day',output:'SYNTHETIC',isError:true})
     const changed=mode.history({...records,steps:[{...records.steps[0],output:'changed'} as any]}).steps[0] as any
     expect(changed.detailId).not.toBe(query.detailId)
     expect((await post({...query,turnId:'echo:101'})).status).toBe(404)

@@ -1,3 +1,5 @@
+import {turnStarts,windows} from './panel.ts'
+import {sessionCwd} from './sessionHead.ts'
 // ActivityEngine — the live "what is the peer doing" channel (веха 2 of the
 // working-product phase). Ported from telegram-runtime's transcript-polling design
 // (its src/cli.ts activity section; functions COPIED, not imported — the package
@@ -24,6 +26,7 @@
 //   • live runtime: `iapeer live-runtime <p>` verb (TTL-cached), pane-mtime fallback.
 
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'fs'
+import { createHash } from 'node:crypto'
 import { homedir } from 'os'
 import { basename, join } from 'path'
 import { spawnSync } from 'child_process'
@@ -511,9 +514,7 @@ export function codexTranscriptPath(cwd: string, env: NodeJS.ProcessEnv = proces
   candidates.sort((a, b) => b.mtime - a.mtime)
   for (const c of candidates) {
     try {
-      const firstLine = readFileSync(c.path, 'utf8').split('\n', 1)[0]
-      const meta = JSON.parse(firstLine)
-      const metaCwd = meta?.payload?.cwd ?? meta?.cwd
+      const metaCwd = sessionCwd(c.path)
       if (typeof metaCwd === 'string' && metaCwd.replace(/\/+$/, '').toLowerCase() === want) return c.path
     } catch {}
   }
@@ -638,7 +639,7 @@ function rolloutId(path: string) {
 }
 
 /** One native transcript reader or backfill owns its hidden call IDs. */
-function nativeParser(runtime: string, hiddenCalls = new Set<string>(), trace = new AssessmentTrace(), session?: string): ((obj: unknown) => RawEvent[]) | null {
+export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), trace = new AssessmentTrace(), session?: string): ((obj: unknown) => RawEvent[]) | null {
   if (runtime !== 'codex' && runtime !== 'claude') return null
   let turn: string | undefined
   const completed = new Set<string>()
@@ -794,9 +795,7 @@ function codexTranscripts(cwd: string, env: NodeJS.ProcessEnv = process.env): st
       if (e.isDirectory()) walk(p, depth + 1)
       else if (e.isFile() && e.name.startsWith('rollout-') && e.name.endsWith('.jsonl')) {
         try {
-          const first = readFileSync(p, 'utf8').split('\n', 1)[0]
-          const meta = JSON.parse(first)
-          const metaCwd = meta?.payload?.cwd ?? meta?.cwd
+          const metaCwd = sessionCwd(p)
           if (typeof metaCwd === 'string' && metaCwd.replace(/\/+$/, '').toLowerCase() === want) {
             out.push({ p, m: statSync(p).mtimeMs })
           }
@@ -841,6 +840,13 @@ export interface PeerLocation {
   cwd: string
   runtimes: string[]
   defaultRuntime: string
+}
+
+export function codexLimits(peer:string,env:NodeJS.ProcessEnv){
+  const loc=locatePeer(peer,env)
+  if(!loc?.runtimes.includes('codex'))return []
+  const path=codexTranscriptPath(loc.cwd,env)
+  return path?windows(readTailObjects(path,512*1024)):[]
 }
 
 export function locatePeer(personality: string, env: NodeJS.ProcessEnv = process.env): PeerLocation | null {
@@ -921,6 +927,7 @@ export interface RichReader {
   path: string
   poll: (active?: ActiveAssessment) => RawEvent[]
   trace: AssessmentTrace
+  terminal?: () => boolean
   /** OpenCode only: in-flight native work (open assistant message / running tool). */
   openWork?: () => boolean
 }
@@ -993,10 +1000,24 @@ function lastBoundaryIndex(parsed: unknown[], runtime: string): number {
  *  Нужно, когда наблюдатель появился, пока пир уже работал: иначе шаги, сделанные
  *  до подключения, не видны — блок «Working» стоит пустым и раскрывать нечего. */
 /** OpenCode journal tail reduced in order, with the index of each boundary. */
-function reduceOpencodeTail(path: string, maxBytes: number): RawEvent[] {
+// Hash only already-visible gestures, and only when explicitly enabled.
+// A native row can contain several calls, so include the call identity too.
+export function bindSource(path: string, runtime: string, obj: unknown, events: RawEvent[]): RawEvent[] {
+  for (const e of events) {
+    if (e.kind !== 'tool' || e.outbound) continue
+    const origin = runtime === OPENCODE_RUNTIME ? runtime : basename(path)
+    e.sourceHash = createHash('sha256').update(origin).digest('hex').slice(0,32) + createHash('sha256').update(JSON.stringify([runtime,origin,e.callId,e.tool,obj])).digest('hex')
+  }
+  return events
+}
+
+function reduceOpencodeTail(path: string, maxBytes: number, bind=false): RawEvent[] {
   const reducer = newOpencodeReducer()
   const events: RawEvent[] = []
-  for (const obj of readJournalTail(path, maxBytes)) for (const e of reducer.reduce(obj)) events.push(e as RawEvent)
+  for (const obj of readJournalTail(path, maxBytes)) {
+    const row = reducer.reduce(obj) as RawEvent[]
+    events.push(...(bind ? bindSource(path, OPENCODE_RUNTIME, obj, row) : row))
+  }
   return events
 }
 
@@ -1004,9 +1025,9 @@ function isBoundaryEvent(e: RawEvent): boolean {
   return e.kind === 'boundary' || (e.kind === 'inbound-step' && e.boundary === true)
 }
 
-export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BACKFILL_BYTES): RawEvent[] {
+export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BACKFILL_BYTES, bind=false): RawEvent[] {
   if (runtime === OPENCODE_RUNTIME) {
-    const all = reduceOpencodeTail(path, maxBytes)
+    const all = reduceOpencodeTail(path, maxBytes, bind)
     let bi = -1
     for (let i = all.length - 1; i >= 0; i--) if (isBoundaryEvent(all[i]!)) { bi = i; break }
     return all.slice(bi + 1)
@@ -1018,7 +1039,7 @@ export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BA
   const events: RawEvent[] = []
   for (let i = 0; i < parsed.length; i++) {
     const row = parse(parsed[i])
-    if (i > bi) events.push(...row)
+    if (i > bi) events.push(...(bind ? bindSource(path,runtime,parsed[i],row) : row))
   }
   return events
 }
@@ -1159,7 +1180,7 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
   return inboundFromNativeInput(inboundCarrierText(parsed[bi], 'claude'))
 }
 
-export function createRichReader(path: string, runtime: string, startAtEof = true): RichReader | null {
+export function createRichReader(path: string, runtime: string, startAtEof = true, bind?:()=>boolean): RichReader | null {
   let offset = 0
   let ino = 0
   try {
@@ -1172,6 +1193,20 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
   const hiddenCalls = new Set<string>()
   let trace = new AssessmentTrace()
   let parse = nativeParser(runtime, hiddenCalls, trace, rolloutId(path))
+  // A completed turn can leave the supervisor repainting indefinitely.
+  // Track terminal markers even when there is no assistant message or tool.
+  let terminal=false
+  if(runtime==='codex'&&parse){
+    const next=parse
+    parse=(o:any)=>{
+      if(o?.type==='event_msg'){
+        const type=o.payload?.type
+        if(type==='task_started')terminal=false
+        else if(type==='task_complete'||type==='turn_aborted')terminal=true
+      }
+      return next(o)
+    }
+  }
   if (parse && startAtEof) {
     // Restore native ownership even when active/ was already unlinked.
     for (const obj of readTailObjects(path, INBOUND_SCAN_BYTES, offset)) parse(obj)
@@ -1219,6 +1254,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
         continue
       }
       const row = lineParse(obj)
+      if(bind?.()) bindSource(path,runtime,obj,row)
       if (row.some(e => e.kind === 'inbound-step') && !trace.realAt) trace.realAt = Date.now()
       // Between wake and native submit there is no header yet. Never use
       // the early fence to drop a positively identified real input.
@@ -1232,6 +1268,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
     path,
     trace,
     ...(openWork ? { openWork } : {}),
+    terminal:()=>terminal,
     poll(active): RawEvent[] {
       try {
         // Path-based (reopened every poll), so a rename never pins us to the old file.
@@ -1248,9 +1285,11 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
           } catch {}
           ino = st.ino
           offset = 0
+          terminal=false
           hiddenCalls.clear()
         } else if (st.size < offset) {
           // Truncated in place (not the OpenCode ABI).
+          terminal=false
           offset = 0
           hiddenCalls.clear()
         }
@@ -1335,6 +1374,7 @@ export interface ActivityEngineOptions {
 }
 
 export class ActivityEngine {
+  primaryEnabled = false
   private env: NodeJS.ProcessEnv
   private log: (evt: string, fields: Record<string, unknown>) => void
   private enabled: (peer: string) => boolean
@@ -1396,6 +1436,8 @@ export class ActivityEngine {
   private lastVisible = new Map<string, { ms: number; runtime: string }>()
   projectFleet(snapshot: { peers?: any[] }): void {
     if (!Array.isArray(snapshot?.peers)) return
+    const starts=turnStarts(this.env)
+    this.board.clear()
     for (const p of snapshot.peers) {
       if (typeof p?.personality !== 'string' || !Array.isArray(p.runtimes)) continue
       const w = this.watchers.get(p.personality)
@@ -1409,10 +1451,18 @@ export class ActivityEngine {
           p.last_active_runtime = prev?.runtime
         }
       }
+      const live=p.runtimes.filter((r:any)=>r.status==='live'&&r.activity==='working')
+      const selected=live.find((r:any)=>r.runtime===w?.runtime)??live[0]
+      if(selected){
+        this.board.set(p.personality,{runtime:selected.runtime,start:starts.get(p.personality+':'+selected.runtime)})
+      }else if(!p.runtimes.some((r:any)=>r.runtime==='opencode'&&r.status==='live'&&!r.activity)){
+        this.board.set(p.personality,null)
+      }
       if (typeof p.last_active_ms === 'number') {
         this.lastVisible.set(p.personality, { ms: p.last_active_ms, runtime: p.last_active_runtime })
       }
     }
+    this.notifySummary()
   }
 
   /** An observable runtime of the peer that is in a turn right now (other than
@@ -1453,7 +1503,7 @@ export class ActivityEngine {
   private switchRuntime(watcher: Watcher, runtime: string): void {
     watcher.runtime = runtime
     const path = sourcePathFor(watcher.loc, runtime, this.env)
-    watcher.reader = path ? createRichReader(path, runtime) : null
+    watcher.reader = path ? createRichReader(path, runtime, true, ()=>this.primaryEnabled) : null
     this.log('activity.runtime', { peer: watcher.peer, runtime, source: path })
   }
 
@@ -1495,8 +1545,39 @@ export class ActivityEngine {
     }
   }
 
+  private board=new Map<string,{runtime:string,start?:number}|null>()
   summarySnapshot(): PeerActivitySummary[] {
-    return [...this.summary.values()].filter(s => s.busy)
+    const result:PeerActivitySummary[]=[]
+    for(const peer of new Set([...this.board.keys(),...this.summary.keys()])){
+      const live=this.board.get(peer), local=this.summary.get(peer)
+      if(live===null||!this.enabled(peer))continue
+      if(!live&&!local?.busy)continue
+      const runtime=live?.runtime??local?.runtime
+      const start=live?live.start:Date.parse(local?.since||'')
+      const w=this.watchers.get(peer)
+      if(runtime&&this.quiet(peer,runtime,w?.runtime===runtime?w?.reader:null))continue
+      const row:PeerActivitySummary={peer,runtime,busy:true}
+      if(start)row.since=new Date(start).toISOString()
+      if(w?.turnActive&&w.runtime===runtime){
+        // A native completion or paired result is NOT a running command.
+        for(const step of Array.from(w.turnByCall.values()).reverse()){
+          if(step.outbound||step.outcome||step.output!==undefined)continue
+          if(live&&(!start||(step.at??w.turnStartedAt)<start))continue
+          row.tool=step.tool
+          row.label=step.label
+          // Keep the exact shell command local to the authenticated detail
+          // handler. The standard summary endpoint never serializes label.
+          if(step.input&&!step.inputTruncated&&(step.tool==='Bash'||isCodexShellTool(step.tool))){
+            const args=codexCallArgs(step.input)
+            const cmd=args?.cmd??args?.command
+            if(typeof cmd==='string')row.label=cmd
+          }
+          break
+        }
+      }
+      result.push(row)
+    }
+    return result
   }
 
   stop(): void {
@@ -1520,7 +1601,7 @@ export class ActivityEngine {
       peer,
       loc,
       runtime,
-      reader: path ? createRichReader(path, runtime) : null,
+      reader: path ? createRichReader(path, runtime, true, ()=>this.primaryEnabled) : null,
       timer: setInterval(() => this.tick(watcher), POLL_MS),
       turnActive: false,
       turnStartedAt: 0,
@@ -1561,6 +1642,7 @@ export class ActivityEngine {
     }
     if (raw.kind === 'tool') {
       const step: StoredToolStep = { ...(raw.at !== undefined ? { at: raw.at } : {}), tool: raw.tool }
+      if(raw.sourceHash)step.sourceHash=raw.sourceHash
       if (raw.outcome) {
         step.outcome = raw.outcome
         if (raw.outbound) step.outbound = true
@@ -1613,7 +1695,7 @@ export class ActivityEngine {
   private catchUp(watcher: Watcher, path: string): void {
     if (this.quiet(watcher.peer, watcher.runtime, watcher.reader)) return
     const recordedUpTo = this.lastRecordedTurnEnd(watcher.peer)
-    for (const raw of backfillCurrentTurn(path, watcher.runtime)) {
+    for (const raw of backfillCurrentTurn(path, watcher.runtime, BACKFILL_BYTES, this.primaryEnabled)) {
       if (raw.at !== undefined && recordedUpTo > 0 && raw.at <= recordedUpTo) continue
       this.ingest(watcher, raw)
     }
@@ -1682,7 +1764,7 @@ export class ActivityEngine {
    *  мёртвый файл прошлой сессии). Ход пересобирается с нуля по живому файлу:
    *  накопленное со стало-файла — не этот ход, а прошлый, ему в ходе не место. */
   private rebindMidTurn(watcher: Watcher, path: string): void {
-    watcher.reader = createRichReader(path, watcher.runtime)
+    watcher.reader = createRichReader(path, watcher.runtime, true, ()=>this.primaryEnabled)
     watcher.attachedMidTurn = false
     if (this.quiet(watcher.peer, watcher.runtime, watcher.reader)) return
     watcher.steps = 0
@@ -1780,15 +1862,15 @@ export class ActivityEngine {
     // OpenCode journal appears with the first launch: bind as soon as it exists.
     if (!watcher.reader && watcher.runtime === OPENCODE_RUNTIME) {
       const path = sourcePathFor(watcher.loc, watcher.runtime, this.env)
-      if (path) watcher.reader = createRichReader(path, watcher.runtime)
+      if (path) watcher.reader = createRichReader(path, watcher.runtime, true, ()=>this.primaryEnabled)
     }
 
     // A sleeping watcher may have no reader or still point at an earlier
     // session. Bind before deciding whether pane heat is a visible turn.
-    if (!watcher.turnActive && busy && (!watcher.reader || watcher.reader.trace.id)) {
+    if (!watcher.turnActive && busy && (!watcher.reader || watcher.reader.trace.id || watcher.reader.terminal?.())) {
       const path = sourcePathFor(watcher.loc, watcher.runtime, this.env)
       if (path && path !== watcher.reader?.path) {
-        watcher.reader = createRichReader(path, watcher.runtime)
+        watcher.reader = createRichReader(path, watcher.runtime, true, ()=>this.primaryEnabled)
         watcher.attachedMidTurn = true
       }
     }
@@ -1811,6 +1893,10 @@ export class ActivityEngine {
 
     const active = activeAssessment(this.env, watcher.peer, watcher.runtime)
     const events = watcher.reader?.poll(active) ?? []
+    if(watcher.reader?.terminal?.()){
+      busy=false
+      watcher.attachedMidTurn=false
+    }
     if (this.quiet(watcher.peer, watcher.runtime, watcher.reader, active ?? null)) {
       // The pane can stay hot throughout an exact resume and after completion.
       // Do not open a synthetic turn, or catch up stale work on the next input.
@@ -1843,7 +1929,7 @@ export class ActivityEngine {
       // /new rotates the transcript — re-locate at each turn start.
       const path = sourcePathFor(watcher.loc, watcher.runtime, this.env)
       if (path && watcher.reader?.path !== path) {
-        watcher.reader = createRichReader(path, watcher.runtime)
+        watcher.reader = createRichReader(path, watcher.runtime, true, ()=>this.primaryEnabled)
       }
       // Якорь едет ВМЕСТЕ со стартом: только сервер знает его достоверно (стор
       // целиком). Клиент раньше вычислял его сам и при непрогруженной истории
@@ -1873,6 +1959,7 @@ export class ActivityEngine {
       // действия» (15.07) отменено им же: без текста ход без тулов — пустой блок.
       // Конверты маршрутизирует ingest: причина → шапка, mid-turn → шаг, дубль → дроп.
       this.ingest(watcher, raw)
+      if (raw.kind === 'tool-result') this.notifySummary()
       if (raw.kind === 'tool') {
         const s = this.summary.get(watcher.peer)
         if (s) {
