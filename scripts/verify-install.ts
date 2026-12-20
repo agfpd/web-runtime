@@ -1,3 +1,4 @@
+import {verifyDirectory} from './verify-directory.ts'
 // Standalone real macOS install proof shipped IN the package. No dependencies,
 // daemon, keychain identities, lifecycle commands or repository checkout required.
 // Usage after unpacking: bun package/scripts/verify-install.ts
@@ -42,7 +43,7 @@ async function stopServer(): Promise<void> {
   }
 }
 
-async function proveRunningConsole(executable = bin, expectedVersion = version, runEnv = env): Promise<void> {
+async function proveRunningConsole(executable = bin, expectedVersion = version, runEnv = env, check?:(origin:string)=>Promise<void>): Promise<void> {
   const peer = join(tmp, 'proof-owner')
   mkdirSync(join(peer, '.iapeer'), { recursive: true })
   writeFileSync(join(peer, '.iapeer/peer-profile.json'), JSON.stringify({
@@ -75,7 +76,7 @@ async function proveRunningConsole(executable = bin, expectedVersion = version, 
         const res = await fetch(`http://127.0.0.1:${port}/api/meta`, { signal: AbortSignal.timeout(300) })
         const meta = await res.json() as Record<string, unknown>
         if (res.ok && meta.version === expectedVersion && meta.owner === 'proof-owner') {
-          assert.equal(meta.daemon, null, 'sandbox must not discover the host daemon')
+          if(!check)assert.equal(meta.daemon, null, 'sandbox must not discover the host daemon')
           ready = true
           break
         }
@@ -83,6 +84,7 @@ async function proveRunningConsole(executable = bin, expectedVersion = version, 
       await sleep(100)
     }
     assert.ok(ready, `sandbox console did not start: ${stderr}`)
+    if(check){await check('http://127.0.0.1:'+port);return}
     const health = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(3000) }).then(r => r.json())
     assert.deepEqual(health, { ok: true, fleet: null })
     const page = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) }).then(r => r.text())
@@ -103,6 +105,7 @@ try {
   console.log(`PASS package CLI compile: strict signature + executable version ${version}`)
   await proveRunningConsole()
 
+  await verifyDirectory(env,(testEnv,check)=>proveRunningConsole(bin,version,testEnv,check))
   const validHash = hash(bin)
   const copied = execFileSync(bin, ['self-install'], { env, encoding: 'utf8', timeout: 120_000 })
   assert.match(copied, /\(copied-self\)/)

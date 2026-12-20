@@ -10,7 +10,10 @@ function ordinary(r:ConsoleMessage){
 type Starts=Map<string,number[]>
 export function discover(peers:string[],env:NodeJS.ProcessEnv):Promise<Starts>{
   return new Promise(resolve=>{
-    const worker=new Worker(new URL('./previewWorker.ts',import.meta.url).href)
+    // The second entry point is emitted as JS inside a standalone Bun
+    // executable. Resolve relative to the bundle, never the caller's cwd.
+    const entry=import.meta.path.endsWith('.ts')?'./previewWorker.ts':'./previewWorker.js'
+    const worker=new Worker(new URL(entry,import.meta.url).href)
     const finish=(rows:Starts)=>{
       clearTimeout(timer)
       worker.terminate()

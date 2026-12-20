@@ -128,7 +128,11 @@ export function selfInstall(opts: SelfInstallOptions = {}): SelfInstallResult {
       // Compile a self-contained snapshot so the installed bin does not depend on the
       // npm cache (GC'd) or the source tree. The client.html is bundled in via Bun's
       // text import, so the compiled bin serves the UI with no source tree on disk.
-      const r = runner(execPath, ['build', '--compile', '--outfile', tmp, sourceEntry], {
+      // Bun does not discover Worker URLs during compilation. Keep the CLI
+      // first; only the package entry needs the sibling worker in the image.
+      const entries = [sourceEntry]
+      if (sourceEntry === join(import.meta.dir, 'cli.ts')) entries.push(join(import.meta.dir, 'previewWorker.ts'))
+      const r = runner(execPath, ['build', '--compile', '--outfile', tmp, ...entries], {
         encoding: 'utf8',
         env,
       })
