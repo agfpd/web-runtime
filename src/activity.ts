@@ -1,3 +1,4 @@
+import {restricted} from './visibility.ts'
 import {turnStarts,windows} from './panel.ts'
 import {sessionCwd} from './sessionHead.ts'
 // ActivityEngine — the live "what is the peer doing" channel (веха 2 of the
@@ -778,10 +779,14 @@ function claudeTranscripts(cwd: string, env: NodeJS.ProcessEnv = process.env): s
   }
 }
 
-function codexTranscripts(cwd: string, env: NodeJS.ProcessEnv = process.env): string[] {
+export const normalizeCwd=(cwd:string)=>cwd.replace(/\/+$/, '').toLowerCase()
+function codexTranscripts(cwd:string,env:NodeJS.ProcessEnv){
+  const key=normalizeCwd(cwd)
+  return codexIndex(env,new Set([key])).get(key)??[]
+}
+export function codexIndex(env:NodeJS.ProcessEnv, wanted:Set<string>) {
   const root = join(homeDir(env), '.codex', 'sessions')
-  const want = cwd.replace(/\/+$/, '').toLowerCase()
-  const out: { p: string; m: number }[] = []
+  const out: { p: string; m: number; cwd:string }[] = []
   const walk = (dir: string, depth: number): void => {
     if (depth > 4) return
     let entries
@@ -796,15 +801,21 @@ function codexTranscripts(cwd: string, env: NodeJS.ProcessEnv = process.env): st
       else if (e.isFile() && e.name.startsWith('rollout-') && e.name.endsWith('.jsonl')) {
         try {
           const metaCwd = sessionCwd(p)
-          if (typeof metaCwd === 'string' && metaCwd.replace(/\/+$/, '').toLowerCase() === want) {
-            out.push({ p, m: statSync(p).mtimeMs })
+          if (typeof metaCwd === 'string' && wanted.has(normalizeCwd(metaCwd))) {
+            out.push({ p, m: statSync(p).mtimeMs,cwd:normalizeCwd(metaCwd) })
           }
         } catch {}
       }
     }
   }
   walk(root, 0)
-  return out.sort((a, b) => b.m - a.m).map(x => x.p)
+  const index=new Map<string,string[]>()
+  for(const row of out.sort((a,b)=>b.m-a.m)){
+    const files=index.get(row.cwd)??[]
+    files.push(row.p)
+    index.set(row.cwd,files)
+  }
+  return index
 }
 
 /** Начала N последних сессий пира (новейшая первой). Пустой массив = сессий не
@@ -816,14 +827,18 @@ export function recentSessionStarts(
 ): number[] {
   const loc = locatePeer(personality, env)
   if (!loc) return []
+  return locationStarts(loc,count,env)
+}
+
+export function locationStarts(loc:PeerLocation,count:number,env:NodeJS.ProcessEnv,index?:Map<string,string[]>,oc?:string|null){
   const starts: number[] = []
   for (const rt of loc.runtimes) {
     if (rt === OPENCODE_RUNTIME) {
-      const journal = opencodeJournalPath(loc.personality)
+      const journal = index?oc:opencodeJournalPath(loc.personality)
       if (journal) starts.push(...opencodeSessionStarts(journal).slice(0, count))
       continue
     }
-    const files = rt === 'codex' ? codexTranscripts(loc.cwd, env) : rt === 'claude' ? claudeTranscripts(loc.cwd, env) : []
+    const files = rt === 'codex' ? (index?index.get(normalizeCwd(loc.cwd))??[]:codexTranscripts(loc.cwd, env)) : rt === 'claude' ? claudeTranscripts(loc.cwd, env) : []
     for (const f of files.slice(0, count)) {
       const at = transcriptStartedAt(f)
       if (at > 0) starts.push(at)
@@ -849,14 +864,17 @@ export function codexLimits(peer:string,env:NodeJS.ProcessEnv){
   return path?windows(readTailObjects(path,512*1024)):[]
 }
 
-export function locatePeer(personality: string, env: NodeJS.ProcessEnv = process.env): PeerLocation | null {
-  if (!NAME_RE.test(personality)) return null
+export function profileRows(env:NodeJS.ProcessEnv):Record<string,any>[] {
   const path = join(resolveIapeerRoot(env), 'peers-profiles.json')
-  if (!existsSync(path)) return null
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8')) as { peers?: unknown }
-    const peers = Array.isArray(raw.peers) ? (raw.peers as Record<string, any>[]) : []
-    const entry = peers.find(p => p?.personality === personality)
+    return Array.isArray(raw.peers) ? raw.peers : []
+  }catch{return []}
+}
+export function locatePeer(personality:string,env:NodeJS.ProcessEnv=process.env,rows?:Record<string,any>[]):PeerLocation|null {
+  if(!NAME_RE.test(personality))return null
+  try {
+    const entry = (rows??profileRows(env)).find(p => p?.personality === personality)
     if (!entry || typeof entry.cwd !== 'string' || !entry.cwd) return null
     const def = typeof entry.default_runtime === 'string' && entry.default_runtime ? entry.default_runtime : 'claude'
     const runtimes = Array.isArray(entry.runtimes)
@@ -1563,7 +1581,8 @@ export class ActivityEngine {
         for(const step of Array.from(w.turnByCall.values()).reverse()){
           if(step.outbound||step.outcome||step.output!==undefined)continue
           if(live&&(!start||(step.at??w.turnStartedAt)<start))continue
-          row.tool=step.tool
+          row.tool=restricted(step.tool)?'Tool':step.tool
+          if(step.input&&restricted(step.input))break
           row.label=step.label
           // Keep the exact shell command local to the authenticated detail
           // handler. The standard summary endpoint never serializes label.

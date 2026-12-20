@@ -94,21 +94,21 @@ describe('runtime dot — model and warnings (docs/15 runtimes[].model / .warnin
 })
 
 // ── booting (core 0.4.136, docs/15): supervisor up, ready-gate never passed — NOT live ──
-describe('runtime dot — booting ◐ is its own state, never live', () => {
-  test('booting gets its own half dot and word, not r-live / awake', () => {
+describe('runtime dot — booting is pending, never live', () => {
+  test('booting gets the asleep ring, not r-live / awake', () => {
     const g = glyphFor({ runtime: 'codex', status: 'booting' })
-    expect(g).toContain('r-booting')
+    expect(g).toContain('r-asleep')
     expect(g).not.toContain('r-live')
-    expect(title({ runtime: 'codex', status: 'booting' })).toBe('codex — booting')
+    expect(title({ runtime: 'codex', status: 'booting' })).toBe('codex — asleep')
   })
   test('activity on a booting runtime is not read (no "working" without live)', () => {
-    expect(title({ runtime: 'codex', status: 'booting', activity: 'working' })).toBe('codex — booting')
+    expect(title({ runtime: 'codex', status: 'booting', activity: 'working' })).toBe('codex — asleep')
   })
-  test('legend shows the booting sample; system indicator distinguishes booting', () => {
-    expect(script).toContain("['r-booting', 'booting']")
+  test('three states only in legend and system indicators', () => {
+    expect(script).not.toContain("['r-booting', 'booting']")
     const fn = extract('renderSysInd')
-    expect(fn).toContain("booting ? 'booting'")
-    expect(fn).toContain("booting ? ' boot'")
-    expect(fn).toContain("!live && rts.some(r => r.status === 'booting')")
+    expect(fn).not.toContain("booting ? 'booting'")
+    expect(fn).not.toContain("booting ? ' boot'")
+    expect(fn).not.toContain("!live && rts.some(r => r.status === 'booting')")
   })
 })

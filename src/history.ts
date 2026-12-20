@@ -112,6 +112,22 @@ export class HistoryStore {
     return this.byId.get(id)
   }
 
+  // Same 40 durable rows as an initial scoped open, newest first.
+  previewRows(allowed:Set<string>){
+    const pages=new Map<string,ConsoleMessage[]>()
+    for(let i=this.messages.length-1;i>=0;i--){
+      const m=this.messages[i]!
+      if(!allowed.has(m.peer))continue
+      let page=pages.get(m.peer)
+      if(!page){
+        if(pages.size>=128)continue
+        pages.set(m.peer,page=[])
+      }
+      if(page.length<40)page.push(m)
+    }
+    return pages
+  }
+
   query(q: HistoryQuery = {}): ConsoleMessage[] {
     const limit = Math.max(1, Math.min(1000, q.limit ?? 300))
     const filtered = this.messages.filter(

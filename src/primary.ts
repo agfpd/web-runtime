@@ -1,3 +1,4 @@
+import {fields} from './visibility.ts'
 import {sessionMeta} from './sessionHead.ts'
 // On-demand replay only. No client-supplied locator, no network, no raw row
 // leaves this module. Match immutable row commitments, not "latest session".
@@ -13,7 +14,7 @@ import type {StoredToolStep} from './history.ts'
 type Failure='ambiguous'|'missing'|'restricted'|'incomplete'|'limit'
 type Call={step:StoredToolStep; key:string; input?:string; output?:string; done?:boolean; error?:boolean; bad?:boolean}
 export type Target={step:StoredToolStep; runtime:string; sequence:StoredToolStep[]; slot:number}
-export type Result={source:string;input?:string;output?:string;isError?:boolean;outputTruncated?:boolean;inputTruncated?:boolean}|{unavailable:Failure}
+export type Result={source:string;inputUnavailable?:Failure;outputUnavailable?:Failure;input?:string;output?:string;isError?:boolean;outputTruncated?:boolean;inputTruncated?:boolean}|{unavailable:Failure}
 const unavailable=(unavailable:Failure)=>({unavailable})
 const permitted:Record<string,string[]>={
  codex:['Shell','exec_command','shell','write_stdin'],
@@ -28,7 +29,7 @@ function anchor(s:StoredToolStep){
   return createHash('sha256').update(JSON.stringify([s.at,s.tool,s.label,s.input,s.output,s.outcome,!!s.isError])).digest('hex')
 }
 let active=0
-export async function primary(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp,signal:AbortSignal):Promise<Result>{
+export async function primary(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|null,signal:AbortSignal):Promise<Result>{
   if(active>=2)return unavailable('limit')
   active++
   try{return await replay(env,peer,t,blocked,signal)}catch(e){
@@ -55,7 +56,7 @@ async function* batches(fd:FileHandle,size:number,guard:()=>void){
  if(partial)throw 'incomplete'
 }
 
-async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp,signal:AbortSignal):Promise<Result>{
+async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|null,signal:AbortSignal):Promise<Result>{
   const {step,runtime}=t
   if(!supported(runtime,step.tool))return unavailable('restricted')
   const profileFile=join(resolveIapeerRoot(env),'peers-profiles.json')
@@ -177,9 +178,10 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp,
   // Compare to the committed public-tool projection, never borrow another result.
   if(step.output!==undefined&&(step.output!==c.step.output||!!step.isError!==!!c.step.isError))return unavailable('incomplete')
   if(step.input!==undefined&&step.input!==c.step.input)return unavailable('incomplete')
-  if([c.input,c.output].some(x=>x&&blocked.test(x)))return unavailable('restricted')
-  const input=capBody(c.input),output=c.output===undefined?undefined:capBody(c.output)
-  return {source:runtime,input:input.text,inputTruncated:input.truncated,output:output?.text,outputTruncated:output?.truncated,isError:c.error}
+  if(blocked&&[c.input,c.output].some(x=>x&&blocked.test(x)))return unavailable('restricted')
+  const safe=fields(c.input,c.output)
+  const input=safe.input===undefined?undefined:capBody(safe.input),output=safe.output===undefined?undefined:capBody(safe.output)
+  return {source:runtime,...safe,input:input?.text,inputTruncated:input?.truncated,output:output?.text,outputTruncated:output?.truncated,isError:c.error}
 }
 import {createHash} from 'node:crypto'
 function sourcePrefix(path:string){return createHash('sha256').update(basename(path)).digest('hex').slice(0,32)}

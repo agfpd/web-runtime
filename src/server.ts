@@ -1,3 +1,5 @@
+import {restricted} from './visibility.ts'
+import {previewService} from './previews.ts'
 import {avatar} from './panel.ts'
 import {codexLimits} from './activity.ts'
 // The console server — ONE loopback HTTP surface serving both console faces:
@@ -392,6 +394,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const aliasKey = randomBytes(32)
   const revision = (peer: string, name: string, template: string) =>
     createHmac('sha256', aliasKey).update(JSON.stringify([peer, name, template])).digest('hex')
+  const previews=previewService(env,opts.store,opts.sessionStarts)
   const details = new ToolDetails(env)
   if(opts.activity)details.listen(mode=>{opts.activity!.primaryEnabled=mode.enabled})
   const receipts = new SendReceipts(env)
@@ -551,7 +554,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
-          toolDetails: 1, boundTts: 1, boundFiles: 1,
+          chatPreviews: 1, toolDetails: 1, boundTts: 1, boundFiles: 1,
           recoverPage: 40,
           messagePage: 40,
           turnPage: 12,
@@ -563,6 +566,10 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       }
 
       // ── chat: history ──────────────────────────────────────────────────────
+      if(path==='/api/chat-previews'){
+        if(method!=='GET'||url.search)return json(400,{})
+        return Response.json({previews:await previews.list()},{headers:{'Cache-Control':'private, no-store'}})
+      }
       if (path === '/api/messages') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
         const peerParam = url.searchParams.get('peer')?.trim().toLowerCase() || undefined
@@ -633,7 +640,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
               if (m.id > after) send('message', JSON.stringify(bound.project(m)), String(m.id))
             }
           }
-          return opts.hub.subscribe(m => send('message', JSON.stringify(bound.project(m)), String(m.id)))
+          return opts.hub.subscribe(m => send('message', JSON.stringify({...bound.project(m),...previews.live(m)}), String(m.id)))
         })
       }
 
@@ -684,7 +691,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const engine = opts.activity
         return sseResponse(send => {
           const stopMode=details.listen(mode=>send('detail-mode',JSON.stringify(mode)))
-          const push = () => send('summary', JSON.stringify({ peers: engine.summarySnapshot().map(({label,...safe})=>safe) }))
+          const push = () => send('summary', JSON.stringify({ peers: engine.summarySnapshot().map(({peer,busy,runtime,since,tokens,tool})=>({peer,busy,runtime,since,tokens,tool:tool&&!restricted(tool)?tool:undefined})) }))
           push()
           // Coalesce notification bursts to at most ~2 frames/s.
           let pending: ReturnType<typeof setTimeout> | null = null
@@ -1130,6 +1137,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           try {
             const snapshot = JSON.parse(r.body)
             noteFleetSnapshot(snapshot)
+            previews.fleet(snapshot.peers)
             if (Array.isArray(snapshot.notices)) snapshot.notices = webNotices(snapshot.notices, incidents)
             opts.activity?.projectFleet(snapshot)
             return json(200, snapshot)

@@ -30,7 +30,7 @@ test('disclose scoped tool records only after explicit mode change, never on ord
     turns.append(records)
     const projected=mode.history(records).steps as {detailId?:string}[]
     expect(JSON.stringify(projected)).not.toContain('SYNTHETIC')
-    expect(projected.map(s=>!!s.detailId)).toEqual([true,true,false,false,false,false,true,false,true,true,true])
+    expect(projected.map(s=>!!s.detailId)).toEqual([true,true,true,true,true,true,true,false,true,true,true])
     const raw=codexRichEvents({type:'response_item',payload:{type:'custom_tool_call',name:'exec',call_id:'k',input:'text(await tools.exec_command({cmd:"pwd"}))'}})[0]!
     expect(raw.kind).toBe('tool')
     const event=mode.event({...raw,seq:1,ts:'x',turnId:'echo:10',peer:'echo'} as any)
@@ -52,6 +52,12 @@ test('disclose scoped tool records only after explicit mode change, never on ord
     expect(await body.json()).toMatchObject({output:'SYNTHETIC'})
     const custom=await post({...query,detailId:projected.at(-1)!.detailId})
     expect(await custom.json()).toMatchObject({tool:'calendar.lookup',input:'day',output:'SYNTHETIC',isError:true})
+    for(const [i,fields] of [[2,{input:'eval(load("send"))',output:'SYNTHETIC'}],[3,{inputUnavailable:'restricted'}],[4,{inputUnavailable:'restricted',outputUnavailable:'restricted'}],[5,{input:'test',outputUnavailable:'restricted'}]] as const){
+      const result=await (await post({...query,detailId:projected[i].detailId})).json() as any
+      expect(result).toMatchObject(fields)
+      if(result.inputUnavailable)expect(result.input).toBeUndefined()
+      if(result.outputUnavailable)expect(result.output).toBeUndefined()
+    }
     const changed=mode.history({...records,steps:[{...records.steps[0],output:'changed'} as any]}).steps[0] as any
     expect(changed.detailId).not.toBe(query.detailId)
     expect((await post({...query,turnId:'echo:101'})).status).toBe(404)
@@ -62,4 +68,21 @@ test('disclose scoped tool records only after explicit mode change, never on ord
     expect((await post({...on,enabled:false},true)).status).toBe(200)
     expect((await post(query)).status).toBe(409)
   }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+test('history and live allow message bodies, not wrappers, raw labels, private paths or receipts',()=>{
+  const details=new ToolDetails({IAPEER_ROOT:'/nonexistent'})
+  const meta={peer:'echo',turnId:'echo:1',ts:'now',seq:1,originalEnvelope:'PRIVATE'}
+  const inbound={kind:'inbound-step',from:'alpha',fromRuntime:'codex',body:'hello\n[iapeer taskId=12345678-1234-1234-1234-123456789012]',attachments:['/PRIVATE']}
+  const out={kind:'tool',outbound:true,tool:'IAP',label:'alpha · codex',outcome:'accepted',input:'reply',output:'PRIVATE'}
+  const restricted={kind:'tool',tool:'js',input:'Bearer mock-test-1234',outcome:'PRIVATE',label:'PRIVATE'}
+  const live=[inbound,out,restricted].map(e=>details.event({...meta,...e} as any))
+  const history=details.history({...meta,inbound,steps:[out,restricted]} as any)
+  for(const row of [live,history]){
+    const body=JSON.stringify(row)
+    expect(body).not.toMatch(/PRIVATE|taskId|mock-test/)
+    expect(body).toContain('hello')
+    expect(body).toContain('reply')
+    expect(body).toContain('accepted')
+  }
 })

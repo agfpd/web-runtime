@@ -162,7 +162,6 @@
   .dot.on { background: var(--live); }
   /* Связь ещё устанавливается: доказательства отказа нет — не красный (0.22.3). */
   .dot.conn { background: var(--asleep); opacity: .6; }
-  .dot.boot { background: linear-gradient(90deg, var(--live) 50%, transparent 50%); box-shadow: inset 0 0 0 1.5px var(--live); }
   main { flex: 1; display: flex; min-height: 0; }
   /* ── sidebar ── */
   #sidebar {
@@ -197,10 +196,9 @@
   .rdot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--rt); flex: none; }
   .rdot.r-live { background: var(--rt); }
   .rdot.r-asleep { background: transparent; }
-  /* ◐ booting (ядро 0.4.136, docs/15): супервизор поднят, ready-gate ещё не пройден —
-     НЕ live: залита только половина. */
-  .rdot.r-booting { background: linear-gradient(90deg, var(--rt) 50%, transparent 50%); }
-  .rdot.r-stopped { background: transparent; opacity: .35; }
+  .rdot.r-stopped { position:relative;width:12px;height:12px;border-width:1.5px;background:transparent; }
+  .rdot.r-stopped::before,.rdot.r-stopped::after {content:'';position:absolute;left:50%;top:50%;width:7px;height:1.5px;border-radius:1px;background:var(--rt);transform:translate(-50%,-50%) rotate(45deg)}
+  .rdot.r-stopped::after {transform:translate(-50%,-50%) rotate(-45deg); }
   #legend {
     padding: 7px 12px; border-top: 1px solid var(--separator); color: var(--tertiary-label);
     font-size: 10.5px; line-height: 1.5; flex: none;
@@ -731,7 +729,7 @@ body:not([data-access]) > :is(header,main),body[data-access] #accessStatus,
 body:not([data-access=gate]) #lab-logout {display:none!important}
 #accessStatus {color:var(--label);padding:calc(32px + env(safe-area-inset-top)) 16px}
 #accessStatus button {font:inherit;padding:12px}
-body:not([data-access=gate]) #healthBtn{display:none}
+
 #healthBtn{color:var(--tint);background:none;font:inherit;border:none;min-height:44px;cursor:pointer;flex:none}
 #healthRows{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}
 #latest { position:absolute;bottom:calc(var(--comp-h) + 8px);right:14px;z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid var(--separator);background:var(--bg);color:var(--tint);font:24px system-ui;box-shadow:0 2px 10px #0003;cursor:pointer }
@@ -851,7 +849,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #fleetDetails #linkFleet,#settings footer span {display:inline}
   #runtimeRows small {color:var(--secondary-label)}
   #sidebar {background:var(--bg)}
-  body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle):not(.boot)) #settingsOpen {box-shadow:inset 0 0 0 2px var(--stopped)}
+  body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen {box-shadow:inset 0 0 0 2px var(--stopped)}
   #settingsOpen {color:var(--accent);background:var(--bg2);border:1px solid var(--chip-bg);border-radius:50%;width:41px;height:41px;display:grid;place-items:center;cursor:pointer}
   #settings {width:100%;height:var(--visible);max-width:none;max-height:none;border:0;border-radius:0;padding:calc(8px + env(safe-area-inset-top)) 16px calc(20px + var(--safe-b))}
   #settings section {max-width:500px;margin:auto}
@@ -888,9 +886,10 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   .peer .portrait,#peerAvatar {position:relative;overflow:hidden}
   .portrait img,#peerAvatar img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
   #peers {flex:1 0 110px;overflow-y:auto;overscroll-behavior:contain}
-  #legend {padding:12px 6px 1px;background:color-mix(in srgb,var(--label) 6%,var(--bg));color:var(--secondary-label);font-size:13px}
-  #legend>.lrow {justify-content:center;gap:6px 14px}
-  #legend>.lrow2 {margin-top:10px}
+  #legend {padding:6px 4px;line-height:16px;background:color-mix(in srgb,var(--label) 6%,var(--bg));color:var(--secondary-label);font-size:13px}
+  #legend>.lrow {justify-content:safe center;gap:4px clamp(6px,3vw,12px);flex-wrap:nowrap;overflow:auto;scrollbar-width:none}
+  #legend>.lrow2 {margin-top:4px}
+  #legend>.lrow>span {flex:none}
   #healthBtn {background:color-mix(in srgb,var(--label) 6%,var(--bg));font-weight:600}
   #emptySearch:not([hidden]) {flex:1}
   #peers:empty:has(+ #emptySearch:not([hidden])) {display:none}
@@ -915,6 +914,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
     <button id="themeBtn" class="iconbtn themebtn" data-label="Тема" title="theme" aria-label="theme"></button>
     <button id="pushBtn" class="iconbtn themebtn" data-label="Уведомления" title="notifications" aria-label="notifications" hidden></button>
     <button id="detailBtn" type="button" data-label="Режим истории" hidden>Standard</button>
+    <button id="healthBtn" type="button">Connection details</button>
     <button type="button" id="lab-logout">Выйти</button>
     <details id="fleetDetails">
       <summary>Состояние флота</summary>
@@ -943,7 +943,6 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
     <div id="pendingWarning" role="alert" hidden>Some pending messages could not be recovered or cleared. Check history before sending.</div>
     <div id="peers"></div><div id="emptySearch" hidden>Ничего не найдено</div>
     <div id="legend"></div>
-    <button id="healthBtn" type="button">Connection details</button>
 
   </div>
   <div id="chat">
@@ -1022,7 +1021,7 @@ const state = {
   peers: [],                    // fleet snapshot rows
   messages: [],                 // ConsoleMessage[] sorted by id
   msgIds: new Set(),
-  previews:new Map(),rememberPreview,
+  previews:new Map(),
   selected: null,               // personality
   unread: Object.create(null),
   filter: '',
@@ -1174,7 +1173,7 @@ function renderHealth(){
     row.name+' × '+row.count+(row.max?' · max '+row.max+' ms':'')).join('\n') || 'No recent checks';
 }
 window.gateHealth=function(phase,result,ms){
-  if(window.gateReady!==true || typeof phase!=='string' || !Object.hasOwn(healthPhases,phase) ||
+  if((window.gateReady!==true&&!full) || typeof phase!=='string' || !Object.hasOwn(healthPhases,phase) ||
      !Number.isFinite(ms) || ms<0 || !$('healthDialog'))return;
   const label=healthLabel(result);
   if(!label)return;
@@ -1191,7 +1190,7 @@ window.gateHealth=function(phase,result,ms){
 document.addEventListener('visibilitychange',()=>window.gateHealth('visibility',document.hidden?'hidden':'visible',0));
 for(const event of ['offline','online'])window.addEventListener(event,()=>window.gateHealth('connectivity',event,0));
 $('healthBtn').onclick=()=>{
-  if(full || gateLocked())return;
+  if(!receiptScope || gateLocked())return;
   expireHealth();renderHealth();$('healthDialog').showModal();
 };
 $('healthClose').onclick=()=>$('healthDialog').close();
@@ -1303,6 +1302,8 @@ async function loadSnapshot() {
   banner.textContent = banner.hidden ? '' : 'No peers';
   state.peers = body.peers.filter(p=>p && typeof p.personality==='string' && p.personality && (full || (!isSystemPeer(p) && !isHumanPeer(p))));
   if(state.selected && !allowed(state.selected)) $('back').click();
+  for(const peer of state.previews.keys())if(!allowed(peer))state.previews.delete(peer);
+  if(!previewStarted)requestPreviews();
   if (body.version) $('daemonLabel').textContent = `daemon ${body.version}`;
   renderPeers();
   renderChatHeader();
@@ -1323,7 +1324,7 @@ function runtimeColor(rt) { return RUNTIME_COLOR[rt] || 'rgb(142,142,147)'; }
 // «awake · idle»; unknown — так и говорим; ОТСУТСТВИЕ activity — «нет заявления»,
 // а не idle и не working (обязательство клиента в доке 15). Приёмка Бориса 17.10:
 // простаивающий пир не подписан «working», занятый — подписан.
-const STATUS_WORD = { live: 'awake', booting: 'booting', asleep: 'asleep', stopped: 'stopped' };
+const STATUS_WORD = { live: 'awake', booting: 'asleep', asleep: 'asleep', stopped: 'stopped' };
 const ACTIVITY_WORD = { working: 'working', idle: 'awake · idle', unknown: 'awake · activity unknown' };
 function runtimeStateWord(rt) {
   if (rt.status === 'live' && typeof rt.activity === 'string') return ACTIVITY_WORD[rt.activity] || 'awake · ' + esc(rt.activity);
@@ -1342,7 +1343,7 @@ function peerWarnings(p) {
 }
 function glyphFor(rt) {
   const color = runtimeColor(rt.runtime);
-  const cls = 'rdot ' + (rt.status === 'live' ? 'r-live' : rt.status === 'booting' ? 'r-booting' : rt.status === 'stopped' ? 'r-stopped' : 'r-asleep');
+  const cls = 'rdot ' + (rt.status === 'live' ? 'r-live' : rt.status === 'stopped' ? 'r-stopped' : 'r-asleep');
   const warns = runtimeWarnings(rt);
   const title = esc(rt.runtime) + ' — ' + runtimeStateWord(rt) +
     (typeof rt.model === 'string' && rt.model ? ' · ' + esc(rt.model) : '') +
@@ -1411,7 +1412,7 @@ function renderLegend() {
   // Образцы состояний — с ВИДИМЫМИ подписями (правка владельца: «не подписано, что
   // значат кружки»); подсказки не читаются без наведения. Обе строки собраны одной
   // структурой (.lrow → .lrow), поэтому стоят ровно друг под другом.
-  const samples = [['r-live', 'awake'], ['r-booting', 'booting'], ['r-asleep', 'asleep'], ['r-stopped', 'stopped']].map(
+  const samples = [['r-live', 'awake'], ['r-asleep', 'asleep'], ['r-stopped', 'stopped']].map(
     ([cls, label]) =>
       '<span class="lrow" style="gap:4px"><span class="rdot mono ' + cls + '" title="' + label + '"></span>' + label + '</span>',
   ).join('');
@@ -1427,15 +1428,14 @@ function renderSysInd() {
   $('sysInd').innerHTML = sys.map(p => {
     const rts = p.runtimes || [];
     const live = rts.some(r => r.status === 'live');
-    const booting = !live && rts.some(r => r.status === 'booting');
     const stopped = rts.length > 0 && rts.every(r => r.status === 'stopped');
     // Зелёный = сессия поднята («working» — только по activity, docs/15). Иначе приглушённый — но НЕ красный: пир вроде
     // voice-notifier остановлен по замыслу, тревожить этим владельца незачем;
     // точную причину несёт подсказка.
     const working = rts.some(r => r.status === 'live' && r.activity === 'working');
-    const title = p.personality + ' — ' + (working ? 'working' : live ? 'awake' : booting ? 'booting' : stopped ? 'stopped' : 'asleep');
+    const title = p.personality + ' — ' + (working ? 'working' : live ? 'awake' : stopped ? 'stopped' : 'asleep');
     return '<button class="sysind" data-peer="' + esc(p.personality) + '" title="' + esc(title) + '">' +
-      '<span class="dot' + (live ? ' on' : booting ? ' boot' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
+      '<span class="dot' + (live ? ' on' : stopped ? ' rdot r-stopped mono' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
   }).join('');
   for (const b of $('sysInd').querySelectorAll('.sysind')) {
     b.addEventListener('click', () => { $('settings').close(); selectPeer(b.dataset.peer); });
@@ -1464,17 +1464,43 @@ function chatStamp(ms) {
   return d.toLocaleDateString('ru-RU',ms>=today.getTime()?{weekday:'short'}:{day:'2-digit',month:'2-digit'});
 }
 
-// Only scoped session rows and live deliveries. Never the global replay seed,
-// drafts, tool history, old pages or an additional per-peer history request.
-function rememberPreview(peer,rows) {
-  let latest=state.previews.get(peer);
-  for(const m of rows){
-    if(m.peer!==peer||m.kind||!['in','out'].includes(m.dir)||!Number.isSafeInteger(m.id))continue;
-    if(!latest||m.id>latest.id)latest=m;
+// Only the server projection can populate the list. Invalidate an in-flight
+// page on a live delivery; never borrow text from an unscoped replay or draft.
+let previewEpoch=0,previewTimer,previewStarted=false,previewActive=false;
+function clearPreviews(){
+  ++previewEpoch;
+  clearTimeout(previewTimer);
+  previewStarted=false;
+  state.previews.clear();
+  renderPeers();
+}
+function requestPreviews(){
+  if(state.meta?.chatPreviews!==1||!receiptScope||gateLocked())return;
+  previewStarted=true;
+  ++previewEpoch;
+  clearTimeout(previewTimer);
+  if(!previewActive)previewTimer=setTimeout(refreshPreviews,80);
+}
+async function refreshPreviews(){
+  const ticket=previewEpoch,scope=receiptScope,baseline=new Map(state.previews);
+  previewActive=true;
+  try{
+    const {status,body}=await fetchJson('/api/chat-previews');
+    if(ticket!==previewEpoch||receiptScope!==scope||gateLocked())return;
+    for(const [peer,m] of baseline)if(state.previews.get(peer)===m)state.previews.delete(peer);
+    if(status===200&&Array.isArray(body?.previews)){
+      for(const m of body.previews)if(allowed(m.peer)&&m.id>(state.previews.get(m.peer)?.id||0))state.previews.set(m.peer,m);
+    } else previewStarted=false;
+    renderPeers();
+  }finally{
+    previewActive=false;
+    if(ticket!==previewEpoch&&previewStarted)requestPreviews();
   }
-  if(latest&&Date.parse(latest.ts)>=(state.cutoff[peer]??0))state.previews.set(peer,latest);
-  else state.previews.delete(peer);
-  if(state.historyLoading[peer]||state.selected===peer)renderPeers();
+}
+function livePreview(m){
+  if(m.previewSafe!==true||!allowed(m.peer)||m.kind||typeof m.text!=='string'||!Number.isSafeInteger(m.id)||m.id<=(state.previews.get(m.peer)?.id||0))return;
+  state.previews.set(m.peer,{peer:m.peer,id:m.id,ts:m.ts,dir:m.dir,text:Array.from(m.text.trim().replace(/\s+/g,' ').slice(0,321)).slice(0,160).join('')});
+  renderPeers();
 }
 
 function mountAvatar(container,id) {
@@ -1634,7 +1660,7 @@ async function loadPeerHistory(peer) {
   state.noOlder[peer] = body.hasOlder === false;
   state.olderBefore[peer] = body.messages[0]?.id;
   mergeMessages(body.messages);
-  state.rememberPreview?.(peer,body.messages);
+
   if(state.meta?.recoverPage===40 && !state.recovery.has(peer)){
     state.recovery.set(peer,{epoch,id:body.messages.at(-1)?.id||0});
     recoverChat(peer);
@@ -2480,7 +2506,7 @@ function appendLive(m) {
   state.msgIds.add(m.id);
   const outOfOrder=m.id < state.lastMsgId;
   state.messages.push(m);
-  rememberPreview(m.peer,[m]);
+
   if(outOfOrder)state.messages.sort((a,b)=>a.id-b.id);
   if (m.id > state.lastMsgId) state.lastMsgId = m.id; // якорь SSE-replay не отстаёт
   // Ход, стартовавший до записи нашего сообщения (гонка verdict/turn-start),
@@ -2733,7 +2759,7 @@ function renderStepHtml(s, i, tkey) {
     } catch {}
   }
   let body = '';
-  if (s.open && s.input) {
+  if ((s.open || s.outbound) && s.input) {
     body += '<pre class="io"><span class="iolabel">' + (s.outbound ? 'message' : 'input') + (s.inputTruncated ? ' (truncated)' : '') +
       '</span>' + esc(s.input) + '</pre>';
   }
@@ -2741,8 +2767,8 @@ function renderStepHtml(s, i, tkey) {
     body += '<pre class="io"><span class="iolabel">result' + (s.outputTruncated ? ' (truncated)' : '') +
       '</span>' + esc(s.output) + '</pre>';
   }
-  return '<div class="' + cls + (s.input||s.output?'':s.outbound?' flat':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
-    '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!s.open+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
+  return '<div class="' + cls + (s.outbound?' flat open':s.input||s.output?'':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
+    '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!(s.open||s.outbound)+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
     '<span class="tname">' + esc(name) + '</span>' +
     (label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
     '<div class="tbody">' + body + '</div></div>';
@@ -3116,16 +3142,17 @@ async function disclose(card,s,t){
   body.append(document.createTextNode((result.source?'Source: '+result.source+' · ':'')+status));
   for(const key of ['label','input','output']){
     const value=result[key],truncated=result[key+'Truncated'];
-    if(value===undefined&&!truncated)continue;
+    const reason=result[key+'Unavailable'];
+    if(value===undefined&&!truncated&&!reason)continue;
     const line=document.createElement('pre'),label=document.createElement('span');
     line.className='io';label.className='iolabel';
     label.textContent=(key==='output'&&result.isError?'error':key)+(truncated?' (truncated)':'');
-    line.append(label,document.createTextNode(typeof value==='string'?value:'Unavailable'));
+    line.append(label,document.createTextNode(reason?'Unavailable: '+reason:typeof value==='string'?value:'Unavailable'));
     body.append(line);
   }
   if(!body.childElementCount)body.append(document.createTextNode(' · Not recorded or no result yet.'));
-  else if(result.input===undefined&&!result.inputTruncated)body.append(document.createTextNode('Input not recorded.'));
-  else if(result.output===undefined&&!result.outputTruncated)body.append(document.createTextNode('No recorded result yet.'));
+  else if(result.input===undefined&&!result.inputTruncated&&!result.inputUnavailable)body.append(document.createTextNode('Input not recorded.'));
+  else if(result.output===undefined&&!result.outputTruncated&&!result.outputUnavailable)body.append(document.createTextNode('No recorded result yet.'));
   preserveReading();
 }
 window.addEventListener('offline',()=>applyMode(null));
@@ -3745,6 +3772,7 @@ window.addEventListener('gate-suspend',suspend);
 window.addEventListener('gate-resume',()=>{
   if (full || gateLocked() || !receiptScope) return;
   backgroundAt=0;
+  loadSnapshot();
   loadNotices();
   scheduleViewport();
   checkPending();
@@ -3841,7 +3869,7 @@ async function recoverChat(peer){
       const next=result.body.nextAfter??last;
       if(!Number.isSafeInteger(next)||next<last||(more && next<=cursor.id))break;
       const added=mergeMessages(rows);
-      rememberPreview(peer,rows);
+
       cursor.id=next;
       if(!more)cursor.epoch=epoch;
       if(added || cursor.failed){cursor.failed=false;renderLog(true)}
@@ -3862,6 +3890,7 @@ function connectStream() {
   lastStreamEventAt = Date.now();
   es.onopen = () => {
     if(es!==esStream || gateLocked())return;
+    if(state.streamEpoch)requestPreviews();
     state.streamEpoch++;
     if(state.selected)recoverChat(state.selected);
     setLink('dotStream', 'linkStream', 'chat stream', 'on'); lastStreamEventAt = Date.now(); };
@@ -3872,6 +3901,7 @@ function connectStream() {
     if(es!==esStream || gateLocked())return;
     try {
       const m=JSON.parse(ev.data);
+      livePreview(m);
       appendLive(m);
       const cursor=state.recovery.get(m.peer);
       if(cursor?.epoch===state.streamEpoch && Number.isSafeInteger(m.id))cursor.id=Math.max(cursor.id,m.id);
@@ -3928,7 +3958,7 @@ function connectFleetEvents() {
 document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
 $('peerWarn').addEventListener('click', e => { e.stopPropagation(); $('warnList').classList.toggle('open'); });
 $('fleetDetails').ontoggle=renderRuntimeRows;
-window.addEventListener('gate-suspend',()=>{$('settings')?.close();applyMode(null);resetPanel()});
+window.addEventListener('gate-suspend',()=>{$('healthDialog')?.close();$('settings')?.close();applyMode(null);resetPanel();clearPreviews()});
 $('settingsOpen').onclick=()=>$('settings').showModal();
 $('settingsClose').onclick=()=>$('settings').close();
 $('filter').addEventListener('input', e => { state.filter = e.target.value; $('peers').scrollTop=0; renderPeers(); });

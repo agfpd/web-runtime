@@ -291,9 +291,13 @@ source of both states is Doc via Fleet, never a local inference by Web.
 ## Owner directory and disclosure (0.22.27)
 
 The list keeps the original Fleet order (busy first, then last activity).
-Incoming counts are per-tab, not Telegram read receipts. Previews use live
-delivery and sessions already fetched for that chat. No additional history
-requests. A cold list may have blank previews. Settings retain the existing
+Incoming counts are per-tab, not Telegram read receipts. After a fleet snapshot one asynchronous, no-store
+GET /api/chat-previews (chatPreviews:1) projects up to 128 artificial peers.
+Only ordinary messages within the initial 40 rows and last two sessions
+qualify. Discovery runs in one worker (1.8 s timeout), not a request per
+chat. Missing session evidence gives an empty preview. A newer live message
+with previewSafe wins over an in-flight batch. Both paths cap at 160 Unicode
+code points. This changes neither push consent nor the push payload. Settings retain the existing
 controls; a missing capability stays hidden. The elapsed time is the turn's,
 not the age of a shell process. Fleet events invalidate snapshots. For a
 working runtime the daemon marker in logs/iapeer/turns.log supplies the start
@@ -313,8 +317,11 @@ or ordinary tool events. Existing owner-visible IAP messages are not tool
 bodies. Disclosure is a separate no-store request bound to the current mode
 revision and exact step. For supported native records the server verifies the
 source event or a unique, anchored legacy sequence. Never match by timestamp
-alone. Truncated bodies are marked. Restricted internal records, unresolved
-wrappers, missing or ambiguous sources and lookup limits are not a reason to
+alone. Truncated bodies are marked. Recorded JavaScript is text, never evaluated.
+A withheld input or output has an explicit reason; a private read also
+withholds unlabelled output. This recognizer handles known envelope and
+credential formats, not arbitrary encoding or unlabelled secrets.
+Restricted internal records, missing or ambiguous sources and lookup limits are not a reason to
 disclose another call. Discovery reads at most 1 MiB per header; native lookup
 has a 160 MiB journal budget and a 2.4 s cooperative deadline. Use a paired
 gateway with the correct HTML digest and explicit route support.

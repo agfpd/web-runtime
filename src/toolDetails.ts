@@ -1,3 +1,4 @@
+import {fields,restricted,publicText,correspondence} from './visibility.ts'
 import {createHmac, randomBytes} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname, join} from 'node:path'
@@ -10,27 +11,24 @@ import {NAME_RE} from './constants.ts'
 const nonce=()=>randomBytes(16).toString('hex')
 const reply=(status:number, body:unknown={ok:false})=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
 const tools=new Set(['Shell','Read','Bash','exec_command','exec','Patch','Computer Use','js','shell','Edit','Write','Grep','Glob','apply_patch','write_stdin','bash','read','edit','write','grep','glob'])
-// Only inert expressions and explicit single native invocations in JS wrappers.
-// Never evaluate or follow helper references. A command is data, not an instruction.
-function simpleScript(raw:string):boolean{
-  let code=raw.trim()
-  if(code.startsWith('{')){
-    try{code=JSON.parse(code).code.trim()}catch{return false}
-  }
-  if(/^text\([0-9 +*/.-]+\);?$/.test(code))return true
-  const arg=/^(?:text\()?await tools\.exec_command\((\{[\s\S]*\})\)\)?;?$/.exec(code)?.[1]
-  if(!arg)return false
-  try{
-    const input=JSON.parse(arg.replace(/([{,]\s*)(cmd|workdir|yield_time_ms|max_output_tokens)\s*:/g,'$1"$2":'))
-    return typeof input.cmd==='string'
-  }catch{return false}
-}
-const internal=/(?:<\/?(?:iap|system|developer|analysis|reasoning|originalEnvelope)\b|originalEnvelope|(?:^|[^a-z])iapeer(?:[^a-z]|$)|send_to_peer|mcp__iapeer|delivery-acceptance|system[_ -]?(prompt|instructions)|developer[_ -]?message|\.iapeer\/|IAPEER\.md|\bAGENTS\.md|\brole["']?\s*:\s*["'](?:developer|system)|\b(?:codex|claude)\/sessions)/i
 function eligible(s:StoredToolStep){
-  if(s.outbound||internal.test(s.tool)||s.tool==='IAP'||(!tools.has(s.tool)&&!/^[A-Za-z0-9_.:/-]{1,128}$/.test(s.tool)))return false
-  if([s.input,s.output,s.label].some(x=>x!==undefined&&(typeof x!=='string'||internal.test(x))))return false
-  if(s.tool==='exec'||s.tool==='js')return !s.inputTruncated && simpleScript(s.input||'')
-  return true
+  return !s.outbound&&!restricted(s.tool)&&s.tool!=='IAP'&&(tools.has(s.tool)||/^[A-Za-z0-9_.:/-]{1,128}$/.test(s.tool))
+}
+function pick(row:object,keys:string[]){
+  return Object.fromEntries(keys.filter(k=>Object.hasOwn(row,k)).map(k=>[k,(row as any)[k]]))
+}
+const eventKeys=['kind','peer','turnId','ts','seq','at']
+function inbound(s:{body:string;topic?:string;attachments?:string[]}){
+  const {topic,attachments}=s
+  return {...pick(s,[...eventKeys,'from','fromRuntime','fromIntelligence','sentAt','bodyTruncated']),
+    body:correspondence(s.body),...(topic&&!restricted(topic)?{topic}:{}),
+    ...(attachments?.length?{attachments:attachments.map(()=> 'file')}:{})}
+}
+function comment(s:{text:string}){
+  return {...pick(s,[...eventKeys,'textTruncated']),text:publicText(s.text)}
+}
+function status(value:unknown){
+  return typeof value==='string'&&(/^exit -?[0-9]{1,10}$/.test(value)||['accepted','queued','pending','failed','unknown','finished'].includes(value))?value:undefined
 }
 type Mode={enabled:boolean,revision:string}
 type LiveTool=Extract<ActivityEvent,{kind:'tool'}>
@@ -59,16 +57,17 @@ export class ToolDetails{
     const {input,output,label}=s
     // Project by allowlist: additions to the source format are never public by default.
     const row:Record<string,unknown>={}
-    for(const key of ['peer','ts','seq','turnId','callId','kind','at','tool','outcome','outbound','inputTruncated','outputTruncated','isError']){
+    for(const key of ['peer','ts','seq','turnId','callId','kind','at','tool','outbound','inputTruncated','outputTruncated','isError']){
       if(Object.hasOwn(s,key))row[key]=(s as unknown as Record<string,unknown>)[key]
     }
-    if(s.outbound && s.tool==='IAP')return {...row,input,label}
-    if(s.tool==='Computer Use' && label && !internal.test(label))row.label=label
+    if(status(s.outcome))row.outcome=s.outcome
+    if(s.outbound && s.tool==='IAP')return {...row,input:correspondence(input??''),label:label&&/^[a-z][a-z0-9-]{0,31} · ([a-z][a-z0-9-]{0,31}( [(]requested[)])?|channel unknown)$/.test(label)?label:undefined}
+    if(!eligible(s))row.tool='Tool'
     return {...row,completed:output!==undefined,scriptCompleted:output?.startsWith('Script completed\n'),
       ...(eligible(s)?{detailId:this.id(peer,turn,index,s)}:{})}
   }
   history(t:StoredTurn){
-    return {...t,steps:t.steps.map((s,i)=>s.kind==='text'||s.kind==='inbound'?s:this.project(s,t.peer,t.id,'h'+i))}
+    return {...pick(t,['id','peer','runtime','startedAt','endedAt','durationMs','tokens','afterId','bodiesTrimmed']),inbound:t.inbound&&inbound(t.inbound),steps:t.steps.map((s,i)=>s.kind==='text'?comment(s):s.kind==='inbound'?inbound(s):this.project(s,t.peer,t.id,'h'+i))}
   }
   event(e:ActivityEvent){
     if(e.kind==='tool')return this.project(e,e.peer,e.turnId,'l'+e.seq+':'+(e.callId||''))
@@ -77,7 +76,9 @@ export class ToolDetails{
       const r={peer,ts,seq,turnId,callId,kind,outputTruncated,isError}
       return {...r,completed:true,scriptCompleted:output?.startsWith('Script completed\n')}
     }
-    return e
+    if(e.kind==='text')return comment(e)
+    if(e.kind==='inbound'||e.kind==='inbound-step')return inbound(e)
+    return pick(e,[...eventKeys,'runtime','afterId','durationMs','steps','tokens','chars'])
   }
   private find(opts:ConsoleServerOptions,peer:string,turn:string,id:string):Target|undefined{
     // Read the original record only. No second history, no transcript or file API.
@@ -134,7 +135,7 @@ export class ToolDetails{
       if(panel){
         if(!this.current().enabled||typeof peer!=='string'||!NAME_RE.test(peer)||req.headers.get('x-iapeer-peer')!==peer)return reply(403)
         const s=opts.activity?.summarySnapshot().find(s=>s.peer===peer)
-        if(!s?.busy||!s.tool||!s.since||!s.label||!tools.has(s.tool)||internal.test(s.label)||/[\r\n\0]/.test(s.label)||Buffer.byteLength(s.label)>512)return reply(404)
+        if(!s?.busy||!s.tool||!s.since||!s.label||!tools.has(s.tool)||restricted(s.label)||/[\r\n\0]/.test(s.label)||Buffer.byteLength(s.label)>512)return reply(404)
         return reply(200,{peer,revision,tool:s.tool,label:s.label,since:s.since})
       }
       if(!this.current().enabled||typeof peer!=='string'||!NAME_RE.test(peer)||req.headers.get('x-iapeer-peer')!==peer||
@@ -148,7 +149,7 @@ export class ToolDetails{
       // every session to reproduce fields the web ledger already owns.
       const needReplay=step.sourceHash||step.input===undefined||step.output===undefined
       if(lower||(native&&needReplay)){
-        const result=await primary(this.env,peer,target,internal,req.signal)
+        const result=await primary(this.env,peer,target,null,req.signal)
         if(!this.current().enabled||revision!==this.revision||req.signal.aborted)return reply(409)
         const fresh=this.find(opts,peer,turnId,detailId)
         if(!fresh||!eligible(fresh.step)||fresh.runtime!==target.runtime)return reply(404)
@@ -158,10 +159,12 @@ export class ToolDetails{
           (step.output===undefined&&!step.outcome))
         if('source' in result||lower||step.tool==='Shell'&&!step.input||
           (step.sourceHash&&(!partial||result.unavailable!=='incomplete')))
-          return reply(200,{peer,turnId,detailId,revision,tool:step.tool,...('source' in result?{outcome:step.outcome,completed:true}:{}),...result})
+          return reply(200,{peer,turnId,detailId,revision,tool:step.tool,...('source' in result?{outcome:status(step.outcome),completed:true}:{}),...result})
       }
       const {tool,input,output,inputTruncated,outputTruncated,isError,outcome,label}=step
-      return reply(200,{peer,turnId,detailId,revision,tool,input,output,inputTruncated,outputTruncated,isError,outcome,label})
+      const safe=fields(input,output)
+      return reply(200,{peer,turnId,detailId,revision,tool,...safe,inputTruncated,outputTruncated,isError,outcome:status(outcome),
+        completed:output!==undefined||!!outcome,label:!safe.inputUnavailable&&label&&!restricted(label)?label:undefined})
     }catch{return reply(503)}
   }
 }
