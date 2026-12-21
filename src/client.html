@@ -5316,7 +5316,14 @@ function refractEdges(){
     ink.font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
     ink.textBaseline='middle';
     ink.fillStyle=style.color;
-    ink.globalAlpha*=.95;
+    // Scatter only letter strokes before refraction. Offset their source
+    // outside the scratch strip so even a sharp ray sees only the penumbra.
+    const t=ink.getTransform();
+    ink.shadowColor=style.color;
+    ink.shadowBlur=4*t.a;
+    ink.shadowOffsetX=scratch.width*2;
+    ink.fillStyle='#000';
+    ink.globalAlpha*=.58;
     let start=0;
     for(const r of lines){
       if(r.top>=band.bottom)break;
@@ -5335,7 +5342,7 @@ function refractEdges(){
       }
       if(intersects(r,band)){
         const text=node.substringData(start,end-start).replace(/[\r\n]/g,'');
-        ink.fillText(text,r.x,r.y+r.height*.5,r.width);
+        ink.fillText(text,r.x-ink.shadowOffsetX/t.a,r.y+r.height*.5,r.width);
       }
       start=end;
     }
@@ -5364,6 +5371,7 @@ function refractEdges(){
     if(el.tagName==='IMG'&&el.complete&&el.naturalWidth&&new URL(el.currentSrc).origin===location.origin){
       const scale=Math.max(r.width/el.naturalWidth,r.height/el.naturalHeight);
       const w=el.naturalWidth*scale,h=el.naturalHeight*scale;
+      if(!portrait&&r.width>=100&&r.height>=80)(band.photos??=[]).push(r);
       ink.drawImage(el,r.x+(r.width-w)/2,r.y+(r.height-h)/2,w,h);
     }else for(let n=el.firstChild;n&&budget.left>0;n=n.nextSibling){
       if(n.nodeType===1)layer(n,band,budget);
@@ -5396,27 +5404,50 @@ function refractEdges(){
   }
   // Halve exactly on each pass: adjacent samples contribute together
   // instead of skipping over strokes.
-  function diffuse(){
-    for(let i=1;i<surfaces.length;i++){
+  function diffuse(photo){
+    if(!photo)for(let i=1;i<surfaces.length;i++){
       const prev=surfaces[i-1],next=surfaces[i];
       next.width=prev.width/2;next.height=prev.height/2;
       next.getContext('2d',{willReadFrequently:true}).drawImage(prev,0,0,next.width,next.height);
     }
     // One binomial pass at 1/8 resolution. Reconstruct between the
     // sample centres explicitly: some WebKit backends upscale in blocks.
-    const low=levels.at(-1),w=low.width,h=low.height;
+    const low=levels.at(photo?-2:-1),w=low.width,h=low.height;
     const a=low.getContext('2d').getImageData(0,0,w,h).data;
     const b=new Uint8ClampedArray(a.length);
     for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
       for(let c=0;c<3;c++){
         const i=4*(y*w+x)+c,j=i-w*4,k=i+w*4;
-        b[i]=(4*a[i]+2*(a[i-4]+a[i+4]+a[j]+a[k])+a[j-4]+a[j+4]+a[k-4]+a[k+4])/16;
+        b[i]=(photo ? .75*a[i] : 0)+(photo ? .25 : 1)*(4*a[i]+2*(a[i-4]+a[i+4]+a[j]+a[k])+a[j-4]+a[j+4]+a[k-4]+a[k+4])/16;
       }
     }
     a.fill(0);
     return b;
   }
-  function bend({el,r,radius,border},band,scale,pixels,soft,dark){
+  // Mix scales only inside a photo. Softening a whole control less when
+  // a single corner crosses a photo makes adjacent lettering flash sharp.
+  function photoLayer(band,scale,soft,medium) {
+    const w=scratch.width/4,h=scratch.height/4;
+    for(const r of band.photos){
+      const left=(r.left-band.left)*scale/4,right=(r.right-band.left)*scale/4;
+      const top=(r.top-band.top)*scale/4,bottom=(r.bottom-band.top)*scale/4;
+      for(let y=Math.max(0,Math.floor(top));y<Math.min(h,bottom);y++)
+        for(let x=Math.max(0,Math.floor(left));x<Math.min(w,right);x++){
+          medium[4*(y*w+x)+3]=255*Math.min(1,Math.max(0,Math.min(x+.5-left,right-x-.5,y+.5-top,bottom-y-.5)/3));
+        }
+    }
+    // Upsample the 1/8 background to the same grid as the 1/4 detail.
+    for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+      const i=4*(y*w+x),u=4*(((y-1)>>1)*(w/2)+((x-1)>>1)),v=u+w*2;
+      const fx=x%2 ? .25 : .75,fy=y%2 ? .25 : .75,mix=medium[i+3]/255;
+      for(let c=0;c<3;c++){
+        const top=soft[u+c]*(1-fx)+soft[u+c+4]*fx;
+        const bottom=soft[v+c]*(1-fx)+soft[v+c+4]*fx;
+        medium[i+c]=medium[i+c]*mix+(1-mix)*(top*(1-fy)+bottom*fy);
+      }
+    }
+  }
+  function bend({el,r,radius,border},band,scale,pixels,soft,dark,photo){
     let pane=panes.get(el);
     if(!pane){
       pane=document.createElement('canvas');
@@ -5443,7 +5474,8 @@ function refractEdges(){
     if(pane.profile?.key!==key){
       const offsets=new Int32Array(width*height),alpha=new Uint8Array(width*height);
       const R=Math.max(1,Math.min(radius*scale,width/2,height/2));
-      const depth=Math.min(10*scale,height*.36,width*.36,R);
+      const depth=Math.min(15*scale,height*.43,width*.43,R);
+      const rim=new Uint8Array(width*height);
       for(let y=0;y<height;y++)for(let x=0;x<width;x++){
         const dx=x+.5-Math.min(width-R,Math.max(R,x+.5));
         const dy=y+.5-Math.min(height-R,Math.max(R,y+.5));
@@ -5461,33 +5493,48 @@ function refractEdges(){
         // This is monotone and fixes both endpoints. Never fold the
         // visible exterior back into the rim as a second line of type.
         const t=d/depth,shift=(d-depth*(1-(1-t)**2.5))/len;
+        // Two grazing highlights. Cache the normal response, never the scene.
+        const glint=(.48*dx+.88*dy)/len;
+        rim[i]=Math.round(Math.max(0,1-d/scale)*(20+84*glint**4));
         offsets[i]=Math.round(y+dy*shift)*scratch.width+Math.round(x+dx*shift);
         alpha[i]=1+Math.round(254*(1-t)**2);
       }
-      pane.profile={key,offsets,alpha};
+      pane.profile={key,offsets,alpha,rim};
     }
-    const {offsets,alpha}=pane.profile;
+    const {offsets,alpha,rim}=pane.profile;
     const image=ctx.createImageData(width,height),to=image.data;
     const action=el.id==='cmdBtn'||el.id==='recSend'||el.id==='sendBtn'&&!el.disabled;
-    const max=action?128:192, stride=scratch.width/8;
+    const picture=photo&&band.photos.some(p=>p.left<r.right&&p.right>r.left&&p.top<r.bottom&&p.bottom>r.top);
+    const shift=picture?2:3, step=1<<shift;
+    const stride=scratch.width/step, origin=(step-1)/2;
+    if(picture)soft=photo;
     for(let i=0;i<alpha.length;i++){
       if(!alpha[i])continue;
       const sample=start+offsets[i],a=sample*4,b=i*4;
-      const sharp=(alpha[i]-1)/254;
-      const x=sample%scratch.width-3.5,y=Math.floor(sample/scratch.width)-3.5;
-      const u=4*((y>>3)*stride+(x>>3)),v=u+4*stride;
-      const fx=(x%8)/8,fy=(y%8)/8;
+
+      const x=sample%scratch.width-origin,y=Math.floor(sample/scratch.width)-origin;
+      const u=4*((y>>shift)*stride+(x>>shift)),v=u+4*stride;
+      const fx=(x%step)/step,fy=(y%step)/step;
+      const m=picture?((soft[u+3]*(1-fx)+soft[u+7]*fx)*(1-fy)+(soft[v+3]*(1-fx)+soft[v+7]*fx)*fy)/255:0;
+      const max=action?128:211+37*m;
+      const sharp=(alpha[i]-1)*(.46+.30*m)/254;
       for(let c=0;c<3;c++){
         const top=soft[u+c]*(1-fx)+soft[u+c+4]*fx;
         const bottom=soft[v+c]*(1-fx)+soft[v+c+4]*fx;
         const blurred=top*(1-fy)+bottom*fy;
         const k=a+c;
         const edge=(pixels[k]*2+pixels[k-4]+pixels[k+4])/4;
-        to[b+c]=blurred+sharp*(edge-blurred);
+        const ray=blurred+sharp*(edge-blurred);
+        const lift=dark&&!action?32:0;
+        const tint=ray+lift*(1-ray/255);
+        to[b+c]=tint+rim[i]*((dark||action?255:0)-tint)/255;
       }
       // Keep polarity and action tint even when a bright row crosses
       // white glyphs. Avoid a hard luminance clamp on large shapes.
       const luma=(to[b]*54+to[b+1]*183+to[b+2]*19)/256;
+      if(m){
+        for(let c=0;c<3;c++)to[b+c]+=.22*m*(to[b+c]-luma);
+      }
       const contrast=dark||action?luma:255-luma;
       const transfer=max/(1+contrast*contrast/69000);
       to[b+3]=transfer+sharp*(244-transfer);
@@ -5525,11 +5572,12 @@ function refractEdges(){
         group.left=-16;group.right=list.clientWidth+16;
         strip(list,group,scale);
         const pixels=ink.getImageData(0,0,scratch.width,scratch.height).data;
-        let soft;
+        let soft,photo;
         try{
           soft=diffuse();
-          for(const item of group.items)bend(item,group,scale,pixels,soft,dark);
-        }finally{pixels.fill(0);soft?.fill(0)}
+          if(group.photos){photo=diffuse(true);photoLayer(group,scale,soft,photo)}
+          for(const item of group.items)bend(item,group,scale,pixels,soft,dark,photo);
+        }finally{pixels.fill(0);soft?.fill(0);photo?.fill(0)}
       }
     }catch{clear()}
     finally{release()}
