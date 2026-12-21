@@ -1953,19 +1953,57 @@ function renderRuntimeRows() {
 
 // Touch hover may outlive navigation in WebKit. Bind feedback to a
 // particular pressed node, not the row index or a visited peer.
-let heldRow=null;
+let heldRow=null,rowPress=null;
 function releaseRow(){
   if(heldRow)delete heldRow.dataset.held;
   heldRow=null;
 }
-$('peers').addEventListener('pointerdown',e=>{
+// A snapshot can replace the exact descendant under the finger even when
+// the peer didn't move. Keep that subtree until the browser's real click.
+// Reordering/removal still replaces the entire row immediately.
+function finishRow(){
+  const down=rowPress;
+  rowPress=null;
   releaseRow();
-  if(e.isPrimary && e.button===0)heldRow=e.target.closest('.peer');
-  if(heldRow)heldRow.dataset.held='';
+  if(down?.dirty&&down.row.isConnected&&!gateLocked())renderPeers();
+}
+function cancelRow(){
+  if(rowPress)rowPress.cancel=true;
+  releaseRow();
+}
+$('peers').addEventListener('pointerdown',e=>{
+  if(!e.isPrimary)return cancelRow();
+  finishRow();
+  const row=e.target.closest('.peer');
+  if(!row||e.button!==0)return;
+  heldRow=row;row.dataset.held='';
+  rowPress={row,id:e.pointerId,x:e.clientX,y:e.clientY,top:row.getBoundingClientRect().top,
+    list:$('peers').scrollTop,side:$('sidebar').scrollTop};
 });
-for(const event of ['pointerup','pointercancel','lostpointercapture','pagehide','blur'])
-  window.addEventListener(event,releaseRow,true);
-document.addEventListener('visibilitychange',releaseRow);
+function movedRow(e,down){
+  return Math.hypot(e.clientX-down.x,e.clientY-down.y)>8||!down.row.isConnected||
+    Math.abs(down.row.getBoundingClientRect().top-down.top)>1||
+    $('peers').scrollTop!==down.list||$('sidebar').scrollTop!==down.side;
+}
+window.addEventListener('pointermove',e=>{
+  if(rowPress?.id===e.pointerId&&!rowPress.cancel&&movedRow(e,rowPress))cancelRow();
+},true);
+window.addEventListener('pointerup',e=>{
+  const down=rowPress;
+  if(down?.id!==e.pointerId)return;
+  if(movedRow(e,down))cancelRow();
+  releaseRow();
+  setTimeout(()=>{if(rowPress===down)finishRow()},500);
+},true);
+window.addEventListener('lostpointercapture',releaseRow,true);
+for(const event of ['pointercancel','pagehide','gate-suspend'])
+  window.addEventListener(event,finishRow,true);
+// Ignore a search field's blur during the press; only window blur cancels it.
+window.addEventListener('blur',finishRow);
+document.addEventListener('visibilitychange',finishRow);
+for(const id of ['peers','sidebar'])$(id).addEventListener('scroll',()=>{
+  if(rowPress&&($('peers').scrollTop!==rowPress.list||$('sidebar').scrollTop!==rowPress.side))cancelRow();
+},{passive:true});
 function renderPeers() {
   const total=Object.values(state.unread).reduce((a,b)=>a+b,0);
   $('unreadTotal').textContent=total>99?'99+':total||'';
@@ -1984,6 +2022,10 @@ function renderPeers() {
   for (const [i,p] of rows.entries()) {
     const old=list.children[i], html=peerRowHtml(p,previews.get(p.personality));
     if(old && old.rowMarkup===html)continue;
+    if(old&&old===rowPress?.row&&old.dataset.peer===p.personality){
+      rowPress.dirty=true;
+      continue;
+    }
     const template=document.createElement('template');
     template.innerHTML=html;
     const el=template.content.firstElementChild;
@@ -1998,9 +2040,12 @@ function renderPeers() {
     el.rowMarkup=html;
     if(old)old.replaceWith(el);else list.append(el);
     el.addEventListener('click', e => {
+      const down=rowPress;
+      const blocked=e.detail&&down&&(down.row!==el||down.cancel||movedRow(e,down));
+      finishRow();
+      if(blocked||!el.isConnected||gateLocked())return;
       if(e.detail&&e.clientY&&e.clientY>0&&
          (e.clientY<$('filterWrap').getBoundingClientRect().bottom||e.clientY>$('legend').getBoundingClientRect().top))return;
-      releaseRow();
       selectPeer(el.dataset.peer);
     });
     el.addEventListener('keydown', e => {
