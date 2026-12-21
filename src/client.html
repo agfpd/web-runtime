@@ -5250,6 +5250,9 @@ async function recoverChat(peer){
     !gateLocked() && allowed(peer) && !!$('log');
   if(!cursor || cursor.epoch===epoch || cursor.busy===epoch || !valid())return;
   cursor.busy=epoch;
+  // The stream can open well before its missing rows arrive. Keep the
+  // shared delayed indicator through this read, not just the handshake.
+  refreshing('catchup',true);
   try{
     // At most one full retained window, even if a producer outpaces us.
     for(let page=0;page<125;page++){
@@ -5281,7 +5284,12 @@ async function recoverChat(peer){
       if(!more)return;
     }
   }catch{}
-  finally{if(cursor.busy===epoch)delete cursor.busy}
+  finally{
+    if(cursor.busy===epoch){
+      delete cursor.busy;
+      if(!valid() && state.selected===peer)refreshing('catchup',false);
+    }
+  }
   if(valid()){
     refreshing('catchup',false);
     cursor.failed=true;renderLog(true);
