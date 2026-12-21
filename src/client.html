@@ -1064,7 +1064,7 @@ body>header.bar,#settings,#peers .peer {padding-inline:var(--rail)}
 #settings footer {margin:16px}
 #settings section>#lab-logout {margin-top:16px}
 #runtimeRows>div {overflow-wrap:anywhere}
-dialog:not(#settings,#viewer,#draftPhoto) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
+dialog:not(#settings,#viewer,#draftPhoto,#edgeGuide) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
 #draftPhoto {
   background:#101012;color:white;width:100%;height:var(--visible);max-height:none;max-width:none;
   border:0;border-radius:0;overflow:hidden;
@@ -1141,27 +1141,34 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 @media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
   body {
     --cap:color-mix(in srgb,var(--label) 10%,var(--bg));
-    --title-space:calc(env(safe-area-inset-top,0px) + 48px);
-    --directory-top:calc(var(--title-space) + 54px)
   }
-  body>header.bar {
-    height:var(--title-space);margin-bottom:calc(-1 * var(--title-space));
-    padding:env(safe-area-inset-top,0px) 0 0;justify-content:center;
-    pointer-events:none;background:none;backdrop-filter:none;-webkit-backdrop-filter:none
+  #searchRow header.bar {display:contents}
+  #searchRow .title {
+    font:650 clamp(14px,4vw,17px)/42px system-ui;letter-spacing:-.2px;border-radius:22px;
+    white-space:nowrap;padding-inline:clamp(9px,3vw,16px);border:1px solid var(--edge,var(--separator));background:var(--cap)
   }
-  body>header.bar .title {
-    font:650 17px/36px system-ui;letter-spacing:-.2px;border-radius:22px;
-    padding-inline:16px;border:1px solid var(--edge,var(--separator));background:var(--cap)
+  #searchRow:has(#filter:is(:focus,:not(:placeholder-shown))) header {display:none}
+  #sidebar {
+    background:var(--bg);
+    --directory-top:calc(env(safe-area-inset-top,0px) + 54px + var(--alerts-h,0px))
   }
-  #sidebar {background:var(--bg)}
-  #sidebar:before {content:'';flex:none;height:var(--title-space)}
+  #notices,#approvals {z-index:1}
   #searchRow {
-    display:flex;gap:8px;align-items:center;flex:none;height:54px;padding:4px var(--rail) 6px;
+    order:-1;display:flex;gap:6px;align-items:center;flex:none;
+    padding:calc(env(safe-area-inset-top,0px) + 4px) var(--rail) 6px;
     z-index:1;pointer-events:none
   }
-  #searchRow #filterWrap {margin:0;flex:1;min-width:0}
+  #searchRow #filterWrap {margin:0;flex:1;min-width:0;padding:0}
+  #searchRow #filter {padding:0 8px 0 34px;text-align:left;appearance:none}
+  #searchRow #filterWrap .ficon {position:absolute;left:10px;pointer-events:none}
+  #searchRow #filterWrap:has(#refreshSpinner:not([hidden])) .ficon {visibility:hidden}
+  #searchRow #filterWrap #refreshSpinner {position:absolute;left:11px;top:calc(50% - 8px);background:none}
+  #searchRow #settingsOpen {flex:none}
+  #searchRow :is(.title,#filterWrap,#settingsOpen),#legend {border-radius:22px}
+  #legend {min-height:44px;padding-block:3px;align-content:center}
+  #legend>.lrow2 {margin-top:4px}
   #searchRow>* {pointer-events:auto}
-  html:not(.short) body:not(.has-notices) #sidebar:has(#fleetLoad[hidden]):has(#approvals:empty):not(:has(#pendingWarning:not([hidden]))) #peers {
+  html:not(.short) body #sidebar:has(#fleetLoad[hidden]):not(:has(#pendingWarning:not([hidden]))) #peers {
     margin-top:calc(-1 * var(--directory-top));padding-top:var(--directory-top);
     scroll-padding-top:var(--directory-top);mask-image:none
   }
@@ -1190,14 +1197,70 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
      height. Reserve it only during focus without a reported keyboard. */
   html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus),.hold-focus) {padding-bottom:max(68px,var(--safe-b))}
   @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
-    @media(prefers-reduced-transparency:no-preference){
-      body>header.bar .title,#chatPeer,#back,#filterWrap,#settingsOpen,#composer .iconbtn:not(#cmdBtn),#composer #input {
-        background:color-mix(in srgb,var(--cap) 91%,transparent);
-        backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)
+    /* Some WebKit builds report neither preference. Do not gate the
+       default on a media feature the browser may not recognise. */
+      body {
+        --pane:color-mix(in srgb,var(--cap) 62%,transparent);
+        --frost:saturate(150%) blur(13px);
+        --action:rgba(0,81,180,.82)
       }
-    }
+      @media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+        body {--pane:var(--cap);--frost:none;--action:#0051b4}
+      }
+      #searchRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#latest,
+      html:not(.short) #limits:not(:empty),#composer .iconbtn:not(#cmdBtn),#composer #input,#composer #sendBtn:disabled {
+        background:var(--reflection,var(--pane));
+        color:var(--label);-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost)
+      }
+      #chatPeer:after,#filterWrap .ficon,#filter::placeholder,#composer #input::placeholder {color:var(--label);opacity:.95}
+      #composer #cmdBtn,#composer #sendBtn.ready:not(:disabled) {
+        color:white;background:var(--reflection,var(--action));
+        -webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost)
+      }
   }
 }
+#limits:not(:empty) {max-width:100%;justify-self:center;padding:1px 9px;border-radius:12px}
+.limit-row {display:flex;align-items:center;justify-content:center;gap:5px}
+.limit-row .rdot {display:inline-block}
+.limit-row span:last-child {min-width:0;text-wrap:balance}
+#edgeGuide {
+  position:fixed;inset:0;margin:0;transform:none;width:100%;height:100%;
+  max-height:none;max-width:none;border:0;border-radius:0;background:#101822;color:white;
+  padding:calc(env(safe-area-inset-top,0px) + 40px) 14px 16px;text-align:center
+}
+#edgeGuide::backdrop {background:#101822}
+#edgeGuide:before {
+  content:'';position:fixed;inset:0 0 auto;height:calc(env(safe-area-inset-top,0px) + 18px);
+  background:repeating-linear-gradient(90deg,#075d76 0 20px,#672c80 20px 40px);border-top:4px solid #fb4
+}
+#edgeGuide #edgeClose {background:#fff;color:#101822;margin-top:10px}
+#edgeMetrics {white-space:pre-line;font:16px/1.5 system-ui}
+#edgeCheck {min-height:44px;color:var(--tint);background:var(--bg2);margin-bottom:12px}
+#log .msg.with-album {position:relative;width:min(82%,410px);padding:0;overflow:hidden}
+#log .with-album:before {display:none}
+.album {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;background:var(--bg)}
+.album .open-photo {display:block;position:relative;margin:0;grid-column:span 2;aspect-ratio:3/4;min-width:0;min-height:44px;background:var(--bg3);color:var(--label)}
+.album .open-photo.pair {grid-column:span 3}
+.album .open-photo img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:0;max-width:none;max-height:none;min-width:0;min-height:0}
+.album .open-photo:only-child {grid-column:1/-1;aspect-ratio:auto}
+.album .open-photo:only-child img {position:static;height:auto;aspect-ratio:auto 3/4}
+.album button:focus-visible {outline:3px solid var(--tint);outline-offset:-3px}
+#log .with-album>.mtext:not(:empty) {display:block;padding:6px 10px 0}
+#log .with-album>.mmeta {padding:0 10px 5px;margin-top:3px}
+#log .with-album.photo-time>.mmeta {
+  position:absolute;right:6px;bottom:6px;pointer-events:none;margin:0;padding:2px 7px;
+  font:500 11px/15px system-ui;white-space:nowrap;color:white;background:#101018b8;border-radius:12px;opacity:1
+}
+#log .with-album.caption-time:has(.md>p:last-child)>.mtext {padding-bottom:5px}
+#log .with-album.caption-time .md>p:last-child:after {content:'';display:inline-block;width:6.8em;font:500 11px/1 system-ui}
+#log .with-album.caption-time:has(.md>p:last-child)>.mmeta {
+  position:absolute;right:10px;bottom:6px;margin:0;padding:0;font:500 11px/15px system-ui
+}
+#log .with-album>.att {padding-inline:10px}
+#viewer {width:100%;height:var(--visible);max-width:none;max-height:none;border:0;border-radius:0;background:#101012;color:white;padding:calc(env(safe-area-inset-top) + 6px) 12px max(var(--safe-b),8px)}
+#viewer[open] {display:flex;flex-direction:column;align-items:center}
+#viewerPhoto {min-height:0;width:100%;flex:1}
+#viewer a {color:white;padding:10px;overflow-wrap:anywhere}
 .argv {display:block;white-space:pre-wrap;tab-size:2}
 .arg-name,.arg-value {display:block;overflow-wrap:anywhere;word-break:normal}
 .arg-name {color:var(--secondary-label);font-size:11px;margin-top:5px}
@@ -1225,6 +1288,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
     <button type="button" id="lab-logout">Выйти</button>
     <details id="fleetDetails">
       <summary>Состояние флота</summary>
+      <button type="button" id="edgeCheck">Проверить верх экрана</button>
   <span class="meta">
     <span id="linkStream" title="chat stream — connecting…"><span class="dot conn" id="dotStream"></span>chat</span>
     <span id="linkFleet" title="fleet events — connecting…"><span class="dot conn" id="dotFleet"></span>fleet</span>
@@ -1318,11 +1382,14 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 <strong id="confirmPeer"></strong><p id="confirmEffect"></p>
 <div><button id="cancelControl" autofocus>Cancel</button><button id="approveControl">Confirm</button></div>
 </dialog>
+<dialog id="edgeGuide" aria-label="Проверить верх экрана">
+  <div id="edgeMetrics"></div><button type="button" id="edgeClose">Закрыть</button>
+</dialog>
 <dialog id="draftPhoto" aria-label="Просмотр фото">
   <div class="tools"><button type="button" id="draftClose">Закрыть</button><span id="draftIndex"></span><button type="button" id="draftZoom">Увеличить</button></div>
   <div id="draftFrame" tabindex="0"><img id="draftImage" alt="Фото" draggable="false"></div>
 </dialog>
-<dialog id="viewer" aria-label="Photo"><button id="closePhoto">Close</button><img id="viewerPhoto" alt="Your photo"></dialog>
+<dialog id="viewer" aria-label="Photo"><button id="closePhoto">Close</button><img id="viewerPhoto" alt="Your photo"><a id="savePhoto" hidden></a></dialog>
 <script>
 'use strict';
 const state = {
@@ -1624,6 +1691,7 @@ async function loadSnapshot() {
   if (status !== 200 || !body || !Array.isArray(body.peers)) {
     if(gateLocked())return;
     banner.hidden = false;
+    clearLimits();
     banner.innerHTML = '<button type="button">Fleet unavailable · retry</button>';
     banner.firstChild.onclick = () => { banner.hidden = true; loadSnapshot(); };
     resetPanel();
@@ -1633,6 +1701,7 @@ async function loadSnapshot() {
   banner.hidden = body.peers.length > 0;
   banner.textContent = banner.hidden ? '' : 'No peers';
   state.peers = body.peers.filter(p=>p && typeof p.personality==='string' && p.personality && (full || (!isSystemPeer(p) && !isHumanPeer(p))));
+  loadLimits(false);
   if(state.selected && !allowed(state.selected)) $('back').click();
   for(const peer of state.previews.keys())if(!allowed(peer))state.previews.delete(peer);
   if(!previewStarted)requestPreviews();
@@ -2116,15 +2185,15 @@ function extOf(name) {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
-function renderAttachment(m, idx) {
+function renderAttachment(m, idx, images) {
   const path = (m.attachments || [])[idx];
   const name = (m.attachmentNames || [])[idx] || String(path).split('/').pop() || 'file';
   const src = '/api/file/' + m.id + '/' + idx;
   const dl = src + '?download=1';
   const ext = extOf(name) || extOf(String(path));
   if (IMAGE_EXT.has(ext)) {
-    return '<span class="att"><a href="' + src + '" target="_blank" rel="noopener"><img src="' + src + '" alt="' + esc(name) + '" loading="lazy"></a>' +
-      '<span class="att-card"><span class="fname">' + esc(name) + '</span><a class="dl" href="' + dl + '" title="download">⬇</a></span></span>';
+    images.push({src,name,idx});
+    return '';
   }
   if (AUDIO_EXT.has(ext)) {
     return '<span class="att"><audio controls preload="none" src="' + src + '"></audio>' +
@@ -2150,9 +2219,11 @@ function renderMessage(m, fresh) {
   if(m.dir==='in'&&m.runtime&&m.runtime!=='web')metaBits[0]+='<span class="sourceText"> · via '+esc(m.runtime)+'</span>';
   if (feature('tts') && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>');
 
-  const atts = !full ? photos(m)+boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i)).join('');
-  return '<div class="msg ' + esc(m.dir) + (compact?' compact-time':'') + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '"><span class="mtext md">' +
-    renderMarkdown(m.text) + '</span>' + atts +
+  const images=full?[]:photos(m);
+  const atts = !full ? boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i, images)).join('');
+  const stamp=images.length&&!atts&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
+  return '<div class="msg ' + esc(m.dir) + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '">' +
+    album(images)+'<span class="mtext md">'+renderMarkdown(m.text) + '</span>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span></div>';
 }
 
@@ -2824,25 +2895,59 @@ function restoreComposer(name) {
   autosize();
   if (d?.start != null) input.setSelectionRange(d.start, d.end);
 }
-let limitEpoch=0;
-async function loadLimits(){
-  const peer=state.selected, epoch=++limitEpoch;
-  if($('limits').dataset.peer!==peer){
-    $('limits').textContent='';
-    $('limits').dataset.peer=peer;
-  }
-  if(!peer||gateLocked()||document.hidden||!state.peers.find(p=>p.personality===peer)?.runtimes?.some(r=>r.runtime==='codex'))return;
-  const {body,status}=await fetchJson('/api/codex-limits?peer='+encodeURIComponent(peer),{cache:'no-store'});
-  if(epoch!==limitEpoch||state.selected!==peer||gateLocked())return;
-  if(status!==200||body?.peer!==peer||!Array.isArray(body.windows)){$('limits').textContent='';return}
+let limitEpoch=0,limitKey='',expiry;
+function clearLimits(){
+  ++limitEpoch;limitKey='';clearTimeout(expiry);
+  $('limits')?.replaceChildren();
+}
+function liveAgents(peer){
+  const p=state.peers.find(p=>p.personality===peer);
+  if(p?.intelligence!=='artificial')return [];
+  const live=[...new Set((p.runtimes||[]).filter(r=>r.status==='live'&&
+    (r.agent===true||r.agent!==false&&['codex','claude','opencode'].includes(r.runtime))).map(r=>r.runtime))].sort();
+  const first=live.includes(p.last_active_runtime)?p.last_active_runtime:p.default_runtime;
+  return live.includes(first)?[first,...live.filter(rt=>rt!==first)]:live;
+}
+function paintLimits(runtimes,data){
   const fmt=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const today=fmt.format(Date.now()).slice(0,5);
-  $('limits').textContent=body.windows.flatMap(w=>{
-    if(![300,10080].includes(w.minutes)||!Number.isInteger(w.remaining)||w.remaining<0||w.remaining>100||!(w.resetAt*1000>Date.now()))return [];
-    const date=fmt.format(w.resetAt*1000).replace(',','');
-    return [(w.minutes===300?'5h ':'7d ')+w.remaining+'% ↻ '+(date.startsWith(today)?date.slice(-5):date)];
-  }).join(' · ');
+  let next=Infinity;
+  const rows=runtimes.map(rt=>{
+    const values=['claude','codex'].includes(rt)&&Array.isArray(data?.[rt])?data[rt]:[];
+    const text=[300,10080].flatMap(minutes=>{
+      const matches=values.filter(w=>w?.minutes===minutes);
+      const w=matches[0];
+      if(matches.length!==1||!Number.isInteger(w.remaining)||w.remaining<0||w.remaining>100||
+         !Number.isSafeInteger(w.resetAt)||w.resetAt*1000<=Date.now()||w.resetAt*1000>Date.now()+minutes*60000+1000)return [];
+      next=Math.min(next,w.resetAt*1000);
+      const date=fmt.format(w.resetAt*1000).replace(',','');
+      return [(minutes===300?'5h ':'7d ')+w.remaining+'% ↻ '+(date.startsWith(today)?date.slice(-5):date)];
+    }).join(' · ')||'нет данных';
+    const row=document.createElement('span');
+    row.className='limit-row';row.dataset.runtime=rt;
+    row.setAttribute('aria-label',rt+': '+text);
+    row.innerHTML=glyphFor({runtime:rt,status:'live'})+'<span>'+esc(text)+'</span>';
+    return row;
+  });
+  $('limits')?.replaceChildren(...rows);
+  clearTimeout(expiry);
+  if(Number.isFinite(next))expiry=setTimeout(()=>paintLimits(runtimes,data),Math.max(1,next-Date.now()));
 }
+async function loadLimits(force=true){
+  const peer=state.selected;
+  if(!peer||gateLocked()||document.hidden||!$('fleetLoad')?.hidden)return clearLimits();
+  const runtimes=liveAgents(peer),key=JSON.stringify([peer,...runtimes]);
+  if(key!==limitKey){
+    clearLimits();limitKey=key;paintLimits(runtimes,null);
+  }else if(!force)return;
+  if(!runtimes.some(rt=>rt==='codex'||rt==='claude'))return;
+  const epoch=++limitEpoch;
+  const {body,status}=await fetchJson('/api/runtime-limits?peer='+encodeURIComponent(peer),{cache:'no-store'});
+  if(epoch!==limitEpoch||state.selected!==peer||gateLocked()||document.hidden)return;
+  paintLimits(runtimes,status===200&&body?.peer===peer?body:null);
+}
+window.addEventListener('gate-suspend',clearLimits);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearLimits()});
 setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
 
 function selectPeer(name,restoring=false) {
@@ -2854,6 +2959,7 @@ function selectPeer(name,restoring=false) {
   loadLimits();
   delete state.unread[name];
   document.body.classList.add('chatting');
+  placeSpinner();
   restoreComposer(name);
   renderPeers(); renderChatHeader(); renderLog();
   const saved = drafts.get(name);
@@ -4274,12 +4380,20 @@ $('attachBtn').onclick=()=>{
   makePicker().click();
 };
 function photos(m){
-  if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return '';
-  return m.photos.slice(0,20).map((id,i)=>{
-    if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))return '';
-    const url='/api/photo/'+encodeURIComponent(m.peer)+'/'+m.chatId+'/'+i+'/'+id;
-    return '<button type="button" class="att open-photo"><img class="photo" src="'+url+'" alt="Photo '+(i+1)+'" referrerpolicy="no-referrer" loading="lazy"></button>';
-  }).join('');
+  if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return [];
+  return m.photos.slice(0,20).flatMap((id,i)=>{
+    if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))return [];
+    return [{idx:i,name:'Photo '+(i+1),src:'/api/photo/'+encodeURIComponent(m.peer)+'/'+m.chatId+'/'+i+'/'+id}];
+  });
+}
+function album(images){
+  if(!images.length)return '';
+  // Leading pairs leave complete rows of three, with no orphan tile.
+  const paired=[0,4,2][images.length%3];
+  return '<div class="album">'+images.map(({idx,name,src},i)=>
+    '<button type="button" class="open-photo'+(i<paired?' pair':'')+'" data-index="'+idx+'">'+
+    '<img class="photo" src="'+esc(src)+'" alt="'+esc(name)+'" referrerpolicy="no-referrer" loading="lazy"></button>'
+  ).join('')+'</div>';
 }
 $('log').addEventListener('error',e=>{
   if(e.target.classList?.contains('photo'))e.target.alt='Photo unavailable · tap to retry';
@@ -4292,12 +4406,21 @@ $('log').addEventListener('click',e=>{
   // The lazy thumbnail may still be loading on the first tap.
   $('viewerPhoto').alt='Loading photo…';
   $('viewerPhoto').src=img.src;
+  if(full){
+    const save=$('savePhoto');
+    save.href=img.src+'?download=1';save.textContent='⬇ '+img.alt;save.hidden=false;
+  }
   present($('viewer'));
 });
 $('viewerPhoto').onload=()=>{$('viewerPhoto').alt='Your photo'};
 $('viewerPhoto').onerror=()=>{$('viewerPhoto').alt='Photo unavailable · close and try again'};
 $('closePhoto').onclick=()=>$('viewer').close();
-$('viewer').onclose=()=>$('viewerPhoto').removeAttribute('src');
+$('viewer').onclose=e=>{
+  if(e.target.open)return;
+  $('viewerPhoto')?.removeAttribute('src');
+  const save=$('savePhoto');
+  if(save){save.removeAttribute('href');save.hidden=true;save.textContent=''}
+};
 function voiceHint(text){
   document.querySelector('#recBar .rec-hint').textContent=text;
 }
@@ -4671,9 +4794,81 @@ function connectFleetEvents() {
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 const phoneLayout=matchMedia('(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse)');
+// Some renderers advertise backdrop-filter but paint unfiltered glyphs.
+// When the transparency preference itself is unknown, retain native frost
+// and add a text-free diffusion layer sampled from the row backgrounds.
+// Never copy message DOM, read pixels or filter a scrolling surface.
+function diffuseCapsules(){
+  const known=matchMedia('(prefers-reduced-transparency:reduce),(prefers-reduced-transparency:no-preference),(prefers-contrast:more)');
+  if(!CSS.supports('backdrop-filter:blur(1px)')&&!CSS.supports('-webkit-backdrop-filter:blur(1px)'))return;
+  const caps=document.querySelectorAll('header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#input');
+  let frame=0,reflected=false;
+  const sample=(x,y)=>{
+    const layers=document.elementsFromPoint(x,y);
+    const item=layers.find(el=>el.matches('.peer,.msg,.turn'));
+    if(!item)return 'var(--bg)';
+    if(item.matches('.peer')){
+      const portrait=item.querySelector('.portrait');
+      if(!portrait)return 'var(--bg)';
+      const hue=Number(portrait.style.getPropertyValue('--h'));
+      if(!Number.isFinite(hue))return 'var(--bg)';
+      const rect=portrait.getBoundingClientRect();
+      const weight=x<rect.right+6?90:Math.round(22*Math.max(0,1-Math.abs(y-rect.top-27)/34));
+      return 'color-mix(in srgb,hsl('+hue+' 80% 55%) '+weight+'%,var(--bg))';
+    }
+    const color=getComputedStyle(item).backgroundColor;
+    return color==='rgba(0, 0, 0, 0)'?'var(--bg)':color;
+  };
+  function paint(){
+    frame=0;
+    if(!phoneLayout.matches||known.matches||gateLocked()||document.hidden){
+      if(reflected)caps.forEach(el=>el.style.removeProperty('--reflection'));
+      reflected=false;
+      return;
+    }
+    const updates=[];
+    for(const el of caps){
+      const r=el.getBoundingClientRect();
+      if(!r.width||!r.height)continue;
+      const action=el.id==='cmdBtn'||el.id==='sendBtn'&&!el.disabled;
+      const base=action?'#0051b4 82%':'var(--cap) 64%';
+      const stops=(r.width>90?[.14,.5,.86]:[.5]).map(t=>{
+        const x=r.left+r.width*t;
+        const a=sample(x,r.top+r.height*.25),b=sample(x,r.top+r.height*.75);
+        return 'color-mix(in srgb,'+base+',color-mix(in srgb,'+a+','+b+'))';
+      });
+      updates.push([el,stops.length===1?stops[0]:'linear-gradient(90deg,'+stops.join(',')+')']);
+    }
+    reflected=true;
+    for(const [el,value] of updates)el.style.setProperty('--reflection',value);
+  }
+  function update(){if(!frame&&(reflected||phoneLayout.matches&&!known.matches))frame=requestAnimationFrame(paint)}
+  const resize=new ResizeObserver(update);
+  caps.forEach(el=>resize.observe(el));
+  for(const id of ['log','peers'])$(id).addEventListener('scroll',update,{passive:true});
+  for(const media of [known,phoneLayout,matchMedia('(prefers-color-scheme:dark)')])media.addEventListener('change',update);
+  new MutationObserver(update).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+  for(const event of ['gate-suspend','gate-resume','pageshow'])window.addEventListener(event,update);
+  document.addEventListener('visibilitychange',update);
+}
+diffuseCapsules();
+function placeSpinner(){
+  const spinner=$('refreshSpinner');
+  if(!spinner)return;
+  if(phoneLayout.matches&&!document.body.classList.contains('chatting'))$('filterWrap')?.append(spinner);
+  else document.body.prepend(spinner);
+}
 function placeSettings(){
-  const parent=phoneLayout.matches?$('searchRow'):document.querySelector('header.bar');
-  if(parent&&$('settingsOpen'))parent.append($('settingsOpen'));
+  const header=document.querySelector('header.bar'),row=$('searchRow');
+  if(!header||!row||!$('settingsOpen'))return;
+  if(phoneLayout.matches){
+    row.prepend(header);
+    row.append($('settingsOpen'));
+  }else{
+    $('settings').before(header);
+    header.append($('settingsOpen'));
+  }
+  placeSpinner();
 }
 placeSettings();
 phoneLayout.addEventListener('change',placeSettings);
@@ -4685,6 +4880,28 @@ $('fleetDetails').ontoggle=renderRuntimeRows;
 window.addEventListener('gate-suspend',()=>{$('healthDialog')?.close();$('settings')?.close();applyMode(null);resetPanel();clearPreviews()});
 $('settingsOpen').onclick=()=>present($('settings'));
 $('settingsClose').onclick=()=>$('settings').close();
+// Explicit, local-only viewport probe. No chat, identity, storage or telemetry.
+let guideTimer;
+function closeGuide(){
+  clearTimeout(guideTimer);
+  $('edgeGuide')?.close();
+}
+$('edgeCheck').onclick=e=>{
+  if(!e.isTrusted||gateLocked()||document.hidden||!$('settings').open)return;
+  const guide=$('edgeGuide');
+  present(guide);
+  const safe=parseFloat(getComputedStyle(guide).paddingTop)-40;
+  const app=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+  $('edgeMetrics').textContent=(app?'Standalone':'Browser')+' · safe-top '+safe+' px\n'+
+    'Window '+innerWidth+' × '+innerHeight+' · View '+Math.round(visualViewport?.width||innerWidth)+' × '+
+    Math.round(visualViewport?.height||innerHeight)+'\n8 s';
+  clearTimeout(guideTimer);
+  guideTimer=setTimeout(closeGuide,8000);
+};
+$('edgeClose').onclick=closeGuide;
+window.addEventListener('gate-suspend',closeGuide,true);
+window.addEventListener('pagehide',closeGuide);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)closeGuide()});
 $('filter').addEventListener('input', e => { state.filter = e.target.value; $('peers').scrollTop=0; renderPeers(); });
 // Same-document history contains opaque coordinates only. Drafts, files,
 // selections and reading anchors stay in the existing per-peer memory.
@@ -4730,8 +4947,10 @@ function present(dialog){
   dialog.showModal();
 }
 function leaveChat(){
+  clearLimits();
   resetComposer();rememberComposer();
   document.body.classList.remove('chatting');
+  placeSpinner();
   state.selected=null;
   delete $('input').dataset.recipient;
   restoreComposer(null);
@@ -5134,6 +5353,11 @@ chatEl.addEventListener('drop', e => {
 // under-bar layout: the log's top/bottom padding tracks the REAL bar heights
 // (composer grows with the textarea/chips/recording bar).
 if (window.ResizeObserver) {
+  const alerts=new ResizeObserver(()=>{
+    const h=($('notices')?.offsetHeight||0)+($('approvals')?.offsetHeight||0);
+    $('sidebar')?.style.setProperty('--alerts-h',h+'px');
+  });
+  for(const id of ['notices','approvals'])alerts.observe($(id),{box:'border-box'});
   new ResizeObserver(()=>{
     // Revocation can clear the Gate document before this frame.
     const h=$('legend')?.offsetHeight;
@@ -5820,8 +6044,9 @@ function resumeConsole() {
   const elapsed = Date.now() - backgroundAt;
   backgroundAt = 0;
   scheduleViewport();
+  loadSnapshot();
   if (elapsed < 3000 && navigator.onLine) return;
-  loadSnapshot(); loadLimits(); loadApprovals(); loadNotices();
+  loadApprovals(); loadNotices();
   connectStream();
   connectFleetEvents(); connectActivitySummary();
   const peer = state.selected;

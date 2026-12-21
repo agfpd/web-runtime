@@ -19,7 +19,8 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/activity?peer=<p>` | GET | SSE: live turn events for one peer (replays the current turn on connect) |
 | `/api/activity/summary` | GET | SSE: busy-peers summary for the panel (peer, busy; optional runtime, since, tool; no arguments) |
 | `/api/avatar/<peer>` | GET | no-store JPEG from the local Telegram cache, or 404 |
-| `/api/codex-limits?peer=<p>` | GET | recorded unexpired windows only (minutes, remaining percent, resetAt in epoch seconds) |
+| `/api/codex-limits?peer=<p>` | GET | legacy `{peer,windows}` for live Codex only, same source as below |
+| `/api/runtime-limits?peer=<p>` | GET | private, no-store; `{peer,codex,claude}`, each array contains only unexpired `{minutes,remaining,resetAt}` (300 or 10080, percent left, epoch seconds). No session or account identifiers. |
 | `/api/detail-mode` | GET, POST | read revision or explicitly change the owner-wide Standard / Detailed preference |
 | `/api/current-tool` | POST | Detailed only: peer + current revision → active tool, since and a bounded label |
 | `/api/tool-detail` | POST | Detailed only: peer + turnId + detailId + revision → scoped detail or an explicit unavailable reason |
@@ -357,3 +358,19 @@ Unbound entries retain names only. Applied requires completed FileChange;
 failed and unknown rows show attempted changes, not a claim about disk
 state. A script can fail before producing any FileChange. Shell writes,
 JavaScript source and command output are not evidence of an applied patch.
+
+### Live runtime limits
+
+Windows are the last measurement of the current supervised session, not a
+query to a provider or proof of the current billing account. The server
+checks Fleet live status, supervisor PID and start token, a unique child,
+working directory and sample time since process start. Codex requires one
+open rollout under `CODEX_HOME/sessions` (default `~/.codex/sessions`) via
+macOS lsof, matching session metadata and a Codex token-count event.
+Claude requires `CLAUDE_CONFIG_DIR/sessions/<pid>.json` (default `~/.claude`)
+and the matching optional statusline-injector `state-<session_id>.json`
+under `STATUSLINE_STATE_DIR` (default `~/.claude/statusline-injector`).
+Configure roots in the web service environment when overriding defaults.
+No global state file, newest-file heuristic, session launch or provider
+credential is used. Missing evidence gives no values; the client shows
+only live agents, including a no-data row for unsupported runtimes.

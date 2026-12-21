@@ -1,7 +1,7 @@
 import {restricted} from './visibility.ts'
 import {previewService} from './previews.ts'
 import {avatar} from './panel.ts'
-import {codexLimits} from './activity.ts'
+import { runtimeLimits } from './runtimeLimits.ts'
 // The console server — ONE loopback HTTP surface serving both console faces:
 //
 //   • CHAT: POST /api/send (browser → fleet: text, uploaded attachments, slash
@@ -423,12 +423,16 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       }
 
       if (path.startsWith('/api/owner-file/')) return bound.download(req,url)
-      if(path.startsWith('/api/avatar/')||path==='/api/codex-limits'){
+      if(path.startsWith('/api/avatar/')||path==='/api/codex-limits'||path==='/api/runtime-limits'){
         const photo=path.startsWith('/api/avatar/')
         const peer=photo?path.slice('/api/avatar/'.length):url.searchParams.get('peer')
         if(method!=='GET'||!peer||!NAME_RE.test(peer)||peer==='iapeer-system')return json(404,{})
         const headers={'cache-control':'private, no-store','x-content-type-options':'nosniff'}
-        if(!photo)return Response.json({peer,windows:codexLimits(peer,env)},{headers})
+        if(!photo){
+          const legacy=path==='/api/codex-limits'
+          const limits=await runtimeLimits(peer,env,legacy)
+          return Response.json(legacy?{peer,windows:limits.codex}:{peer,...limits},{headers})
+        }
         const bytes=avatar(peer,env)
         return bytes?new Response(new Uint8Array(bytes),{headers:{...headers,'content-type':'image/jpeg'}}):new Response(null,{status:404,headers})
       }

@@ -1,5 +1,5 @@
 import {restricted} from './visibility.ts'
-import {turnStarts,windows} from './panel.ts'
+import {turnStarts} from './panel.ts'
 import {sessionCwd} from './sessionHead.ts'
 // ActivityEngine — the live "what is the peer doing" channel (веха 2 of the
 // working-product phase). Ported from telegram-runtime's transcript-polling design
@@ -857,13 +857,6 @@ export interface PeerLocation {
   defaultRuntime: string
 }
 
-export function codexLimits(peer:string,env:NodeJS.ProcessEnv){
-  const loc=locatePeer(peer,env)
-  if(!loc?.runtimes.includes('codex'))return []
-  const path=codexTranscriptPath(loc.cwd,env)
-  return path?windows(readTailObjects(path,512*1024)):[]
-}
-
 export function profileRows(env:NodeJS.ProcessEnv):Record<string,any>[] {
   const path = join(resolveIapeerRoot(env), 'peers-profiles.json')
   try {
@@ -975,7 +968,7 @@ function isTurnBoundary(obj: unknown, runtime: string): boolean {
  *  Общий примитив для добора шагов и для поиска конверта-причины: оба смотрят один и
  *  тот же хвост текущего хода. Обрезанная границей окна первая строка отбрасывается;
  *  недописанная прямо сейчас последняя строка молча пропускается. */
-function readTailObjects(path: string, maxBytes: number, end?: number): unknown[] {
+export function readTailObjects(path: string, maxBytes: number, end?: number): unknown[] {
   let text: string
   try {
     const size = end ?? statSync(path).size
