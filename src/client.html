@@ -1079,8 +1079,14 @@ dialog:not(#settings,#movieViewer,#viewer,#draftPhoto,#edgeGuide) {width:min(360
 :is(#movieViewer,#draftPhoto,#viewer)[open] {display:flex;flex-direction:column}
 :is(#movieViewer,#draftPhoto,#viewer) .tools {flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 8px 0}
 :is(#movieViewer,#draftPhoto,#viewer) .tools button {color:white;background:#34343a;font-weight:600;min-height:44px;margin:0}
-.movieTools {display:flex;align-items:center;gap:6px;max-width:min(300px,68vw);margin:auto}
-.movieTools .bound-file {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#movieViewer .tools {order:1}
+html.ios:not(.keyboard):not(.short) body:has(#composerWrap.returned-chat) #movieViewer {
+  padding-bottom:max(8px,calc(max(68px,var(--safe-b)) - var(--covered-b,0px)))
+}
+.movieName,.movieTools {display:block;width:min(300px,68vw);max-width:100%;margin:auto}
+.movieName {padding:6px 0 2px;overflow-wrap:anywhere;font-size:14px}
+.movieTools {display:flex;align-items:center;gap:6px}
+.movieTools .bound-file {flex:1;min-width:0;line-height:1.2;font-size:15px;padding:4px 6px}
 .movieExpand {min-height:44px;padding-inline:10px;border-radius:12px;color:inherit;background:transparent;border:1px solid currentColor;font:inherit;cursor:pointer}
 .movieExpand[disabled] {visibility:hidden}
 #movieViewer video,#viewerPhoto {display:block;min-height:0;width:100%;flex:1;object-fit:contain}
@@ -4492,7 +4498,7 @@ function forgetMovie(){
   movie.expand.disabled=true;
   movie=null;
   if($('movieViewer').open)$('movieViewer').close();
-  video.onerror=video.onloadedmetadata=null;
+  video.onerror=video.onloadedmetadata=video.onseeked=video.ontimeupdate=null;
   video.pause();
   video.removeAttribute('src');video.load();video.remove();
   URL.revokeObjectURL(url);
@@ -4505,9 +4511,13 @@ function showMovie(button,blob){
   video.disableRemotePlayback=true;video.setAttribute('controlslist','nodownload noremoteplayback');
   video.setAttribute('aria-label',button.getAttribute('aria-label'));
   const url=URL.createObjectURL(blob.slice(0,blob.size,'video/mp4'));
-  const expand=button.parentElement.nextElementSibling.querySelector('.movieExpand');
+  const expand=button.closest('.msg').querySelector('.movieExpand[data-index="'+button.dataset.index+'"]');
   expand.disabled=false;
   movie={video,url,button,expand};
+  // Never fight an intentional scrub or playback change.
+  for(const event of ['play','pointerdown','keydown','touchstart']){
+    video.addEventListener(event,()=>{if(movie?.video===video)movie.still=null},true);
+  }
   video.onerror=()=>{
     if(movie?.video!==video)return;
     forgetMovie();button.textContent='Cannot play · download original';
@@ -4517,15 +4527,32 @@ function showMovie(button,blob){
   // Some engines require a second gesture after the authenticated fetch.
   video.play().catch(()=>{/* native controls remain available */});
 }
-// WebKit may reload the existing blob on a DOM move, even when paused.
-// Restore the playhead on metadata, never fetch another original.
-function moveMovie(parent){
-  const {video}=movie,at=video.currentTime;
+// A WebKit decoder may silently jump to the previous seek position on
+// presentation changes. The only event can be timeupdate, after layout.
+// Carry a paused frame across rapid open/close, not across a user gesture.
+function moveMovie(parent,settle=false){
+  const {video}=movie;
+  const at=movie.still??video.currentTime;
+  movie.still=video.paused?at:null;
+  let retries=2;
+  video.onseeked=video.ontimeupdate=()=>{
+    if(movie?.video!==video||movie.still===null||!video.paused||video.seeking||!video.readyState)return;
+    if(Math.abs(video.currentTime-movie.still)>.001&&retries>0){
+      retries--;
+      video.currentTime=movie.still;
+    }
+  };
   video.onloadedmetadata=()=>{
     video.onloadedmetadata=null;
     if(movie?.video===video&&at>0)video.currentTime=at;
   };
-  parent.append(video);
+  if(parent.moveBefore)parent.moveBefore(video,null);
+  else {
+    parent.append(video);
+    // Settle on the decoded frame for the captured time on the first
+    // pause as well. A held playback frame can otherwise differ by one.
+    if(settle&&video.readyState>=1&&at>0)video.currentTime=at;
+  }
 }
 $('log').addEventListener('click',e=>{
   if(!movie||!e.isTrusted||gateLocked()||document.hidden||e.target!==movie.expand)return;
@@ -4538,8 +4565,9 @@ $('log').addEventListener('click',e=>{
 $('movieClose').onclick=()=>$('movieViewer').close();
 $('movieViewer').onclose=()=>{
   if(!movie||$('movieViewer').open||!$('movieViewer').contains(movie.video))return;
+  const playing=!movie.video.paused;
   movie.video.pause();
-  moveMovie(movie.button.parentElement);
+  moveMovie(movie.button.parentElement,playing);
 };
 async function mp4Header(blob){
   const bytes=new Uint8Array(await blob.slice(0,16).arrayBuffer());
@@ -4579,8 +4607,8 @@ function boundFile(m,f){
     const attrs=' data-mid="'+m.id+'" data-index="'+f.index+'"';
     const card=extOf(f.name)==='mp4'
       ? '<span class="movieSlot"><button class="videoPlay"'+attrs+' aria-label="Play '+esc(f.name)+'">MP4</button></span>':'';
-    const save='<button class="bound-file"'+attrs+'>Download · '+esc(f.name)+'</button>';
-    return card?card+'<span class="movieTools">'+save+'<button class="movieExpand" disabled>Enlarge</button></span>':save;
+    const save='<button class="bound-file"'+attrs+'>'+ (card?'Download':'Download · '+esc(f.name)) +'</button>';
+    return card?card+'<bdi class="movieName">'+esc(f.name)+'</bdi><span class="movieTools">'+save+'<button class="movieExpand"'+attrs+' disabled>Enlarge</button></span>':save;
 }
 function originalPath(peer,mid,f){
   return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
