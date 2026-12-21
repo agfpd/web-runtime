@@ -6,10 +6,15 @@ The Mac does **not** poll GitHub for work. Never run this procedure on a PR or
 unreviewed tag: it executes the candidate's actual native proof on the Mac.
 Do not use the legacy version-bumping shortcut for an accepted candidate.
 
-1. Prepare one clean semver commit and matching annotated tag on main. Never
-   move a published tag. Record its full commit and accepted tarball SHA-256.
-   Before PM / Gate review (no tag needed yet), from the trusted root:
+1. Prepare one reviewed, clean local semver commit on main. Never move a tag.
+   **Before PM / Gate review and before push**, on the trusted Mac with
+   Bun 1.3.13, from the trusted root (no tag needed yet):
    `sh .github/release/candidate.sh FULL_COMMIT vX.Y.Z /absolute/new-directory`.
+   Save the output: the producer extracts the exact tgz and runs the full
+   native proof before writing either file. Failure blocks handoff and push.
+   This preflight is unsigned and never replaces the final Mac receipt.
+   Only after acceptance and explicit release GO create the matching
+   annotated tag and push the accepted commit and tag.
    Only transfer the archive alongside candidate.json; require the manifest
    commit, tag and SHA-256 to match the accepted pair. Never take a loose
    npm pack output. The producer shared with the release gate checks both

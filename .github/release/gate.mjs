@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { pack } from './pack.mjs'
+import { nativeProof, pack } from './pack.mjs'
 
 const key = readFileSync(new URL('./mac.pub', import.meta.url))
 const run = (bin, args, opts = {}) => execFileSync(bin, args, { encoding: 'utf8', ...opts }).trim()
@@ -85,13 +85,7 @@ try {
     assert.equal(got, want, 'Registry integrity mismatch')
     console.log('Verified registry', got)
   } else {
-    assert.equal(process.platform, 'darwin')
-    run('tar', ['-xzf', archive, '-C', work])
-    const log = run('bun', ['package/scripts/verify-install.ts'], { cwd: work })
-    console.log(log)
-    assert(log.includes('PASS package CLI compile: strict signature + executable version ' + pkg.version))
-    assert(log.includes('PASS installed console run: version ' + pkg.version + ','))
-    assert(log.includes('PASS artifact ' + pkg.version + ':'))
+    nativeProof(work, archive, pkg.version)
     exact(archive, sha256)
     if (local) {
       const file = join(homedir(), '.local/share/web-runtime-release/mac.der')

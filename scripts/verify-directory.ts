@@ -1,6 +1,8 @@
 // Native regression, independent of checkout/source imports. The actual
 // executable must discover a durable chat, not just serve the embedded HTML.
 import {strict as assert} from 'node:assert'
+import {execFileSync,spawn} from 'node:child_process'
+import {once} from 'node:events'
 import {mkdirSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
 import {dirname,join} from 'node:path'
 
@@ -25,9 +27,12 @@ export async function verifyDirectory(base:NodeJS.ProcessEnv,run:(env:NodeJS.Pro
       {peer:'alpha',id:1,ts:new Date(1000).toISOString(),dir:'in',text:'EXPIRED'},
       {peer:'echo',id:2,ts,dir:'in',text:'VISIBLE'},
       {peer:'other',id:3,ts,dir:'in',text:'EXCLUDED'})
-    for(const p of rows)write(join(home,'.codex/sessions/rollout-'+p.personality+'.jsonl'),
-      {type:'session_meta',timestamp:new Date(now-5000).toISOString(),payload:{cwd:p.cwd}},
-      {type:'event_msg',timestamp:ts,payload:{type:'token_count',rate_limits:{limit_id:'codex',primary:{window_minutes:300,used_percent:13,resets_at:Math.floor(now/1000)+600}}}})
+    const cwd=rows[0]!.cwd,rt=peers[0]!.runtimes[0]!
+    mkdirSync(cwd)
+    const sid=crypto.randomUUID(),file=join(home,'.codex/sessions/rollout-'+sid+'.jsonl')
+    const pidFile=join(root,'state/supervisor/codex-echo.pid')
+    mkdirSync(dirname(pidFile),{recursive:true})
+    write(file,{type:'session_meta',timestamp:ts,payload:{id:sid,cwd}})
     await run(env,async origin=>{
       const get=async(path:string)=>{
         const res=await fetch(origin+'/api/'+path,{signal:AbortSignal.timeout(4000)})
@@ -36,7 +41,41 @@ export async function verifyDirectory(base:NodeJS.ProcessEnv,run:(env:NodeJS.Pro
       }
       assert.equal((await get('fleet/snapshot')).peers.length,2)
       assert.deepEqual((await get('chat-previews')).previews,[{peer:'echo',dir:'in',id:2,ts,text:'VISIBLE'}])
-      assert.equal((await get('codex-limits?peer=echo')).windows[0]?.remaining,87)
+      // Keep a real file descriptor open in the supervisor's sole child.
+      // No process mocks, host sessions or fallback to the newest rollout.
+      const supervisor=spawn('/bin/sh',['-c',
+        `/bin/sh -c 'exec 3<"$1" || exit 1; echo ready; exec /bin/cat >/dev/null' child "$1"; exit $?`,
+        'supervisor',file],{env,stdio:['pipe','pipe','inherit']})
+      const closed=once(supervisor,'close')
+      try{
+        const [ready]=await once(supervisor.stdout,'data',{signal:AbortSignal.timeout(4000)})
+        assert.equal(String(ready).trim(),'ready')
+        const pid=String(supervisor.pid)
+        const start=execFileSync('/bin/ps',['-o','lstart=','-p',pid],{env:{...env,LC_ALL:'C'},encoding:'utf8'}).trim()
+        const resetAt=Math.floor(Date.now()/1000)+600
+        const sample=(id:string,used_percent:number)=>write(join(home,'.codex/sessions/rollout-'+id+'.jsonl'),
+          {type:'session_meta',timestamp:ts,payload:{id,cwd}},
+          {type:'event_msg',timestamp:new Date().toISOString(),payload:{type:'token_count',
+            rate_limits:{limit_id:'codex',primary:{window_minutes:300,used_percent,resets_at:resetAt}}}})
+        sample(sid,13)
+        sample(crypto.randomUUID(),79) // same cwd, wrong session
+        const limits=async(codex:unknown[])=>{
+          assert.deepEqual(await get('codex-limits?peer=echo'),{peer:'echo',windows:codex})
+          assert.deepEqual(await get('runtime-limits?peer=echo'),{peer:'echo',codex,claude:[]})
+        }
+        rt.status='live'
+        await limits([])
+        writeFileSync(pidFile,pid+' stale')
+        await limits([])
+        writeFileSync(pidFile,pid+' '+start)
+        await limits([{minutes:300,remaining:87,resetAt}])
+        rt.status='asleep'
+        await limits([])
+        console.log('PASS native limits: unbound, stale PID, live bound 87%, asleep; legacy and runtime APIs')
+      }finally{
+        supervisor.stdin.end()
+        assert.equal((await closed)[0],0)
+      }
       assert.equal((await get('detail-mode')).enabled,false)
       const streams=[
         [origin+'/api/activity/summary','event: summary'],

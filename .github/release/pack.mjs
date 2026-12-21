@@ -5,6 +5,19 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 const run = (bin, args, opts = {}) => execFileSync(bin, args, { encoding: 'utf8', ...opts }).trim()
 
+// Both the unsigned preflight and the final gate exercise the shipped scripts,
+// never scripts from the checkout. Callers check archive identity separately.
+export function nativeProof(work, archive, version) {
+  assert.equal(process.platform, 'darwin')
+  run('tar', ['-xzf', archive, '-C', work])
+  const log = run('bun', ['package/scripts/verify-install.ts'], { cwd: work })
+  console.log(log)
+  assert(log.includes('PASS package CLI compile: strict signature + executable version ' + version))
+  assert(log.includes('PASS installed console run: version ' + version + ','))
+  assert(log.includes('PASS artifact ' + version + ':'))
+  return log
+}
+
 export function pack(work, commit, tag) {
   assert.match(commit, /^[a-f0-9]{40}$/)
   assert.match(tag, /^v[0-9]+\.[0-9]+\.[0-9]+$/)
