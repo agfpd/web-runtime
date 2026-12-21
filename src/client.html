@@ -4802,8 +4802,9 @@ chatEl.addEventListener('drop', e => {
 // (composer grows with the textarea/chips/recording bar).
 if (window.ResizeObserver) {
   new ResizeObserver(()=>{
-    const h=$('legend').offsetHeight;
-    if(h)$('sidebar').style.setProperty('--legend-h',h+'px');
+    // Revocation can clear the Gate document before this frame.
+    const h=$('legend')?.offsetHeight;
+    if(h)$('sidebar')?.style.setProperty('--legend-h',h+'px');
   }).observe($('legend'));
   const ro = new ResizeObserver(() => {
     if (!chatEl.clientHeight) return;
