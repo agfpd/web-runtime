@@ -1228,45 +1228,30 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
       #inputLens {display:flex;flex:1;min-width:0;border-radius:23px}
       #composer #input {background:none;border-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
       :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits,#inputLens,#composer button) {position:relative;z-index:0}
-      /* A lightly diffused rim and a separate, feathered second blur behind
-         the label. Neither layer intercepts taps or samples foreground text. */
-      body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer :is(button,#cmdBtn)) {
-        --tint-glass:var(--cap);
-        --wash:color-mix(in srgb,var(--tint-glass) 26%,transparent);
-        --core:color-mix(in srgb,var(--tint-glass) 34%,transparent);
-        background:none;border-color:transparent;box-shadow:none;color:var(--label);
+      /* Opaque base for contrast and for devices without canvas. The
+         optical surface above it is always underneath the real label. */
+      body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer :is(button,#cmdBtn),#recBar,#recBar button,#speechNotice:not([hidden])) {
+        background:var(--cap);border-color:transparent;color:var(--label);
+        box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--label) 10%,transparent);
         -webkit-backdrop-filter:none;backdrop-filter:none
       }
-      /* Siblings: putting a filter on the parent would isolate the core
-         from the page. Three controls already use ::after for content. */
-      :is(#directoryRow .title,#back,#filterWrap,#legend,#limits:not(:empty),#latest,#inputLens,#composer button:not(#cmdBtn))::after,
-      .lensRim {
-        content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-2;
-        background:var(--reflection,var(--tint-glass));
-        box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--label) 10%,transparent);
-        -webkit-backdrop-filter:saturate(155%) blur(5px);backdrop-filter:saturate(155%) blur(5px)
-      }
-      body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer button)::before {
-        content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
-        background:var(--core);
-        -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
-        mask-image:radial-gradient(ellipse 64% 63% at center,black 48%,transparent 100%)
-      }
+      #composer #sendBtn:disabled {color:var(--secondary-label)}
+      #recBar,#recBar button {position:relative;z-index:0}
+      #recBar {border-radius:23px}
+      #chatPeer,#peerAvatar {overflow:visible}
+      #peerAvatar {isolation:isolate;border-color:transparent}
+      #peerAvatar img {border-radius:50%}
+
       body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen {box-shadow:none}
       body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen::after {
         content:'';position:absolute;right:2px;top:2px;width:9px;height:9px;background:var(--stopped);border-radius:50%
       }
       #chatPeer:after,#filterWrap .ficon,#filter::placeholder,#composer #input::placeholder {color:var(--label);opacity:.95}
-      body #composer #cmdBtn,body #composer #sendBtn.ready:not(:disabled) {
-        color:white;--tint-glass:#0051b4;--wash:rgba(0,81,180,.76)
+      body #composer #cmdBtn,body #composer #sendBtn.ready:not(:disabled),body #recBar #recSend {
+        color:white;background:#0062d3
       }
-      @media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
-        body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer :is(button,#cmdBtn)) {
-          background:var(--tint-glass);-webkit-backdrop-filter:none;backdrop-filter:none
-        }
-        body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits,#latest,#inputLens,#composer button)::before,
-        :is(#directoryRow .title,#back,#filterWrap,#legend,#limits,#latest,#inputLens,#composer button:not(#cmdBtn))::after {content:none}
-        .lensRim {display:none}
+      @media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(prefers-reduced-motion:reduce) {
+        canvas.refraction {display:none}
       }
   }
 }
@@ -2974,14 +2959,14 @@ function renderLog(keepScroll) {
 function renderChatHeader() {
   const pill = $('peerPill');
   if (!state.selected) {
-    $('chatPeer').replaceChildren('—',lensRim());
+    $('chatPeer').replaceChildren('—');
     $('peerAvatar').textContent = '';
     pill.style.visibility = 'hidden';
     $('warnList').classList.remove('open');
     return;
   }
   pill.style.removeProperty('visibility'); // inherit the session lock
-  $('chatPeer').replaceChildren(state.selected,lensRim());
+  $('chatPeer').replaceChildren(state.selected);
   if($('peerAvatar').dataset.id!==state.selected||!$('peerAvatar').textContent){
     $('peerAvatar').dataset.id=state.selected;
     $('peerAvatar').textContent=state.selected.charAt(0).toUpperCase();
@@ -5191,13 +5176,6 @@ function connectFleetEvents() {
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 const phoneLayout=matchMedia('(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse)');
-function lensRim(){
-  const layer=document.createElement('span');
-  layer.className='lensRim';
-  layer.setAttribute('aria-hidden','true');
-  return layer;
-}
-for(const id of ['cmdBtn','settingsOpen'])$(id).append(lensRim());
 // Reconstruct just the strips under the controls. No screen capture, cloned
 // DOM, new resource loads, workers or persistent scene graph. Only our
 // own temporary drawing is sampled, never the page or an external image.
@@ -5206,20 +5184,21 @@ function refractEdges(){
   const scratch=document.createElement('canvas');
   const ink=scratch.getContext('2d',{willReadFrequently:true});
   if(!ink?.roundRect||!window.ResizeObserver)return;
-  const native=matchMedia('(prefers-reduced-transparency:no-preference)');
+  const levels=Array.from({length:3},()=>document.createElement('canvas'));
+  const surfaces=[scratch,...levels];
+  function release(){for(const surface of surfaces)surface.width=0}
   const reduce=matchMedia('(prefers-reduced-transparency:reduce),(prefers-contrast:more),(prefers-reduced-motion:reduce)');
-  const controls=document.querySelectorAll('header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#inputLens');
+  const controls=document.querySelectorAll('header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#inputLens,#recBar,#recSend,#recCancel,#speechNotice,#peerAvatar');
   const panes=new Map();
   let frame=0,suspended=false;
   function clear(){
     cancelAnimationFrame(frame);frame=0;
     for(const [el,pane] of panes){
-      el.style.removeProperty('--reflection');
       pane.width=pane.height=0;
       pane.remove();
     }
     panes.clear();
-    scratch.width=scratch.height=0;
+    release();
   }
   function intersects(r,band){
     return r.width>0&&r.height>0&&r.bottom>band.top&&r.top<band.bottom&&r.right>band.left&&r.left<band.right;
@@ -5235,7 +5214,7 @@ function refractEdges(){
     ink.font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
     ink.textBaseline='middle';
     ink.fillStyle=style.color;
-    ink.globalAlpha*=.72;
+    ink.globalAlpha*=.95;
     let start=0;
     for(const r of lines){
       if(r.top>=band.bottom)break;
@@ -5291,8 +5270,8 @@ function refractEdges(){
     ink.restore();
   }
   function strip(list,band,scale){
-    scratch.width=Math.ceil((band.right-band.left)*scale);
-    scratch.height=Math.ceil((band.bottom-band.top)*scale);
+    scratch.width=16*Math.ceil((band.right-band.left)*scale/16);
+    scratch.height=16*Math.ceil((band.bottom-band.top)*scale/16);
     ink.setTransform(scale,0,0,scale,-band.left*scale,-band.top*scale);
     ink.fillStyle=getComputedStyle(document.body).backgroundColor;
     ink.fillRect(band.left,band.top,scratch.width/scale,scratch.height/scale);
@@ -5313,34 +5292,42 @@ function refractEdges(){
       layer(rows[i],band,budget);
     }
   }
-  // When the engine does not advertise transparency preferences, an
-  // opaque, low-resolution wash keeps unfiltered glyphs out of the label.
-  function wash(el,r,band,scale,pixels){
-    if(native.matches)return 'var(--wash)';
-    const action=el.id==='cmdBtn'||el.id==='sendBtn'&&!el.disabled;
-    const base=action?'#0051b4 76%':'var(--cap) 38%';
-    const stops=[];
-    for(let column=0;column<3;column++){
-      let red=0,green=0,blue=0,n=0;
-      for(let i=0;i<5;i++)for(let j=0;j<5;j++){
-        const x=Math.floor((r.x-band.left+r.width*(column*5+i+.5)/15)*scale);
-        const y=Math.floor((r.y-band.top+r.height*(j+.5)/5)*scale);
-        const offset=(y*scratch.width+x)*4;
-        if(pixels[offset+3]!==255)continue;
-        red+=pixels[offset];green+=pixels[offset+1];blue+=pixels[offset+2];n++;
-      }
-      const color=n?'rgb('+red/n+' '+green/n+' '+blue/n+')':'var(--bg)';
-      stops.push('color-mix(in srgb,'+base+','+color+')');
+  // Halve exactly on each pass: adjacent samples contribute together
+  // instead of skipping over strokes.
+  function diffuse(){
+    for(let i=1;i<surfaces.length;i++){
+      const prev=surfaces[i-1],next=surfaces[i];
+      next.width=prev.width/2;next.height=prev.height/2;
+      next.getContext('2d',{willReadFrequently:true}).drawImage(prev,0,0,next.width,next.height);
     }
-    return 'linear-gradient(90deg,'+stops.join(',')+')';
+    // One binomial pass at 1/8 resolution. Reconstruct between the
+    // sample centres explicitly: some WebKit backends upscale in blocks.
+    const low=levels.at(-1),w=low.width,h=low.height;
+    const a=low.getContext('2d').getImageData(0,0,w,h).data;
+    const b=new Uint8ClampedArray(a.length);
+    for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+      for(let c=0;c<3;c++){
+        const i=4*(y*w+x)+c,j=i-w*4,k=i+w*4;
+        b[i]=(4*a[i]+2*(a[i-4]+a[i+4]+a[j]+a[k])+a[j-4]+a[j+4]+a[k-4]+a[k+4])/16;
+      }
+    }
+    a.fill(0);
+    return b;
   }
-  function bend({el,r,radius},band,scale,pixels){
+  function bend({el,r,radius,border},band,scale,pixels,soft,dark){
     let pane=panes.get(el);
     if(!pane){
       pane=document.createElement('canvas');
       pane.className='refraction';
       pane.setAttribute('aria-hidden','true');
       panes.set(el,pane);
+    }
+    // The containing block for an absolute child is the padding box.
+    // Cover the border box measured below, including transparent borders.
+    if(pane.insetSize!==border){
+      pane.insetSize=border;
+      pane.style.inset=-border+'px';
+      pane.style.width=pane.style.height='calc(100% + '+(2*border)+'px)';
     }
     const w=r.width,h=r.height;
     const width=Math.ceil(w*scale),height=Math.ceil(h*scale);
@@ -5350,44 +5337,61 @@ function refractEdges(){
     // Cache geometry only. Along the straight sides the displacement is
     // normal to the edge, continuously rotating through the corners.
     const start=Math.round((r.top-band.top)*scale)*scratch.width+Math.round((r.left-band.left)*scale);
-    const key=[width,height,radius,scratch.width].join(':');
+    const key=[width,height,radius,scratch.width,scale].join(':');
     if(pane.profile?.key!==key){
       const offsets=new Int32Array(width*height),alpha=new Uint8Array(width*height);
       const R=Math.max(1,Math.min(radius*scale,width/2,height/2));
-      const depth=Math.min(11*scale,height*.27,width*.27,R);
+      const depth=Math.min(10*scale,height*.36,width*.36,R);
       for(let y=0;y<height;y++)for(let x=0;x<width;x++){
         const dx=x+.5-Math.min(width-R,Math.max(R,x+.5));
         const dy=y+.5-Math.min(height-R,Math.max(R,y+.5));
-        const len=Math.hypot(dx,dy),d=R-len;
-        if(!len||d<0||d>=depth)continue;
+        // CSS clips the rounded edge once at device resolution. Extend
+        // the sampled colour beneath it; a second raster mask leaves arcs.
+        const len=Math.hypot(dx,dy),d=Math.max(0,R-len);
+        const i=y*width+x;
+        if(el.id==='peerAvatar'&&d>=3*scale)continue;
+        if(!len||d>=depth){
+          offsets[i]=y*scratch.width+x;
+          alpha[i]=1;
+          continue;
+        }
         // A ray entering at depth t samples depth 1-(1-t)^2.5.
         // This is monotone and fixes both endpoints. Never fold the
         // visible exterior back into the rim as a second line of type.
         const t=d/depth,shift=(d-depth*(1-(1-t)**2.5))/len;
-        const i=y*width+x;
         offsets[i]=Math.round(y+dy*shift)*scratch.width+Math.round(x+dx*shift);
-        alpha[i]=Math.round(210*(1-t)**1.25);
+        alpha[i]=1+Math.round(254*(1-t)**2);
       }
       pane.profile={key,offsets,alpha};
     }
     const {offsets,alpha}=pane.profile;
     const image=ctx.createImageData(width,height),to=image.data;
+    const action=el.id==='cmdBtn'||el.id==='recSend'||el.id==='sendBtn'&&!el.disabled;
+    const max=action?128:192, stride=scratch.width/8;
     for(let i=0;i<alpha.length;i++){
       if(!alpha[i])continue;
-      const a=(start+offsets[i])*4,b=i*4;
-      // Low-pass the reconstructed strip, not the DOM. Stay inside
-      // the contour at the first pixel instead of blurring across it.
-      const step=alpha[i]>183?0:4,row=step*scratch.width;
+      const sample=start+offsets[i],a=sample*4,b=i*4;
+      const sharp=(alpha[i]-1)/254;
+      const x=sample%scratch.width-3.5,y=Math.floor(sample/scratch.width)-3.5;
+      const u=4*((y>>3)*stride+(x>>3)),v=u+4*stride;
+      const fx=(x%8)/8,fy=(y%8)/8;
       for(let c=0;c<3;c++){
+        const top=soft[u+c]*(1-fx)+soft[u+c+4]*fx;
+        const bottom=soft[v+c]*(1-fx)+soft[v+c+4]*fx;
+        const blurred=top*(1-fy)+bottom*fy;
         const k=a+c;
-        to[b+c]=(pixels[k]*2+pixels[k-step]+pixels[k+step]+pixels[k-row]+pixels[k+row])/6;
+        const edge=(pixels[k]*2+pixels[k-4]+pixels[k+4])/4;
+        to[b+c]=blurred+sharp*(edge-blurred);
       }
-      to[b+3]=alpha[i]*pixels[a+3]/255;
+      // Keep polarity and action tint even when a bright row crosses
+      // white glyphs. Avoid a hard luminance clamp on large shapes.
+      const luma=(to[b]*54+to[b+1]*183+to[b+2]*19)/256;
+      const contrast=dark||action?luma:255-luma;
+      const transfer=max/(1+contrast*contrast/69000);
+      to[b+3]=transfer+sharp*(244-transfer);
     }
     ctx.putImageData(image,0,0);
     to.fill(0);
-    const background=wash(el,r,band,scale,pixels);
-    if(el.style.getPropertyValue('--reflection')!==background)el.style.setProperty('--reflection',background);
     if(pane.parentElement!==el)el.append(pane);
   }
   function paint(){
@@ -5396,31 +5400,37 @@ function refractEdges(){
        !document.body.dataset.access||document.documentElement.classList.contains('short'))return clear();
     const chat=document.body.classList.contains('chatting');
     const list=$(chat?'log':'peers'),scale=Math.min(1.5,devicePixelRatio);
+    const dark=getComputedStyle(document.body).backgroundColor==='rgb(0, 0, 0)';
     const groups=[];
     const visible=new Set();
     for(const el of controls){
       const r=el.getBoundingClientRect();
       if(!r.width||!r.height||r.width>1024||r.height>240||!!el.closest('#chat')!==chat)continue;
-      const radius=Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius)||0,r.height/2,r.width/2);
+      const style=getComputedStyle(el);
+      const corner=style.borderTopLeftRadius,border=parseFloat(style.borderLeftWidth)||0;
+      const radius=Math.min(corner.endsWith('%')?r.width/2:parseFloat(corner)||0,r.height/2,r.width/2);
       visible.add(el);
       let group=groups.find(g=>r.top<=g.bottom+16&&r.bottom>=g.top-16);
       if(!group)groups.push(group={top:r.top,bottom:r.bottom,items:[]});
-      group.top=Math.min(group.top,r.top-12);group.bottom=Math.max(group.bottom,r.bottom+12);
-      group.items.push({el,r,radius});
+      group.top=Math.min(group.top,r.top-16);group.bottom=Math.max(group.bottom,r.bottom+16);
+      group.items.push({el,r,radius,border});
     }
     for(const [el,pane] of panes)if(!visible.has(el)){
-      pane.width=pane.height=0;pane.remove();panes.delete(el);el.style.removeProperty('--reflection');
+      pane.width=pane.height=0;pane.remove();panes.delete(el);
     }
     try{
       for(const group of groups){
-        group.left=-12;group.right=list.clientWidth+12;
+        group.left=-16;group.right=list.clientWidth+16;
         strip(list,group,scale);
         const pixels=ink.getImageData(0,0,scratch.width,scratch.height).data;
-        try{for(const item of group.items)bend(item,group,scale,pixels)}
-        finally{pixels.fill(0)}
+        let soft;
+        try{
+          soft=diffuse();
+          for(const item of group.items)bend(item,group,scale,pixels,soft,dark);
+        }finally{pixels.fill(0);soft?.fill(0)}
       }
     }catch{clear()}
-    finally{scratch.width=0}
+    finally{release()}
   }
   function update(){if(!frame&&!suspended&&!document.hidden)frame=requestAnimationFrame(paint)}
   const resize=new ResizeObserver(update);
@@ -5439,9 +5449,10 @@ function refractEdges(){
     list.addEventListener('load',update,true);
     changes.observe(list,{subtree:true,childList:true,characterData:true});
   }
+  changes.observe($('sendBtn'),{attributes:true,attributeFilter:['class','disabled']});
   changes.observe(document.body,{attributes:true,attributeFilter:['class','data-access']});
   changes.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class']});
-  for(const media of [native,reduce,phoneLayout,matchMedia('(prefers-color-scheme:dark)')])media.addEventListener('change',update);
+  for(const media of [reduce,phoneLayout,matchMedia('(prefers-color-scheme:dark)')])media.addEventListener('change',update);
   window.addEventListener('gate-suspend',()=>{suspended=true;clear()});
   window.addEventListener('gate-resume',()=>{suspended=false;update()});
   window.addEventListener('pagehide',clear);
