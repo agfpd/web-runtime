@@ -1360,6 +1360,17 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
 #chips [data-video] .photo-open img{grid-area:1/1;min-height:0;min-width:0}
 #chips [data-video] .cname{display:none}
 #chips [data-video] .video-status{position:absolute;bottom:3px;left:3px;border-radius:9px;padding:3px 5px;font:600 11px/14px system-ui;color:white;background:#15151eed}
+#chips .chip[data-video][data-photo]{width:246px;padding:0}
+#chips [data-video] .photo-retry{width:138px}
+#chips .transfer-info:not(:empty){display:block;min-width:0;flex:1;padding:0 12px 0 5px;color:var(--secondary-label);font:500 12px/15px system-ui;font-variant-numeric:tabular-nums;white-space:pre}
+#chips .transfer-info b{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;color:var(--label);font-weight:600}
+@media(max-width:370px){
+  #chips .chip[data-video][data-photo]{width:192px}
+  #chips .chip[data-video] .photo-open{width:76px}
+  #chips .chip[data-video] .photo-remove{left:32px}
+  #chips .chip[data-video] .photo-retry{width:104px}
+  #chips .transfer-info:not(:empty){font-size:11px;padding:0 4px 0 0}
+}
 #chips [data-video] .photo-progress{display:none}
 #chips [data-video][data-photo=ready] .video-status{background:#086139ef}
 #chips [data-video][data-photo=failed] .video-status{background:#942828}
@@ -4320,6 +4331,39 @@ function isDraftVideo(f,b,s){
   return /\.webm$/i.test(f.name)?b[0]===26&&b[1]===69&&b[2]===223&&b[3]===163:
     s.slice(4,8)==='ftyp'&&/^(isom|iso[2-9]|mp4[12]|qt  |avc1|M4V |MSNV|dash)$/.test(s.slice(8,12));
 }
+function showTransfer(chip,j){
+  const info=chip.querySelector('.transfer-info');
+  if(!info)return;
+  const active=['loading','verifying'].includes(j.status);
+  const now=performance.now(),age=(now-j.tick)/1000;
+  if(active&&!meterTimer)meterTimer=setTimeout(refreshMeters,500);
+  if(!active&&j.status!=='paused'&&j.status!=='ready')return;
+  // Display only acknowledged bytes. The mean spans multiple successful
+  // replies in the current uninterrupted run, not the link capacity.
+  const n=j.bytes||0,total=j.blob.size;
+  const mb=n=>n.toFixed(1).replace('.',',');
+  const done=mb(Math.floor(n/100000)/10),size=mb(Math.ceil(total/100000)/10);
+  const compact=j.status==='ready'||(!j.retry&&j.status==='loading'&&now-j.created<3000);
+  const head=j.status==='paused'?'Пауза':j.phase==='check'?'Проверка':
+    !j.headers?'Подготовка':!j.started?'В очереди':
+    (j.retry?'Повтор '+j.retry+'/2':age>=4?'Ждём':'Загрузка')+(age>=4?' · '+Math.floor(age)+' с':'');
+  const tail=j.status==='paused'||j.phase==='check'?'':j.samples>=2&&age<4?
+    'Сред. '+Math.round(j.sum/Math.max(1,now-j.base))+' КБ/с':'Ещё '+mb((Math.ceil(total/100000)-Math.floor(n/100000))/10)+' МБ';
+  const value=compact?j.blob.name+'\n'+size+' МБ':head+'\n'+done+' из '+size+' МБ'+(tail?'\n'+tail:'');
+  if(info.textContent!==value){
+    const title=document.createElement('b');title.textContent=compact?j.blob.name:head;
+    info.replaceChildren(title,value.slice(title.textContent.length));
+  }
+}
+let meterTimer;
+function refreshMeters(){
+  meterTimer=0;
+  if(document.hidden||gateLocked()||!$('chips'))return;
+  state.pendingFiles.forEach((f,i)=>{
+    const j=jobs.get(f),chip=$('chips').children[i];
+    if(j?.video&&chip?.dataset.video)showTransfer(chip,j);
+  });
+}
 function mediaLabel(j){
   const pct=j.progress+'%';
   if(j.status==='ready')return '✓ Готово';
@@ -4348,7 +4392,7 @@ function photoPaint(f,j){
   const chip=$('chips').children[state.pendingFiles.indexOf(f)];
   if(chip&&chip.dataset.photo===j.status&&j.status==='loading'){
     const progress=chip.querySelector('.photo-progress');
-    if(j.video&&chip.dataset.video)chip.querySelector('.video-status').textContent=mediaLabel(j);
+    if(j.video&&chip.dataset.video){chip.querySelector('.video-status').textContent=mediaLabel(j);showTransfer(chip,j)}
     progress?.style.setProperty('--sent',j.progress+'%');
     progress?.setAttribute('aria-valuenow',j.progress);
     return;
@@ -4417,7 +4461,7 @@ function queuePhoto(f,peer,blob){
           if(f.type.startsWith('image/')||/\.(jpe?g|png|hei[cf]|avif|webp|gif|tiff?|bmp|dng|svg)$/i.test(f.name)||
              /^(GIF8|RIFF....WEBP|BM|II\*|MM\x00)|^....ftyp(hei.|mif1|avif)/s.test(sig))throw Error();
           if(isDraftVideo(f,b,sig)&&(full?state.meta?.videoStage===1:feature('videoStage')&&feature('files'))){
-            j.video=true;j.blob=f;
+            j.video=true;j.blob=f;j.created=performance.now();
             if(!videoName(f))throw Error();
             poster(f,j);
           }else{
@@ -4459,6 +4503,7 @@ function transfer(f,j){
 async function uploadPhoto(f,j){
   const blob=j.blob;
   j.interrupted=false;
+  j.samples=j.sum=j.retry=j.base=0;
   const live=()=>currentPhoto(f,j)&&!j.interrupted&&photoAvailable(j);
   if(!live())throw Error();
   if(!j.headers){
@@ -4474,27 +4519,30 @@ async function uploadPhoto(f,j){
   while(offset<blob.size){
     if(!live())throw Error();
     const chunk=verify?null:blob.slice(offset,offset+524288);
+    j.tick=performance.now();j.phase=chunk?'part':'check';
+    if(!j.base&&chunk)j.base=j.tick;
+    if(j.video)photoPaint(f,j);
     const start=Date.now(),result=await photoRequest(j,chunk,offset).catch(()=>0);
     if(!live())throw Error();
     if(!chunk&&result===204){
       offset=blob.size;
     }else if(!chunk&&result===410){
-      j.restarted=j.progress>0;
+      j.samples=j.sum=j.base=0;j.restarted=j.progress>0;
       offset=0;
     }else if(!chunk&&typeof result==='object'&&Number.isSafeInteger(result.next)&&
              result.next>0&&result.next<blob.size&&result.next%524288===0){
       offset=result.next;
     }else if(chunk&&result===200){
-      offset+=chunk.size;
+      offset+=chunk.size;j.sum+=chunk.size;j.samples++;j.retry=0;
       failures=0;
     }else{
       if(++failures>2||typeof result!=='number'||(result&&result<500&&![408,409].includes(result)))throw Error();
-      verify=true;
+      verify=true;j.retry=failures;j.phase='check';j.samples=j.sum=j.base=0;
       await new Promise(r=>setTimeout(r,400*failures));
       continue;
     }
     verify=false;
-    j.status='loading';j.progress=Math.floor(100*offset/blob.size);
+    j.bytes=offset;j.status='loading';j.progress=Math.floor(100*offset/blob.size);
     if(chunk)j.until=start+1800000;
     else if(offset===blob.size&&(!j.until||j.until<=start))j.until=start+30000;
     photoPaint(f,j);
@@ -4527,7 +4575,14 @@ function pausePhotos(){
       j.status='paused';j.interrupted=true;j.request?.abort();
     }
   }
-  if($('chips'))updateSendState();
+  if($('chips')){refreshMetersOnPause();updateSendState()}
+}
+function refreshMetersOnPause(){
+  clearTimeout(meterTimer);meterTimer=0;
+  state.pendingFiles.forEach((f,i)=>{
+    const j=jobs.get(f),chip=$('chips').children[i];
+    if(j?.video&&chip?.dataset.video&&j.status==='paused')showTransfer(chip,j);
+  });
 }
 window.addEventListener('gate-suspend',pausePhotos);
 window.addEventListener('gate-resume',checkPhotos);
@@ -4611,6 +4666,7 @@ function renderChips(){
       chip.lastElementChild.className='photo-remove';
       chip.lastElementChild.innerHTML='<span aria-hidden="true">✕</span>';
       chip.prepend(tile,label);
+      const info=document.createElement('span');info.className='transfer-info';chip.insertBefore(info,chip.lastElementChild);showTransfer(chip,job);
     }else if(thumb){
       const img=new Image(),url=URL.createObjectURL(thumb);
       img.alt=img.title=f.name;
@@ -6166,6 +6222,59 @@ function addFiles(files){
 let dragDepth = 0;
 const chatEl = $('chat');
 const touchScreen = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
+// Keep the first short touch out of native focus-and-reveal. The browser
+// owns every later caret hit, drag, long press and hardware keyboard focus.
+if(touchScreen){
+  const field=$('input');
+  let tap,raisedWidth=0,retained=false,afterClick=false;
+  const reset=()=>{tap=null;afterClick=false};
+  const clear=()=>{reset();raisedWidth=0;retained=false};
+  field.addEventListener('blur',clear);
+  field.addEventListener('input',()=>{reset();retained=false});
+  // Full height after a keyboard-sized inset, same width and same focus.
+  // Don't infer dismissal just from focus, a timer or a hardware keyboard.
+  window.visualViewport?.addEventListener('resize',()=>{
+    const vv=visualViewport;
+    if(document.activeElement!==field||vv.scale!==1||document.hidden||gateLocked())return clear();
+    const inset=document.documentElement.clientHeight-vv.height;
+    if(inset>100){raisedWidth=vv.width;retained=false}
+    else if(raisedWidth&&Math.abs(inset)<=1&&vv.offsetTop===0){
+      retained=Math.abs(raisedWidth-vv.width)<1;raisedWidth=0;
+    }
+  });
+  function toEnd(){
+    field.setSelectionRange(field.value.length,field.value.length);
+    field.scrollTop=field.scrollHeight;
+  }
+  field.addEventListener('click',e=>{
+    if(afterClick&&e.isTrusted&&document.activeElement===field&&!gateLocked())toEnd();
+    reset();
+  });
+  field.addEventListener('touchstart',e=>{
+    reset();
+    const resume=retained;retained=false;
+    if(e.touches.length!==1||(!resume&&document.activeElement===field)||field.disabled||
+       document.documentElement.classList.contains('keyboard')||window.visualViewport?.scale!==1)return;
+    const t=e.touches[0];
+    tap={x:t.clientX,y:t.clientY,id:t.identifier,time:e.timeStamp,epoch:generation,resume};
+  },{passive:true});
+  field.addEventListener('touchmove',e=>{
+    if(tap&&(e.touches.length!==1||Math.hypot(e.touches[0].clientX-tap.x,e.touches[0].clientY-tap.y)>8))reset();
+  },{passive:true});
+  field.addEventListener('touchcancel',reset);
+  field.addEventListener('touchend',e=>{
+    const a=tap,t=e.changedTouches[0];reset();
+    if(!a||!t||t.identifier!==a.id||e.touches.length||!e.cancelable||e.defaultPrevented||
+       e.timeStamp-a.time>320||Math.hypot(t.clientX-a.x,t.clientY-a.y)>8||
+       a.epoch!==generation||document.hidden||gateLocked()||field.disabled)return;
+    // With retained focus let the native gesture reopen the keyboard.
+    if(document.activeElement===field){afterClick=a.resume;return}
+    e.preventDefault();
+    field.focus({preventScroll:true});
+    toEnd();
+  },{passive:false});
+  window.addEventListener('gate-suspend',clear);
+}
 const chatLog = $('log');
 // iOS can blur the textarea between pointerup and click. Do not move
 // a pressed control in that gap; only a real click may perform its action.
