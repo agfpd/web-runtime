@@ -1214,7 +1214,10 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   body.chatting #refreshSpinner {left:auto;right:calc(env(safe-area-inset-right,0px) + 18vw)}
   /* iOS may keep the accessory bar while leaving visualViewport at full
      height. Reserve it only during focus without a reported keyboard. */
-  html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus),.hold-focus) {padding-bottom:max(68px,var(--safe-b))}
+  html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus),.hold-focus) {
+    /* Do not pay twice for the part already outside the visual viewport. */
+    padding-bottom:max(6px,calc(max(68px,var(--safe-b)) - var(--covered-b,0px)))
+  }
   @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
     /* Some WebKit builds report neither preference. Do not gate the
        default on a media feature the browser may not recognise. */
@@ -3049,6 +3052,7 @@ setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
 
 function selectPeer(name,restoring=false) {
   if (!allowed(name)) return;
+  if(name!==state.selected)endMobileEditing();
   if(!restoring && name!==state.selected)enterScreen({peer:name});
   resetComposer();
   rememberComposer();
@@ -4471,8 +4475,9 @@ function makePicker(){
   $('fileInput')?.remove();
   const picker=document.createElement('input'),peer=state.selected,epoch=generation;
   Object.assign(picker,{id:'fileInput',type:'file',hidden:true,multiple:true,accept:feature('files')?'':'image/jpeg,image/png'});
-  picker.oncancel=()=>window.gateHealth('picker','cancel',0);
+  picker.oncancel=()=>{scheduleViewport();window.gateHealth('picker','cancel',0)};
   picker.onchange=()=>{
+    scheduleViewport();
     window.gateHealth('picker','change',0);
     const batch=Array.from(picker.files);picker.value='';
     if($('fileInput')===picker)prepareFiles(batch,peer,epoch);
@@ -4483,7 +4488,9 @@ function makePicker(){
 $('attachBtn').onclick=()=>{
   hideMenu();
   window.gateHealth('picker','open',0);
-  $('input').blur();
+  // Let iOS handle its own keyboard while presenting the native sheet.
+  // Neither force dismissal in the picker gesture nor refocus on return.
+  if(!document.documentElement.classList.contains('ios'))$('input').blur();
   makePicker().click();
 };
 // Incoming previews use the same opaque grant as an explicit download.
@@ -5222,7 +5229,14 @@ function present(dialog){
   enterScreen({dialog,peer:state.selected});
   dialog.showModal();
 }
+function endMobileEditing(){
+  if(!touchScreen||!phoneLayout.matches)return;
+  const field=document.activeElement;
+  if(field===$('filter')||field===$('input'))field.blur();
+  scheduleViewport();
+}
 function leaveChat(){
+  endMobileEditing();
   clearLimits();
   resetComposer();rememberComposer();
   document.body.classList.remove('chatting');
@@ -5588,6 +5602,7 @@ function fitViewport() {
   const pan = Math.min(inset, Math.max(0, Math.round(vv?.offsetTop || 0)));
   root.style.setProperty('--visible', h + 'px');
   root.style.setProperty('--pan', pan + 'px');
+  root.style.setProperty('--covered-b', (inset-pan) + 'px');
   root.classList.toggle('keyboard', inset > 100);
   root.classList.toggle('short', h < 290);
   return true;
@@ -5606,6 +5621,8 @@ if (touchScreen) {
   window.visualViewport?.addEventListener('resize', scheduleViewport);
   window.visualViewport?.addEventListener('scroll', scheduleViewport);
   window.addEventListener('pageshow', scheduleViewport);
+  window.addEventListener('focus', scheduleViewport);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)scheduleViewport()});
   document.addEventListener('focusin', scheduleViewport);
   document.addEventListener('focusout', scheduleViewport);
   scheduleViewport();
