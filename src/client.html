@@ -843,8 +843,23 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
 #chips {padding-inline:4px;align-items:center}
 #chips .chip button {min-width:44px;min-height:44px;color:var(--label)}
 #chips .chip {background:var(--bg2);padding:0 1px 0 6px;gap:2px;min-height:44px}
-#chips .chip img {width:40px;height:40px;border-radius:9px;object-fit:cover}
-#chips .chip:has(img) {padding-left:2px;border-radius:12px}
+#chips {--tile:clamp(64px,calc(var(--visible) * .215),94px);flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain}
+#chips .chip {flex:none}
+#chips .chip:has(.photo-open) {padding:0;border-radius:14px;gap:5px}
+#chips .chip .photo-open {width:94px;height:var(--tile);padding:0;border-radius:14px;flex:none}
+#chips .photo-open img {display:block;width:100%;height:100%;border-radius:inherit;object-fit:contain;background:var(--bg3)}
+#chips .chip .photo-remove {
+  position:absolute;left:50px;top:0;width:44px;height:44px;
+  display:flex;justify-content:flex-end;align-items:flex-start;padding:4px;
+  /* Keep even a slightly off-centre tap out of the destructive corner. */
+  clip-path:circle(22px at 30px 14px)
+}
+#chips .photo-remove span {
+  display:grid;place-items:center;width:24px;height:24px;border-radius:50%;
+  color:white;background:#17171de8;border:1px solid #fffc;font:600 14px/1 system-ui
+}
+#chips .photo-open ~ .photo-progress {left:4px;bottom:4px;width:34px;height:34px}
+#chips button:focus-visible {outline:2px solid var(--tint);outline-offset:-2px}
 #chips .chip:has(img) :is(.cname,.csize){display:none}
 #chips .chip .cname {max-width:102px}
 #chips .chip .csize {display:none}
@@ -1049,7 +1064,18 @@ body>header.bar,#settings,#peers .peer {padding-inline:var(--rail)}
 #settings footer {margin:16px}
 #settings section>#lab-logout {margin-top:16px}
 #runtimeRows>div {overflow-wrap:anywhere}
-dialog:not(#settings,#viewer) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
+dialog:not(#settings,#viewer,#draftPhoto) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
+#draftPhoto {
+  background:#101012;color:white;width:100%;height:var(--visible);max-height:none;max-width:none;
+  border:0;border-radius:0;overflow:hidden;
+  padding:max(4px,env(safe-area-inset-top)) env(safe-area-inset-right) var(--safe-b) env(safe-area-inset-left)
+}
+#draftPhoto[open] {display:flex;flex-direction:column}
+#draftPhoto .tools {display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px}
+#draftPhoto .tools button {color:white;background:#34343a;font-weight:600;min-height:44px}
+#draftFrame {display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#draftImage {display:block;margin:auto;flex:none;max-width:100%;max-height:100%;cursor:zoom-in}
+#draftImage.zoom {max-width:none;max-height:none;cursor:zoom-out}
 dialog:not(#settings) p:not(:empty) {margin-block:8px}
 dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:4px 0 0}
 :is(#detailDialog,#pendingDialog)>button+button {margin-inline-start:8px}
@@ -1291,6 +1317,10 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 <dialog id="confirmControl"  aria-labelledby="confirmPeer">
 <strong id="confirmPeer"></strong><p id="confirmEffect"></p>
 <div><button id="cancelControl" autofocus>Cancel</button><button id="approveControl">Confirm</button></div>
+</dialog>
+<dialog id="draftPhoto" aria-label="Просмотр фото">
+  <div class="tools"><button type="button" id="draftClose">Закрыть</button><span id="draftIndex"></span><button type="button" id="draftZoom">Увеличить</button></div>
+  <div id="draftFrame" tabindex="0"><img id="draftImage" alt="Фото" draggable="false"></div>
 </dialog>
 <dialog id="viewer" aria-label="Photo"><button id="closePhoto">Close</button><img id="viewerPhoto" alt="Your photo"></dialog>
 <script>
@@ -3656,6 +3686,7 @@ function selected(peer,epoch) {
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
 }
 function resetComposer() {
+  closeDraftPhoto();
   stopDownload();
   stopSpeech();
   clearDisclosure();
@@ -3937,7 +3968,7 @@ async function cleanPhoto(f,source){
   const url=URL.createObjectURL(f),img=new Image(),c=document.createElement('canvas');
   try{
     img.src=url;await img.decode();
-    const w=img.naturalWidth,h=img.naturalHeight,scale=96/Math.max(w,h);
+    const w=img.naturalWidth,h=img.naturalHeight,scale=Math.min(1,288/Math.max(w,h));
     if(!w||!h||w*h>16000000)throw Error();
     c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
     c.getContext('2d').drawImage(img,0,0,c.width,c.height);
@@ -4077,6 +4108,43 @@ async function prepareFiles(files,peer,epoch){
   showSendError('',true);renderChips();updateSendState();
   await decoding;
 }
+// Preview the already decoded, cleaned draft. Never fetch a staged copy.
+let draftUrl=null;
+function closeDraftPhoto(){
+  const dialog=$('draftPhoto');
+  if(dialog?.open)dialog.close();
+  $('draftImage')?.removeAttribute('src');
+  if(draftUrl)URL.revokeObjectURL(draftUrl);
+  draftUrl=null;
+}
+$('draftClose').onclick=closeDraftPhoto;
+$('draftPhoto').onclose=e=>{if(!e.target.open)closeDraftPhoto()};
+function openDraftPhoto(f,i,epoch){
+  const j=jobs.get(f),dialog=$('draftPhoto');
+  if(!dialog||dialog.open||!j?.blob||!selected(j.peer,epoch)||gateLocked()||document.hidden||
+     state.pendingFiles[i]!==f||j.family!==familyForPhoto())return;
+  const img=$('draftImage');
+  img.classList.remove('zoom');
+  img.style.width='';
+  $('draftZoom').textContent='Увеличить';
+  $('draftIndex').textContent=(i+1)+' / '+state.pendingFiles.length;
+  draftUrl=URL.createObjectURL(j.blob);
+  img.src=draftUrl;
+  present(dialog);
+}
+function zoomDraft(e){
+  const img=$('draftImage'),frame=$('draftFrame');
+  if(!img?.naturalWidth||!draftUrl)return;
+  const r=img.getBoundingClientRect();
+  const x=e.target===img?e.clientX-r.left:r.width/2;
+  const y=e.target===img?e.clientY-r.top:r.height/2;
+  const zoom=img.classList.toggle('zoom');
+  img.style.width=zoom?Math.max(r.width*3,Math.min(img.naturalWidth,frame.clientWidth*3))+'px':'';
+  $('draftZoom').textContent=zoom?'Целиком':'Увеличить';
+  frame.scrollLeft=zoom?x*img.width/r.width-frame.clientWidth/2:0;
+  frame.scrollTop=zoom?y*img.height/r.height-frame.clientHeight/2:0;
+}
+$('draftZoom').onclick=$('draftImage').onclick=zoomDraft;
 function renderChips(){
   const box=$('chips'),left=box.scrollLeft;
   box.replaceChildren();
@@ -4092,7 +4160,14 @@ function renderChips(){
       img.alt=img.title=f.name;
       img.onload=()=>URL.revokeObjectURL(url);
       img.onerror=()=>{URL.revokeObjectURL(url);img.remove()};
-      img.src=url;chip.prepend(img);
+      const open=document.createElement('button');
+      open.type='button';open.className='photo-open';
+      open.setAttribute('aria-label','Открыть фото '+(i+1));
+      open.onclick=()=>openDraftPhoto(f,i,epoch);
+      img.src=url;open.append(img);
+      chip.lastElementChild.className='photo-remove';
+      chip.lastElementChild.innerHTML='<span aria-hidden="true">✕</span>';
+      chip.prepend(open);
     }
     const btn=chip.lastElementChild,j=jobs.get(f);
     if(j){
@@ -4106,7 +4181,7 @@ function renderChips(){
           ring.setAttribute('aria-valuenow',j.progress);
           ring.style.setProperty('--sent',j.progress+'%');
         }
-        chip.prepend(ring);
+        chip.insertBefore(ring,btn);
       }else if(j.status==='failed'||j.status==='expired'){
         const retry=document.createElement('button');
         retry.type='button';retry.className='photo-retry';retry.textContent='Повторить';
@@ -4343,6 +4418,7 @@ function suspend(){
   cancelRecording();
   confirmation=null;
   if($('confirmControl')?.open)$('confirmControl').close();
+  closeDraftPhoto();
   if($('viewer')?.open)$('viewer').close();
 }
 window.addEventListener('pagehide',suspend);
