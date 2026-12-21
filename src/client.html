@@ -1070,23 +1070,27 @@ body>header.bar,#settings,#peers .peer {padding-inline:var(--rail)}
 #settings footer {margin:16px}
 #settings section>#lab-logout {margin-top:16px}
 #runtimeRows>div {overflow-wrap:anywhere}
-dialog:not(#settings,#viewer,#draftPhoto,#edgeGuide) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
-#draftPhoto,#viewer {
+dialog:not(#settings,#movieViewer,#viewer,#draftPhoto,#edgeGuide) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
+#movieViewer,#draftPhoto,#viewer {
   background:#101012;color:white;width:100%;height:var(--visible);max-height:none;max-width:none;
   border:0;border-radius:0;overflow:hidden;
   padding:max(4px,env(safe-area-inset-top)) env(safe-area-inset-right) max(8px,env(safe-area-inset-bottom)) env(safe-area-inset-left)
 }
-:is(#draftPhoto,#viewer)[open] {display:flex;flex-direction:column}
-:is(#draftPhoto,#viewer) .tools {flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 8px 0}
-:is(#draftPhoto,#viewer) .tools button {color:white;background:#34343a;font-weight:600;min-height:44px;margin:0}
-#viewerPhoto {display:block;min-height:0;width:100%;flex:1;object-fit:contain}
+:is(#movieViewer,#draftPhoto,#viewer)[open] {display:flex;flex-direction:column}
+:is(#movieViewer,#draftPhoto,#viewer) .tools {flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 8px 0}
+:is(#movieViewer,#draftPhoto,#viewer) .tools button {color:white;background:#34343a;font-weight:600;min-height:44px;margin:0}
+.movieTools {display:flex;align-items:center;gap:6px;max-width:min(300px,68vw);margin:auto}
+.movieTools .bound-file {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.movieExpand {min-height:44px;padding-inline:10px;border-radius:12px;color:inherit;background:transparent;border:1px solid currentColor;font:inherit;cursor:pointer}
+.movieExpand[disabled] {visibility:hidden}
+#movieViewer video,#viewerPhoto {display:block;min-height:0;width:100%;flex:1;object-fit:contain}
 #viewer a {color:white;padding:12px 8px;min-height:44px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #closePhoto {flex:none}
 #draftFrame {display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 #draftImage {display:block;margin:auto;flex:none;max-width:100%;max-height:100%;cursor:zoom-in}
 #draftImage.zoom {max-width:none;max-height:none;cursor:zoom-out}
-:is(#draftPhoto,#viewer)::backdrop {background:transparent}
-:is(#draftPhoto,#viewer).pulling {background:rgba(16,16,18,var(--shade))}
+:is(#movieViewer,#draftPhoto,#viewer)::backdrop {background:transparent}
+:is(#movieViewer,#draftPhoto,#viewer).pulling {background:rgba(16,16,18,var(--shade))}
 html:not(.pageZoom) :is(#viewerPhoto,#draftFrame:not(:has(.zoom))) {touch-action:pinch-zoom}
 dialog:not(#settings) p:not(:empty) {margin-block:8px}
 dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:4px 0 0}
@@ -1447,6 +1451,9 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 <dialog id="draftPhoto" aria-label="Просмотр фото">
   <div id="draftFrame" tabindex="0"><img id="draftImage" alt="Фото" draggable="false"></div>
   <div class="tools"><button type="button" id="draftClose">Закрыть</button><span id="draftIndex"></span><button type="button" id="draftZoom">Увеличить</button></div>
+</dialog>
+<dialog id="movieViewer" aria-label="Video">
+  <div class="tools"><button id="movieClose" autofocus>× Close</button></div>
 </dialog>
 <dialog id="viewer" aria-label="Photo">
   <img id="viewerPhoto" alt="Your photo">
@@ -4482,8 +4489,10 @@ function forgetPrepared(){
 function forgetMovie(){
   if(!movie)return;
   const {video,url,button}=movie;
+  movie.expand.disabled=true;
   movie=null;
-  video.onerror=null;
+  if($('movieViewer').open)$('movieViewer').close();
+  video.onerror=video.onloadedmetadata=null;
   video.pause();
   video.removeAttribute('src');video.load();video.remove();
   URL.revokeObjectURL(url);
@@ -4496,7 +4505,9 @@ function showMovie(button,blob){
   video.disableRemotePlayback=true;video.setAttribute('controlslist','nodownload noremoteplayback');
   video.setAttribute('aria-label',button.getAttribute('aria-label'));
   const url=URL.createObjectURL(blob.slice(0,blob.size,'video/mp4'));
-  movie={video,url,button};
+  const expand=button.parentElement.nextElementSibling.querySelector('.movieExpand');
+  expand.disabled=false;
+  movie={video,url,button,expand};
   video.onerror=()=>{
     if(movie?.video!==video)return;
     forgetMovie();button.textContent='Cannot play · download original';
@@ -4506,6 +4517,30 @@ function showMovie(button,blob){
   // Some engines require a second gesture after the authenticated fetch.
   video.play().catch(()=>{/* native controls remain available */});
 }
+// WebKit may reload the existing blob on a DOM move, even when paused.
+// Restore the playhead on metadata, never fetch another original.
+function moveMovie(parent){
+  const {video}=movie,at=video.currentTime;
+  video.onloadedmetadata=()=>{
+    video.onloadedmetadata=null;
+    if(movie?.video===video&&at>0)video.currentTime=at;
+  };
+  parent.append(video);
+}
+$('log').addEventListener('click',e=>{
+  if(!movie||!e.isTrusted||gateLocked()||document.hidden||e.target!==movie.expand)return;
+  const {video}=movie,paused=video.paused;
+  endMobileEditing();
+  moveMovie($('movieViewer'));
+  present($('movieViewer'));
+  if(!paused)video.play().catch(()=>{});
+});
+$('movieClose').onclick=()=>$('movieViewer').close();
+$('movieViewer').onclose=()=>{
+  if(!movie||$('movieViewer').open||!$('movieViewer').contains(movie.video))return;
+  movie.video.pause();
+  moveMovie(movie.button.parentElement);
+};
 async function mp4Header(blob){
   const bytes=new Uint8Array(await blob.slice(0,16).arrayBuffer());
   if(bytes.length<16||String.fromCharCode(...bytes.slice(4,8))!=='ftyp')return false;
@@ -4544,7 +4579,8 @@ function boundFile(m,f){
     const attrs=' data-mid="'+m.id+'" data-index="'+f.index+'"';
     const card=extOf(f.name)==='mp4'
       ? '<span class="movieSlot"><button class="videoPlay"'+attrs+' aria-label="Play '+esc(f.name)+'">MP4</button></span>':'';
-    return card+'<button class="bound-file"'+attrs+'>Download · '+esc(f.name)+'</button>';
+    const save='<button class="bound-file"'+attrs+'>Download · '+esc(f.name)+'</button>';
+    return card?card+'<span class="movieTools">'+save+'<button class="movieExpand" disabled>Enlarge</button></span>':save;
 }
 function originalPath(peer,mid,f){
   return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
