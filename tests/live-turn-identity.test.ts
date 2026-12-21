@@ -41,11 +41,12 @@ type Harness = {
 
 /** Свежий клиент: state + handleActivity с зависимостями, DOM-функции — заглушки
  *  (patchTurn/renderLog трогают #log; решение о вставке принимается ДО них). */
-function freshClient(): Harness {
+function freshClient(locked = false): Harness {
   const harness = [
     'const state = { turns: {}, pending: [], messages: [], selected: null };',
     'let turnSeq = 0, disclosure = null;',
     'const patchTurn = () => {}; const renderLog = () => {};',
+    'const gateLocked = () => locked;',
     extract('turnsFor'),
     extract('liveTurn'),
     extract('maxMsgIdFor'),
@@ -55,7 +56,7 @@ function freshClient(): Harness {
     extract('handleActivity'),
     'return { state, handleActivity }',
   ].join('\n')
-  return new Function(harness)() as Harness
+  return new Function('locked', harness)(locked) as Harness
 }
 
 const T0 = Date.parse('2026-07-17T15:30:52.706Z')
@@ -69,6 +70,13 @@ const tool = (turnId: string, name: string, atMs: number) =>
   ({ kind: 'tool', peer: 'boris', ts: iso(atMs), seq: ++seq, turnId, at: atMs, tool: name })
 const end = (turnId: string, atMs: number) =>
   ({ kind: 'turn-end', peer: 'boris', ts: iso(atMs), seq: ++seq, turnId, durationMs: atMs - T0, tokens: 173000, steps: 1 })
+
+test('late activity cannot reveal a new turn during local reading', () => {
+  const c = freshClient(true)
+  c.handleActivity(start(ID, T0))
+  c.handleActivity(tool(ID, 'Edit', T0 + 1000))
+  expect(c.state.turns).toEqual({})
+})
 
 describe('идентичность хода: реплей не плодит копий', () => {
   test('СЦЕНА ВЛАДЕЛЬЦА 18:34: три реплея завершённого хода → ОДИН ход в ленте', () => {

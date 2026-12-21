@@ -294,9 +294,17 @@
   }
   .msg.in  { align-self: flex-start; background: var(--in-bubble); color: var(--in-bubble-text); border-bottom-left-radius: 5px; }
   .msg.out { align-self: flex-end; background: var(--out-bubble); color: var(--out-bubble-text); border-bottom-right-radius: 5px; }
-  .msg.pending.sending { opacity: .7; }
-  .pending button { align-self:flex-end; background:transparent; color:inherit; border:1px solid currentColor; border-radius:12px; padding:6px 10px; min-height:36px; margin-top:4px; cursor:pointer; }
-  .pending .mmeta { overflow-wrap:anywhere; white-space:normal; }
+  body.local-view :is(button,a,[role=button],summary,.peer,.thead,.thdr,video,audio) {pointer-events:none}
+  body.local-view.local-chat-only #sidebar {display:none}
+  body.local-view #sendBtn {opacity:.5}
+  .msg.optimistic {position:relative}
+  .msg.optimistic .cancel-upload {position:absolute;right:4px;top:4px;z-index:1;
+    min-height:44px;padding:6px 10px;background:var(--bg);color:var(--label);border:1px solid var(--separator);border-radius:14px}
+  .optimistic button:disabled {opacity:1;cursor:default}
+  .optimistic .open-photo:disabled {padding:0;border:0}
+  #log .album img.local-cover {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .receipt-issue button { align-self:flex-end; background:transparent; color:inherit; border:1px solid currentColor; border-radius:12px; padding:6px 10px; min-height:36px; margin-top:4px; cursor:pointer; }
+  .receipt-issue .mmeta { overflow-wrap:anywhere; white-space:normal; }
   .msg .mmeta { display: block; font-size: 11px; margin-top: 5px; opacity: .75; }
   .msg.in .mmeta { color: var(--secondary-label); opacity: 1; }
   .msg .mtopic { font-weight: 600; }
@@ -759,11 +767,11 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #log .msg.in {background:color-mix(in srgb,var(--label) 11%,var(--bg));border-bottom-left-radius:6px}
   #log .msg.out {border-bottom-right-radius:6px}
   #log .msg.in+.in {margin-top:-5px;border-top-left-radius:6px}
-  #log .msg.out:not(.pending)+.out:not(.pending) {margin-top:-5px;border-top-right-radius:6px}
+  #log .msg.out:not(.receipt-issue)+.out:not(.receipt-issue) {margin-top:-5px;border-top-right-radius:6px}
   #log .msg .mmeta {text-align:right;font-size:11.5px;margin-top:1px;line-height:15px;opacity:.88}
-  #log .pending {display:flex;flex-wrap:wrap;gap:4px}
-  #log .pending :is(.mtext,.mmeta,.check-result) {width:100%;text-align:left}
-  #log .pending button {font:500 13px system-ui;min-height:44px;margin:0;padding:5px 8px}
+  #log .receipt-issue {display:flex;flex-wrap:wrap;gap:4px}
+  #log .receipt-issue :is(.mtext,.mmeta,.check-result) {width:100%;text-align:left}
+  #log .receipt-issue button {font:500 13px system-ui;min-height:44px;margin:0;padding:5px 8px}
   #log .check-result {font-size:13px}
   #log .turn {margin:0;padding:2px 4px}
   #log .turn .thead,#log .tcard .thdr {min-height:36px;font-size:14px}
@@ -806,7 +814,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #log .msg .mmeta {font-size:10.5px;line-height:13px;opacity:1;font-variant-numeric:tabular-nums}
   #log .msg.out .mmeta {color:#ffffffcf}
   #log .msg.in .mmeta {color:color-mix(in srgb,var(--label) 62%,var(--bg))}
-  #log .msg:not(.pending) .md>p+p {margin-top:21.4px}
+  #log .msg:not(.receipt-issue) .md>p+p {margin-top:21.4px}
   #log .compact-time .sourceText {display:none}
   #log .compact-time.details .sourceText {display:inline}
   #log .compact-time .speechDivider {display:none}
@@ -1316,7 +1324,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
    timestamp and its inline reservation. Wrap the entire stamp, never a
    fragment of the preceding word. Rich blocks keep their own footer. */
 .sourceToggle {font:inherit;font-variant-numeric:inherit;color:inherit;border:none;background:none;padding:0;cursor:pointer}
-.confirmed {width:12px;height:10px;margin-left:1px;vertical-align:-1px}
+.sending-check,.confirmed {width:12px;height:10px;margin-left:1px;vertical-align:-1px}
 @media (max-width:720px), (max-width:1024px) and (max-height:540px) and (pointer:coarse) {
   #log {padding-inline:10px}
   #log .msg.with-album {width:min(79%,410px)}
@@ -1738,6 +1746,7 @@ async function fetchJson(path, opts) {
     if (!read) throw e;
     return { status: 0, body: { error: 'connection unavailable' } };
   } finally { clearTimeout(timer); }
+  if(read&&gateLocked())return {status:0,body:{}};
   if(phase)window.gateHealth(phase,res.status,performance.now()-start);
   let body = null;
   try {
@@ -2032,6 +2041,7 @@ function chatStamp(ms) {
 // page on a live delivery; never borrow text from an unscoped replay or draft.
 let previewEpoch=0,previewTimer,previewStarted=false,previewActive=false;
 function clearPreviews(){
+  if(localOnly())return;
   ++previewEpoch;
   clearTimeout(previewTimer);
   previewStarted=false;
@@ -2072,7 +2082,9 @@ function mountAvatar(container,id) {
   img.alt='';img.loading='lazy';img.style.opacity='0';
   img.onload=()=>{img.style.opacity='1'};
   img.onerror=()=>img.remove();
-  img.src='/api/avatar/'+encodeURIComponent(id);
+  const path='/api/avatar/'+encodeURIComponent(id);
+  if(localOnly())parkedImages.set(img,path);
+  else if(!gateLocked())img.src=path;
   container.append(img);
 }
 
@@ -2099,7 +2111,7 @@ function peerRowHtml(p,m) {
   return '<div role="button" tabindex="0" class="peer'+(state.selected===id?' sel':'')+'" data-peer="'+esc(id)+'" title="'+esc(title)+'">'+
     '<span class="portrait" aria-hidden="true" style="--h:'+((hue+7)%360)+'">'+esc(initials)+'</span>'+
     '<span class="col"><span class="headline"><span class="name">'+esc(id[0].toUpperCase()+id.slice(1))+'</span>'+warnMark(p)+
-    (state.pending.some(x=>x.peer===id)?'<span class="badge">Pending</span>':'')+
+    (state.pending.some(x=>x.peer===id&&['unknown','rejected'].includes(x.status))?'<span class="badge" aria-label="Check delivery">!</span>':'')+
     '<time>'+(s?.busy?'сейчас':chatStamp(active))+'</time></span>'+
     '<span class="body"><span class="lines"><span class="status">'+glyphs+esc(runtime||'')+'</span>'+
     '<span class="preview '+(s?.busy?'act':'last')+'">'+preview+'</span></span>'+
@@ -2396,21 +2408,21 @@ function extOf(name) {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
-function renderAttachment(m, idx, images) {
+function renderAttachment(m, idx, images, preview=false) {
   const path = (m.attachments || [])[idx];
   const name = (m.attachmentNames || [])[idx] || String(path).split('/').pop() || 'file';
   const src = '/api/file/' + m.id + '/' + idx;
   const dl = src + '?download=1';
   const start = '<span class="att" data-index="'+idx+'">';
   // Keep WebKit in this document: an ordinary link can stall live SSE.
-  const download = '<a class="dl" download href="'+dl+'" title="download">⬇</a></span></span>';
+  const download = preview?'<a class="dl">⬇</a></span></span>':'<a class="dl" download href="'+dl+'" title="download">⬇</a></span></span>';
   const ext = extOf(name) || extOf(String(path));
-  if (m.dir!=='in'&&IMAGE_EXT.has(ext)) {
+  if (!preview&&m.dir!=='in'&&IMAGE_EXT.has(ext)) {
     images.push({src,name,idx});
     return '';
   }
   if (AUDIO_EXT.has(ext)) {
-    return start+'<audio controls preload="none" src="' + src + '"></audio>' +
+    return start+'<audio controls preload="none"'+(preview?' inert':' src="'+src+'"')+'></audio>' +
       '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
   }
   if (VIDEO_EXT.has(ext)) {
@@ -2419,55 +2431,53 @@ function renderAttachment(m, idx, images) {
       const card=boundFile(m,f);
       if(card)return card;
     }
-    return start+'<video controls playsinline preload="none" src="' + src + '"></video>' +
+    return start+'<video controls playsinline preload="none"'+(preview?' inert':' src="'+src+'"')+'></video>' +
       '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
   }
   return start+'<span class="att-card">' + ICON_FILE + '<span class="fname">' + esc(name) + '</span>' +
     download;
 }
 
-function renderMessage(m, fresh) {
+// Pending media have no server handles. Share layout, not authority.
+const photoSizes=new WeakMap();
+function pendingMedia(p,images){
+  let cards='';
+  for(const [idx,f] of (p.originalFiles||[]).entries()){
+    const size=photoSizes.get(f);
+    if(size&&(full||!p.originalMode)){
+      images.push({idx,name:'Photo '+(idx+1),local:true});continue;
+    }
+    const name=size?'photo.'+size.ext:f.name;
+    if(!full||extOf(name)==='mp4')cards+=fileCard(name,' disabled');
+    else cards+=renderAttachment({attachments:[name],attachmentNames:[name],dir:'out'},0,images,true);
+  }
+  return cards;
+}
+function renderMessage(m, fresh, attempt) {
   if (m.kind === 'system') {
     return '<div class="sysnote" data-row="' + m.id + '" data-execution="' + esc(m.execution||'unknown') + '">' + esc(m.text) + ' · ' + esc(fmtTs(m.ts)) + '</div>';
   }
   const metaBits = [];
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
-  const confirmed=m.dir==='out' && m.peer===state.selected && m.chatId && Number.isSafeInteger(m.id);
-  const compact=!m.topic&&!m.files?.length&&!m.photos?.length&&!m.attachments?.length;
+  const confirmed=attempt?attempt.status==='delivered':m.dir==='out' && m.peer===state.selected && m.chatId && Number.isSafeInteger(m.id);
+  const compact=!attempt?.files&&!m.topic&&!m.files?.length&&!m.photos?.length&&!m.attachments?.length;
   const source=m.dir==='in'&&m.runtime&&m.runtime!=='web';
   const speak=feature('tts') && m.dir==='in' && !!m.text;
   const d=new Date(m.ts);
   const time=Number.isFinite(d.getTime())?String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
-  const checks=confirmed?'<svg class="confirmed" role="img" aria-label="Confirmed by server, not a read receipt" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><title>Confirmed by server, not a read receipt</title><path d="M1 5l3 3 6-7M7 7l1 1 6-7"/></svg>':'';
+  const checks=confirmed?'<svg class="confirmed" role="img" aria-label="Confirmed by server, not a read receipt" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><title>Confirmed by server, not a read receipt</title><path d="M1 5l3 3 6-7M7 7l1 1 6-7"/></svg>':attempt?'<svg class="sending-check" role="img" aria-label="Sending, not confirmed" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5l3 3 6-7"/></svg>':'';
   const via=source?'<span class="sourceText"> · via '+esc(m.runtime)+'</span>':'';
   metaBits.push((source&&compact?'<button type="button" class="sourceToggle" aria-expanded="false" title="Message source">'+time+via+'</button>':time+via)+checks);
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
   const images=full?[]:photos(m);
-  const atts = !full ? boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m,i,images)).join('');
+  const atts = attempt?pendingMedia(attempt,images):!full ? boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m,i,images)).join('');
   const stamp=images.length&&!atts&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
   const incoming=m.dir==='in'&&feature('files')&&m.files?.length&&m.peer===state.selected;
-  return '<div class="msg ' + esc(m.dir) + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '">' +
-    album(images)+'<span class="mtext md">'+renderMarkdown(m.text) + '</span>' + atts +
-    '<span class="mmeta">' + metaBits.join(' · ') + '</span></div>';
-}
-
-// ── typewriter (направление 5: рендер-эффект ТОЛЬКО для свежих блоков) ─────────
-const REDUCED_MOTION = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-function typewrite(el, text) {
-  if (REDUCED_MOTION || !text || text.length < 24) { el.textContent = text; return; }
-  const log = $('log');
-  const durationMs = Math.min(2500, 300 + text.length * 4);
-  const start = performance.now();
-  el.textContent = '';
-  function frame(now) {
-    const t = Math.min(1, (now - start) / durationMs);
-    el.textContent = text.slice(0, Math.ceil(text.length * t));
-    if (t < 1) requestAnimationFrame(frame);
-    const nearBottom = syncReading();
-    if (nearBottom) preserveReading();
-  }
-  requestAnimationFrame(frame);
+  return '<div class="msg ' + esc(m.dir) + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
+    (attempt?' pending optimistic '+attempt.status+'" data-chat-id="'+esc(attempt.chatId)+'">':'" data-row="'+m.id+'">') +
+    album(images,photoSizes.get(attempt||m))+'<span class="mtext md">'+renderMarkdown(m.text) + '</span>' + atts +
+    '<span class="mmeta">' + metaBits.join(' · ') + '</span>'+(attempt?uploadControl(attempt):'')+'</div>';
 }
 
 // Оптимистичный пузырь: показывается СРАЗУ по Enter, до вердикта демона; исчезает,
@@ -2570,12 +2580,15 @@ function matches(m,p) {
 }
 function repaintAttempt(p) {
   savePending();
+  if($('peers'))renderPeers();
   if (p.peer === state.selected && document.getElementById('log')) paintPending(!followTail);
 }
 function reconcilePending(m) {
   if (!m?.chatId || m.dir !== 'out') return false;
   const i = state.pending.findIndex(p=>matches(m,p));
   if (i < 0) return false;
+  const size=photoSizes.get(state.pending[i]);
+  if(size)photoSizes.set(m,size);
   closePending(state.pending[i]);
   discardAttempt(state.pending[i]);
   state.pending.splice(i,1);
@@ -2618,7 +2631,7 @@ function setVerdict(p,body) {
   return true;
 }
 function gateLocked() {
-  return window.gateReady===true && (document.body.inert || document.body.style.visibility==='hidden');
+  return localOnly()||protectedView();
 }
 function checkingStatus(p,active) {
   p.checking=active;
@@ -2715,8 +2728,8 @@ async function stageUpload(p,opts,original,controller){
     await ready();
     check();
     staged.delete(p);
-    p.reason='Submitting…';
-    repaintAttempt(p);
+    p.reason='';
+    pendingRow(p)?.querySelector('.cancel-upload')?.remove();
     return await fetchJson('/api/upload-commit',{...common,signal});
   }finally{
     if(started&&staged.has(p)&&receiptScope===family&&!gateLocked()){
@@ -2743,7 +2756,10 @@ async function submitAttempt(p,opts,originalFiles=false) {
   const controller=upload?new AbortController():null;
   if(controller)opts.signal=controller.signal;
   const parts=upload&&feature('chunks');
-  if(parts){staged.set(p,controller);p.reason='Preparing upload…';repaintAttempt(p)}
+  if(parts){
+    staged.set(p,controller);
+    pendingRow(p)?.insertAdjacentHTML('beforeend',uploadControl(p));
+  }
   const timer=setTimeout(()=>{
     if(controller){
       p.reason=(originalFiles?'File':'Photo')+' send · deadline exceeded';
@@ -2753,7 +2769,10 @@ async function submitAttempt(p,opts,originalFiles=false) {
   },upload?240000:15000);
   try {
     const {status,body}=parts?await stageUpload(p,opts,originalFiles,controller):await fetchJson(originalFiles?'/api/send-files':'/api/send',opts);
-    if (!$('input')) return;
+    // A POST may finish after the gate stopped new work. Do not present
+    // its response while suspended; the receipt path also reconciles SSE.
+    if(gateLocked())await new Promise(resolve=>window.addEventListener('gate-resume',resolve,{once:true}));
+    if (!$('input')||gateLocked()||!state.pending.includes(p)) return;
     if(status===410&&state.pending.includes(p)&&p.originalFiles?.some(f=>jobs.has(f))){
       // The stage has gone away. Both origins guarantee no send on 410.
       // Restore the draft; the next transmission always needs a new click.
@@ -2857,8 +2876,17 @@ $('pendingConfirm').onclick=e=>{
       'Delivery unknown · sending again may duplicate it.'+(p.files&&!p.originalFiles?' Select the attachment again.':''));
   }
 };
+function pendingRow(p){
+  if(p.peer===state.selected)return chatLog.querySelector('.optimistic[data-chat-id="'+CSS.escape(p.chatId)+'"]');
+}
+function uploadControl(p){
+  return staged.has(p)?'<button type="button" class="cancel-upload">Cancel upload <span class="upload-progress"></span></button>':'';
+}
 function renderPending(p) {
-  const label={sending:'✓ Sending…',unknown:'? Delivery unknown · not resent',rejected:'! Not sent',recorded:'Command recorded',delivered:'✓✓ Server confirmed'}[p.status];
+  if((p.status==='sending'||p.status==='delivered')&&(!p.files||p.originalFiles)){
+    return renderMessage({dir:'out',ts:p.at,text:p.text.trim(),peer:p.peer},false,p);
+  }
+  const label={sending:'✓',unknown:'? Delivery unknown · not resent',rejected:'! Not sent',recorded:'Command recorded',delivered:'✓✓'}[p.status];
   const stamp=p.at ? esc(fmtTs(p.at))+' ' : '';
   const button=staged.has(p)?'<button type="button" class="cancel-upload">Cancel upload</button>':p.status==='unknown' ? '<span role="status" class="check-result">'+esc(p.checking?'Checking…':p.checkResult||'')+'</span><button type="button" class="check-send"'+(p.checking?' disabled>Checking…':'>Check status')+'</button> '+
       (p.text || p.originalFiles?.length ? '<button type="button" class="copy-send">Copy to draft</button> ' : '')+
@@ -2866,7 +2894,7 @@ function renderPending(p) {
     : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
   const help=p.status==='unknown'?'No confirmation. It may still arrive. Sending again could duplicate it.':p.status==='rejected'?'This attempt was rejected. Edit the draft to make a new attempt.':'';
   const badge=help?'<button type="button" class="pending-status">'+label+'</button><span hidden class="status-help">'+help+'</span>':label;
-  return '<div class="msg out pending '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
+  return '<div class="msg out pending receipt-issue '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
     '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Attachment not stored; reselect if needed · ':''):'')+stamp+badge+(staged.has(p)?' · <span class="upload-progress">'+esc(p.reason)+'</span>':p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
 }
 $('log').addEventListener('click',e=>{
@@ -2901,19 +2929,56 @@ function groupRow(row){
   const next=row.nextElementSibling;
   row.classList.toggle('grouped',!!next && ['in','out'].some(dir=>row.classList.contains(dir)&&next.classList.contains(dir)));
 }
+function attachLocalPhotos(){
+  for(const img of chatLog.querySelectorAll('.optimistic img.photo:not([src])')){
+    const row=img.closest('.pending'),idx=Number(img.parentElement.dataset.index);
+    const f=state.pending.find(p=>p.chatId===row.dataset.chatId)?.originalFiles?.[idx];
+    const blob=f&&thumbnails.get(f);
+    if(!blob)continue;
+    const url=URL.createObjectURL(blob);
+    img.onload=img.onerror=()=>URL.revokeObjectURL(url);
+    img.loading='eager';img.src=url;
+  }
+}
+function showOwnAttempt(p){
+  if(p.peer!==state.selected)return;
+  if(disclosure)disclosure.pin=false;
+  if(press)press.cancel=true;
+  chatEl.style.setProperty('--comp-h',composerWrap.offsetHeight+'px');
+  paintPending(false);
+  if(!followTail||!state.historyLoaded[p.peer])jumpLatest();
+}
+// Keep already decoded tiles over the server image until it loads. Never
+// hand a blob URL to an actual file action or retain a second history.
+function keepTiles(previous,row){
+  if(!previous||!row)return;
+  for(const img of row.querySelectorAll('.album img.photo')){
+    const idx=img.parentElement.dataset.index;
+    const tile=previous.querySelector('.open-photo[data-index="'+idx+'"] img.photo');
+    if(!tile?.naturalWidth||img.complete)continue;
+    tile.className='local-cover';tile.alt='';
+    img.parentElement.append(tile);
+    img.onload=img.onerror=()=>tile.remove();
+  }
+}
 function paintPending(keepScroll,confirmed) {
   const peer=state.selected, log=$('log');
   if(!peer || !state.historyLoaded[peer] || !log.querySelector('.msg:not(.pending)')){
     renderLog(keepScroll);return;
   }
   syncReading();
+  const previous=confirmed&&pendingRow(confirmed);
   for(const card of log.querySelectorAll(':scope > .pending'))card.remove();
   const confirmedHtml=confirmed?renderMessage(confirmed,false):'';
   const html=confirmedHtml+
     state.pending.filter(p=>p.peer===peer).map(renderPending).join('');
   const start=log.lastElementChild;
   log.insertAdjacentHTML('beforeend',html);
-  if(confirmed)paintedRows.set(start.nextElementSibling,confirmedHtml);
+  attachLocalPhotos();
+  if(confirmed){
+    paintedRows.set(start.nextElementSibling,confirmedHtml);
+    keepTiles(previous,start.nextElementSibling);
+  }
   for(let row=start||log.firstElementChild;row;row=row.nextElementSibling)groupRow(row);
   preserveReading();
 }
@@ -2942,7 +3007,7 @@ function renderLog(keepScroll) {
   if (!state.historyLoaded[sel]) {
     log.innerHTML = '';
     log.insertAdjacentHTML('beforeend',state.pending.filter(p=>p.peer===sel).map(renderPending).join(''));
-    return;
+    attachLocalPhotos();return;
   }
   // Границу вида применяет САМ вид — ко всему, что лежит в state.messages, откуда
   // бы оно ни пришло (сессионный запрос, общий префетч loadRecent, живой SSE).
@@ -3009,6 +3074,7 @@ function renderLog(keepScroll) {
   if(!items.length && !pend.length)gap+='<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>';
   gap+=pend.map(renderPending).join('');
   spliceUntil(null);
+  attachLocalPhotos();
   for(const row of log.querySelectorAll(':scope > [data-row],:scope > .pending')) {
     groupRow(row);
     const id=Number(row.dataset.row);
@@ -3174,7 +3240,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)clearLimits
 setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
 
 function selectPeer(name,restoring=false) {
-  if (!allowed(name)) return;
+  if (localOnly()||!allowed(name)) return;
   if(name!==state.selected){
     endMobileEditing();
     composerWrap.classList.remove('returned-chat');
@@ -3240,12 +3306,6 @@ function appendLive(m) {
   log.insertAdjacentHTML('beforeend', renderMessage(m, true));
   paintedRows.set(log.lastElementChild,renderMessage(m,false));
   if(log.lastElementChild?.previousElementSibling)groupRow(log.lastElementChild.previousElementSibling);
-  // Typewriter — только для простого текста: rich-разметку печатать посимвольно
-  // нельзя (это HTML), она показывается сразу. Честно и без имитации.
-  if (m.dir === 'in' && m.kind !== 'system' && m.text && !/[`*_~#\[\n>]/.test(m.text)) {
-    const span = log.querySelector('.msg:last-of-type .mtext>p:only-child');
-    if (span) typewrite(span, m.text);
-  }
   if (nearBottom) preserveReading();
 }
 
@@ -3595,6 +3655,7 @@ function turnById(peer, id) {
 // плодил полную копию хода — на экране его ход ×3, куски вперемешку («не в одном
 // свертке все и дублируется»). Дубль теперь непредставим по построению.
 function handleActivity(e) {
+  if(gateLocked())return;
   if(e.peer===state.selected)syncReading();
   const peer = e.peer;
   const arr = turnsFor(peer);
@@ -4174,6 +4235,9 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   }
   const pending=beginAttempt(peer,original,files);
   if(!pending)return;
+  pending.originalMode=originalFiles;
+  const size=photos.map(f=>photoSizes.get(f)).find(Boolean);
+  if(size)photoSizes.set(pending,size);
   for(const f of photos)jobs.get(f).submitted=true;
   const name=text.split(/\s+/,1)[0];
   const alias=!files.length && aliases.get(name);
@@ -4185,7 +4249,7 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   if(confirmed&&!full)headers['X-Confirm-Control']=peer+':'+text.slice(1).split(' ')[0]+':'+pending.chatId;
   showSendError('');
   $('input').value='';state.pendingFiles=[];
-  renderChips();autosize();updateSendState();rememberComposer();paintPending(false);
+  renderChips();autosize();updateSendState();showOwnAttempt(pending);rememberComposer();
   return submitAttempt(pending,{method:'POST',headers,body},originalFiles).finally(()=>{
     for(const f of photos)if(jobs.get(f)?.submitted)forgetPhoto(f);
   });
@@ -4222,10 +4286,10 @@ function menuKey(e){
 function updateSendState(){
   const hasContent=!!$('input').value.trim()||state.pendingFiles.length>0;
   $('composer').classList.toggle('has-content',hasContent);
-  const ready=!!state.selected&&!checking&&!recording&&!blockedBatch()&&(!!$('input').value.trim()||state.pendingFiles.length>0);
+  const ready=!localOnly()&&!!state.selected&&!checking&&!recording&&!blockedBatch()&&(!!$('input').value.trim()||state.pendingFiles.length>0);
   $('sendBtn').disabled=!ready;
   $('sendBtn').classList.toggle('ready',ready);
-  $('attachBtn').disabled=!state.selected||checking||!!recording;
+  $('attachBtn').disabled=localOnly()||!state.selected||checking||!!recording;
   $('cmdBtn').disabled=$('attachBtn').disabled||state.pendingFiles.length>0;
   $('micBtn').disabled=$('cmdBtn').disabled;
 }
@@ -4418,6 +4482,7 @@ async function cleanPhoto(f,source){
     c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
     c.getContext('2d').drawImage(img,0,0,c.width,c.height);
     const thumb=await new Promise(resolve=>c.toBlob(resolve,'image/png'));
+    photoSizes.set(source,{w,h,ext:f.type==='image/png'?'png':'jpg'});
     if(thumb)thumbnails.set(source,thumb);
     c.width=w;c.height=h;
     c.getContext('2d').drawImage(img,0,0);
@@ -4593,7 +4658,7 @@ window.addEventListener('pagehide',e=>{
   for(const d of [...drafts.values(),state])for(const f of d.pendingFiles||d.files||[])forgetPhoto(f);
 });
 async function prepareFiles(files,peer,epoch){
-  if(checking||recording||!selected(peer,epoch)||!files.length)return;
+  if(gateLocked()||checking||recording||!selected(peer,epoch)||!files.length)return;
   hideMenu();
   const next=state.pendingFiles.concat(files);
   const error=next.length>20?'Up to 20 files':next.some(f=>!f.size)?'Empty files cannot be sent':
@@ -4838,10 +4903,13 @@ function boundFile(m,f){
     if(typeof f?.name!=='string'||!Number.isInteger(f.index)||f.index<0||f.index>=20||
        !/^[a-f0-9]{64}$/.test(f.token)||!Number.isSafeInteger(m.id))return '';
     const attrs=' data-mid="'+m.id+'" data-index="'+f.index+'"';
-    const card=extOf(f.name)==='mp4'
-      ? '<span class="movieSlot"><button class="videoPlay"'+attrs+' aria-label="Play '+esc(f.name)+'">MP4</button></span>':'';
-    const save='<button class="bound-file"'+attrs+'>'+ (card?'Download':'Download · '+esc(f.name)) +'</button>';
-    return card?card+'<bdi class="movieName">'+esc(f.name)+'</bdi><span class="movieTools">'+save+'<button class="movieExpand"'+attrs+' disabled>Enlarge</button></span>':save;
+    return fileCard(f.name,attrs);
+}
+function fileCard(name,attrs){
+    const card=extOf(name)==='mp4'
+      ? '<span class="movieSlot"><button class="videoPlay"'+attrs+' aria-label="Play '+esc(name)+'">MP4</button></span>':'';
+    const save='<button class="bound-file"'+attrs+'>'+ (card?'Download':'Download · '+esc(name)) +'</button>';
+    return card?card+'<bdi class="movieName">'+esc(name)+'</bdi><span class="movieTools">'+save+'<button class="movieExpand"'+(attrs===' disabled'?attrs:attrs+' disabled')+'>Enlarge</button></span>':save;
 }
 function originalPath(peer,mid,f){
   return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
@@ -5084,13 +5152,13 @@ function photos(m){
     return [{idx:i,name:'Photo '+(i+1),src:'/api/photo/'+encodeURIComponent(m.peer)+'/'+m.chatId+'/'+i+'/'+id}];
   });
 }
-function album(images){
+function album(images,size){
   if(!images.length)return '';
   // Leading pairs leave complete rows of three, with no orphan tile.
   const paired=[0,4,2][images.length%3];
-  return '<div class="album">'+images.map(({idx,name,src},i)=>
-    '<button type="button" class="open-photo'+(i<paired?' pair':'')+'" data-index="'+idx+'">'+
-    '<img class="photo" src="'+esc(src)+'" alt="'+esc(name)+'" referrerpolicy="no-referrer" loading="lazy"></button>'
+  return '<div class="album">'+images.map(({idx,name,src,local},i)=>
+    '<button type="button" class="open-photo'+(i<paired?' pair':'')+'" data-index="'+idx+'"'+(local?' disabled':'')+'>'+
+    '<img class="photo" '+(size?'style="aspect-ratio:'+size.w+'/'+size.h+'" ':'')+(local?'':'src="'+esc(src)+'" ')+'alt="'+esc(name)+'" referrerpolicy="no-referrer" loading="lazy"></button>'
   ).join('')+'</div>';
 }
 $('log').addEventListener('error',e=>{
@@ -5281,7 +5349,7 @@ async function transcribe(r){
     if(!pending){
       rememberComposer();recoverDraft(r.peer,message,[],error||'Not sent · keep this draft');return;
     }
-    paintPending(false);
+    showOwnAttempt(pending);
     await submitAttempt(pending,{method:'POST',headers:{...ownerHeaders(r.peer),'Content-Type':'application/json'},
       body:JSON.stringify({peer:r.peer,message})});
   }catch{if(recording===r)cancelRecording('Transcription failed · not sent')}
@@ -6196,19 +6264,22 @@ $('log').addEventListener('click', e => {
 // Автодогрузка старших страниц при скролле к верху — только когда владелец УЖЕ
 // раскрыл раннее; иначе сессионная граница держится (не подтягиваем молча).
 $('log').addEventListener('scroll', () => {
-  if (!state.selected || state.loadingOlder[state.selected] || !hasOlderHistory(state.selected) || state.historyError[state.selected]) return;
+  if (gateLocked() || !state.selected || state.loadingOlder[state.selected] || !hasOlderHistory(state.selected) || state.historyError[state.selected]) return;
   if (!state.showAll[state.selected]) return;
   if ($('log').scrollTop < 80) {
     loadOlder();
   }
 });
 $('input').addEventListener('input', () => {
-  autosize(); updateSendState();pinTypedAlias();showCommands();
+  autosize(); updateSendState();
+  if(gateLocked())return;
+  pinTypedAlias();showCommands();
   if($('input').value.trim()==='/')loadCommands(state.selected);
   if ($('sendError').dataset.validation==='yes') showSendError(batchError(state.pendingFiles)||invalidText($('input').value.trim()),true);
 });
 $('input').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
+  if(localOnly()){if(e.key==='Enter'&&!e.shiftKey)e.preventDefault();return}
   if(menuKey(e)){e.preventDefault();return}
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if(!e.repeat)sendCurrent(); }
 });
@@ -6488,7 +6559,7 @@ function fitViewport() {
 let trackUntil=0,lastBounds='',viewportDirty=false;
 function viewportTick(){
   viewportFrame=0;
-  if(document.hidden||gateLocked())return;
+  if(document.hidden||protectedView())return;
   const vv=window.visualViewport;
   const bounds=vv?[vv.width,vv.height,vv.offsetTop,vv.scale,document.documentElement.clientHeight].join(':'):'';
   if(viewportDirty||lastBounds!==bounds){
@@ -7256,6 +7327,69 @@ setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven r
 // Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —
 // он ждёт живого человека и сгорит по таймауту брокера через 300с.
 setInterval(() => { if (!document.hidden) { loadApprovals(); loadNotices(); } }, 20_000);
+// An installation-specific gate may keep only the currently rendered surface.
+// This capability grants no network access. Local mode is never inferred by Web.
+function localOnly(){return window.gateReady===true&&window.gateLocal===true}
+function protectedView(){
+  return window.gateReady===true&&(document.body.inert||document.body.style.visibility==='hidden');
+}
+const frozenTargets='a,button,summary,select,input,video,audio,[role=button],[tabindex],.peer,.thead,.thdr';
+// Do not retain detached image nodes on logout or session replacement.
+const parkedImages=new WeakMap();
+window.addEventListener('gate-suspend',()=>{
+  // A wider viewport on return must not reveal a previously hidden directory.
+  if(phoneLayout.matches&&document.body.classList.contains('chatting'))
+    document.body.classList.add('local-chat-only');
+});
+function isolateSurface(){
+  if(!localOnly())return;
+  for(const el of document.querySelectorAll(frozenTargets)){
+    if(el.id==='input'||el.inert||el.contains($('input')))continue;
+    el.inert=true;el.dataset.localInert='';
+  }
+  for(const img of document.querySelectorAll('img[loading=lazy][src]')){
+    const path=img.getAttribute('src');
+    if(img.complete||!path.startsWith('/api/'))continue;
+    parkedImages.set(img,path);
+    img.removeAttribute('src');
+  }
+}
+const isolation=new MutationObserver(isolateSurface);
+function blockLocal(e){
+  if(!localOnly())return;
+  const input=e.target===$('input');
+  if(input&&!['drop','dragover','dragstart'].includes(e.type)&&
+      !(e.type==='paste'&&e.clipboardData?.files.length))return;
+  if(e.type==='keydown'&&['PageUp','PageDown','ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
+  e.preventDefault();e.stopImmediatePropagation();
+}
+for(const event of ['click','auxclick','dblclick','keydown','submit','drop','dragover','dragstart','paste','contextmenu'])
+  window.addEventListener(event,blockLocal,true);
+window.addEventListener('gate-local',()=>{
+  if(!localOnly())return;
+  document.body.classList.add('local-view');
+  hideMenu();
+  isolateSurface();
+  isolation.observe(document.body,{subtree:true,childList:true});
+  updateSendState();refreshing('local',true);
+  scheduleViewport();
+});
+window.addEventListener('gate-resume',()=>{
+  if(gateLocked())return;
+  document.body.classList.remove('local-chat-only');
+  if(!document.body.classList.contains('local-view'))return;
+  isolation.disconnect();
+  document.body.classList.remove('local-view');
+  for(const el of document.querySelectorAll('[data-local-inert]')){
+    delete el.dataset.localInert;el.inert=false;
+  }
+  for(const img of document.querySelectorAll('img[loading=lazy]:not([src])')){
+    const path=parkedImages.get(img);
+    if(path){parkedImages.delete(img);img.src=path}
+  }
+  refreshing('local',false);updateSendState();
+},true);
+window.gateLocalSupported=true;
 </script>
 </body>
 </html>
