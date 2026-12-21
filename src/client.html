@@ -806,6 +806,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #unreadTotal:not(:empty){display:inline-block;background:var(--label);color:var(--bg);font:500 13px/18px system-ui;min-width:22px;padding:0 5px;border-radius:18px}
   #peerAvatar {border:3px solid color-mix(in srgb,var(--label) 16%,var(--bg))}
   html:not(.short) #log {top:var(--head-h);padding-top:6px;padding-bottom:10px;scroll-padding-top:6px}
+}
   #log .msg {
     contain:layout;position:relative;font:400 16px/21.4px system-ui,sans-serif;
     padding:4px 10px 7px;max-width:calc(100% - 34px);overflow-wrap:anywhere;word-break:normal
@@ -826,6 +827,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #log .compact-time .speechDivider {display:none}
   #log .compact-time .spk {min-width:22px;padding:0;justify-content:center;vertical-align:-6px;margin:-6px -3px -4px 2px}
   #log .compact-time .spk::after {content:none}
+@media (max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse) {
   #composerWrap {padding:2px max(6px,calc((100% - 354px)/2)) max(6px,calc(var(--safe-b) - 8px))}
   #composer {gap:3px}
   #composer .iconbtn,#composer #input {background:color-mix(in srgb,var(--label) 14%,var(--bg));border:2px solid transparent;background-clip:padding-box;box-shadow:inset 0 1px 1px #ffffff45}
@@ -1334,6 +1336,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 @media (max-width:720px), (max-width:1024px) and (max-height:540px) and (pointer:coarse) {
   #log {padding-inline:10px}
   #log .msg.with-album {width:min(79%,410px)}
+}
   #log .msg {--extra:0px}
   #log .has-checks {--extra:13px}
   #log .has-speech {--extra:21px}
@@ -1346,7 +1349,6 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
     position:absolute;right:7px;bottom:4px;padding:0;margin:0;white-space:nowrap;
     font:400 10.5px/13px system-ui;font-variant-numeric:tabular-nums
   }
-}
 #log .with-album>.att {padding-inline:10px}
 .argv {display:block;white-space:pre-wrap;tab-size:2}
 .arg-name,.arg-value {display:block;overflow-wrap:anywhere;word-break:normal}
@@ -1388,6 +1390,91 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
 #chips [data-video] .photo-progress{display:none}
 #chips [data-video][data-photo=ready] .video-status{background:#086139ef}
 #chips [data-video][data-photo=failed] .video-status{background:#942828}
+/* Wide screens: the directory owns the full leading edge. The reading
+   column, header and composer use the same centre in the remaining area. */
+@media (min-width:721px) and (min-height:541px), (min-width:1025px), (min-width:721px) and (pointer:fine) {
+  body[data-access] {--side:clamp(268px,26vw,374px);--lane:clamp(598px,46.75vw,824px)}
+  #sidebar {width:var(--side);background:color-mix(in srgb,var(--label) 8%,var(--bg));border-right:1px solid color-mix(in srgb,var(--label) 11%,transparent)}
+  #directoryRow {display:block}
+  #directoryRow header.bar {height:55px;display:flex;align-items:center;padding:10px 16px 0 20px;background:none;border:none;box-shadow:none;backdrop-filter:none}
+  #directoryRow .title {font:650 20px/1.2 system-ui;letter-spacing:-.55px}
+  #settingsOpen {flex:none;margin-left:0;width:38px;height:38px;min-height:38px;color:var(--label);background:var(--chip-bg);position:relative}
+  #settingsOpen svg {width:21px;height:21px}
+  body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen {box-shadow:none}
+  body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen:after {
+    content:'';position:absolute;top:1px;right:1px;background:var(--stopped);width:8px;height:8px;border-radius:50%
+  }
+  #filterWrap {height:38px;min-height:38px;margin:8px 14px 10px;border-radius:19px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--label) 6%,transparent)}
+  #filterWrap:has(:placeholder-shown:not(:focus)) .ficon {position:static}
+  #filterWrap #filter {text-align:left;padding:0;font-size:15px}
+  #peers {background:none;padding-inline:8px;scrollbar-width:thin;scrollbar-color:var(--separator) transparent}
+  #peers .peer {border:0;padding:0 10px;gap:11px;border-radius:15px;min-height:68px;cursor:pointer}
+  #peers .peer:hover,#settingsOpen:hover,#composer .iconbtn:hover {background:color-mix(in srgb,var(--label) 9%,transparent)}
+  #peers .peer.sel {background:color-mix(in srgb,var(--tint) 23%,transparent);box-shadow:none}
+  #peers .peer:focus-visible {outline:2px solid var(--tint);outline-offset:-2px}
+  #peers .peer .col {padding:6px 0;border:none}
+  #peers .portrait {width:48px;height:48px;font-size:20px}
+  #peers .headline .name {font-size:15.5px}
+  #peers .headline time,#peers .status {font-size:12px;line-height:16px}
+  #peers .status {min-height:16px}
+  #peers .preview {font-size:13px;line-height:18px}
+  #directoryRow {position:relative;z-index:4}
+  #directoryRow .title {margin-right:auto;flex:1}
+  #statusKey:not([hidden]) {width:34px;height:34px;flex:none;display:grid;place-items:center;border:1px solid var(--separator);border-radius:50%;color:var(--label);background:var(--chip-bg);font:600 19px Georgia,serif}
+  #statusKey:is(:hover,[aria-expanded="true"]) {color:var(--tint)}
+  #directoryRow #legend[hidden] {display:none}
+  #directoryRow #legend:not([hidden]) {position:absolute;inset:55px 10px auto;padding:14px 9px;background:var(--bg2);border-radius:17px;box-shadow:0 4px 16px #0004,inset 0 0 0 1px var(--separator)}
+  #legend .lrow {justify-content:center}
+  #legend>.lrow+.lrow {margin-top:9px}
+  #chat {background:var(--bg);--gutter:max(18px,calc((100% - var(--lane))/2))}
+  #chatHeader,#composerWrap,#log {padding-inline:var(--gutter)}
+  #chatHeader {padding-block:14px 6px}
+  #peerPill,#island {width:100%;max-width:none;position:relative;isolation:isolate;background:color-mix(in srgb,var(--label) 12%,var(--bg));box-shadow:0 2px 12px #0001,inset 0 0 0 1px color-mix(in srgb,var(--label) 9%,transparent);border:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+  #peerPill {padding:7px 10px 7px 8px;gap:11px;border-radius:29px}
+  #peerAvatar {width:40px;height:40px;font-size:18px;color:white;background:linear-gradient(155deg,hsl(var(--h) 82% 68%),hsl(calc(var(--h) + 22) 74% 49%))}
+  #chatPeer {text-transform:capitalize;line-height:20px;margin-right:auto;max-height:60px;overflow:auto}
+  #chatPeer::after {display:block;content:attr(data-engine);color:color-mix(in srgb,var(--label) 68%,transparent);font:400 12px/16px system-ui;text-transform:none}
+  #limits {font-size:12px;max-width:44%}
+  #warnList {top:68px;width:min(var(--lane),95%);max-height:45vh}
+  #log {gap:6px;padding-block:calc(var(--head-h) + 10px) calc(var(--comp-h) + 12px);
+    scroll-padding-block:calc(var(--head-h) + 10px) calc(var(--comp-h) + 12px);scrollbar-width:thin;scrollbar-color:var(--separator) transparent;
+    mask-image:linear-gradient(transparent,#000 6px,#000 calc(100% - 6px),transparent)}
+  #log .msg {max-width:min(100% - 30px,clamp(394px,66%,59ch));font-size:16px}
+  #log .msg.with-album {width:min(85%,410px)}
+  #log .msg.grouped {margin-bottom:-4px}
+  #log .msg.in {background:color-mix(in srgb,var(--label) 13%,var(--bg))}
+  #log .msg:has(.md pre,.md table) {max-width:100%}
+  #log .turn {max-width:100%}
+  #log .with-album::before {display:none}
+  #composerWrap {padding-block:6px 14px;pointer-events:none}
+  #composerWrap>* {pointer-events:auto}
+  #composerWrap::before {display:none}
+  #island {padding:5px;border-radius:27px}
+  #composer {gap:3px}
+  #composer .iconbtn {border:none;color:var(--label)}
+  #composer #cmdBtn {background:var(--chip-bg);color:var(--tint);font-weight:600}
+  #composer #input {padding:11px 9px}
+  #composer #input:focus-visible {outline:none}
+  #island:has(#input:focus-visible){outline:1px solid color-mix(in srgb,var(--tint) 70%,transparent)}
+  #composer #sendBtn.ready {background:var(--accent)}
+  #latest {right:var(--gutter)}
+  #refreshSpinner {left:calc(var(--side) + (100% - var(--side))/2 - 8px);top:33px}
+  #peerPill>canvas.refraction,#island>canvas.refraction,#latest>canvas.refraction {
+    position:absolute;inset:0;z-index:-1;width:100%;height:100%;border-radius:inherit;pointer-events:none}
+  /* Always reserve this slot: connection changes must not reflow the title. */
+  #peerPill {padding-right:40px}
+  #limits .limit-row {justify-content:flex-end;text-align:right}
+  body[data-access].chatting #refreshSpinner {left:auto;right:calc(14px + max(18px,(100% - var(--side) - var(--lane))/2))}
+  body:not(.chatting) #chatHeader,body:not(.chatting) #composerWrap {display:none}
+  #log #empty {flex:none;margin:auto;color:var(--secondary-label);background:var(--chip-bg);line-height:22px;padding:8px 16px;border-radius:24px}
+  @media (max-width:950px) {
+    #directoryRow .title {font-size:17px}
+    #peers .peer {padding:0 7px;gap:8px}
+    #peers .portrait {width:42px;height:42px}
+    #peers .headline time {font-size:11px}
+    #limits:not(:empty){max-width:37%}
+  }
+}
 </style>
 </head>
 <body>
@@ -1399,6 +1486,7 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
 <div id="accessStatus" role="status"></div>
 <header class="bar">
   <span class="title">iapeer console</span>
+  <button hidden type="button" id="statusKey" aria-label="Обозначения статусов" aria-controls="legend" aria-expanded="false">i</button>
   <button id="settingsOpen" type="button" aria-label="Настройки"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4.2l2 3.5-1.9 1.9v4.8l1.9 1.9-2 3.5-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.5 1.9-1.9V9.6L3 7.7l2-3.5 2.4 1.3 2-.9Z"/><circle cx="12" cy="12" r="3.6"/></svg></button>
 </header>
 <dialog id="settings" aria-labelledby="settingsTitle">
@@ -1662,7 +1750,23 @@ const VIDEO_EXT = new Set(['mp4','webm','mov']);
 // Accept only enumerated phases/outcomes. Do not retain an error, request,
 // response, timestamp per action, identity, or free-form label.
 const healthRows=new Map();
-let lastLock=null;
+let lastLock=null,lastRefresh=null,refreshRun=null;
+const refreshLabels={fleet:'fleet snapshot',chat:'chat history',profile:'session profile',
+  catchup:'message sync',dotStream:'chat stream',dotFleet:'fleet events',local:'local mode'};
+function trackRefresh(){
+  const visible=window.gateReady===true&&!document.hidden&&!protectedView()&&!$('refreshSpinner')?.hidden;
+  if(visible){
+    refreshRun??={start:performance.now(),labels:new Set()};
+    for(const key of waiting)if(Object.hasOwn(refreshLabels,key))refreshRun.labels.add(refreshLabels[key]);
+  }else if(refreshRun){
+    lastRefresh={text:'Last indicator · '+[...refreshRun.labels].join(' + ')+' · '+Math.round(performance.now()-refreshRun.start)+' ms',until:Date.now()+180000};
+    refreshRun=null;
+  }
+  if($('healthDialog')?.open)renderHealth();
+}
+document.addEventListener('visibilitychange',trackRefresh);
+window.addEventListener('gate-suspend',trackRefresh);
+window.addEventListener('gate-resume',trackRefresh);
 const healthPhases={
   picker:'Photo picker',visibility:'Page',connectivity:'Browser',lock:'Access paused',
   access:'Access check',receipt:'Delivery check',photo:'Photo send',file:'File send',text:'Message send',voice:'Voice upload / recognition'
@@ -1674,6 +1778,7 @@ const healthNames={
   suspended:'page suspended',renew:'session renewal'
 };
 function expireHealth(){
+  if(lastRefresh&&lastRefresh.until<=Date.now())lastRefresh=null;
   if(lastLock&&lastLock.until<=Date.now())lastLock=null;
   for(const [key,row] of healthRows)if(row.until<=Date.now())healthRows.delete(key);
 }
@@ -1689,6 +1794,9 @@ function renderHealth(){
   if(!list)return;
   const lines=Array.from(healthRows.values(),row=>
     row.name+' × '+row.count+(row.max?' · max '+row.max+' ms':''));
+  if(fleetWaiting.size)lines.unshift('Waiting · '+[...fleetWaiting].map(key=>refreshLabels[key]).join(' + '));
+  if(lastRefresh)lines.unshift(lastRefresh.text);
+  if(refreshRun)lines.unshift('Indicator · '+[...waiting].map(key=>refreshLabels[key]).filter(Boolean).join(' + '));
   if(lastLock)lines.unshift(lastLock.text);
   list.textContent=lines.join('\n') || 'No recent checks';
 }
@@ -1724,7 +1832,7 @@ $('healthBtn').onclick=()=>{
 $('healthClose').onclick=()=>$('healthDialog').close();
 $('healthDialog').onclose=()=>{if($('healthRows'))$('healthRows').textContent=''};
 setInterval(()=>{
-  if(!healthRows.size&&!lastLock)return;
+  if(!healthRows.size&&!lastLock&&!lastRefresh)return;
   expireHealth();
   if($('healthDialog')?.open)renderHealth();
 },15000);
@@ -1819,10 +1927,18 @@ async function loadMeta(body,valid) {
 let snapshotGeneration = 0;
 // One delayed signal for bootstrap, the selected chat and interrupted streams.
 // The access overlay owns the locked page; no chat data is needed for a hint.
-const waiting=new Set();
+const waiting=new Set(),fleetWaiting=new Set();
+function syncFleetIndicator(){
+  for(const k of ['fleet','dotFleet']){
+    if(fleetWaiting.has(k)&&!(state.selected&&state.historyLoaded[state.selected]))waiting.add(k);
+    else waiting.delete(k);
+  }
+}
 let refreshDelay=0;
 function refreshing(key,on){
-  if(on)waiting.add(key);else waiting.delete(key);
+  const group=key==='fleet'||key==='dotFleet'?fleetWaiting:waiting;
+  if(on)group.add(key);else group.delete(key);
+  syncFleetIndicator();
   const indicator=$('refreshSpinner');
   if(!indicator)return;
   if(!waiting.size){
@@ -1832,8 +1948,10 @@ function refreshing(key,on){
     refreshDelay=setTimeout(()=>{
       refreshDelay=0;
       if(waiting.size)indicator.hidden=false;
+      trackRefresh();
     },350);
   }
+  trackRefresh();
 }
 // One pending timer per read channel. Only failed GETs and closed
 // EventSources participate; never replay sends or compete with CONNECTING.
@@ -2230,8 +2348,7 @@ function renderPeers() {
       if(blocked||!el.isConnected||navigationLocked())return;
       if(e.detail&&e.clientY>0){
         const filter=$('filterWrap').getBoundingClientRect(),legend=$('legend').getBoundingClientRect();
-        const [upper,lower]=phoneLayout.matches?[legend,filter]:[filter,legend];
-        if(e.clientY<upper.bottom||e.clientY>lower.top)return;
+        if(phoneLayout.matches?(e.clientY<legend.bottom||e.clientY>filter.top):e.clientY<filter.bottom)return;
       }
       selectPeer(el.dataset.peer);
     });
@@ -2492,7 +2609,7 @@ function renderMessage(m, fresh, attempt) {
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
   const images=full?[]:photos(m);
-  const atts = attempt?pendingMedia(attempt,images):!full ? boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m,i,images)).join('');
+  const atts = attempt?pendingMedia(attempt,images):!full ? boundFiles(m,images) : (m.attachments || []).map((_, i) => renderAttachment(m,i,images)).join('');
   const stamp=images.length&&!atts&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
   const incoming=m.dir==='in'&&feature('files')&&m.files?.length&&m.peer===state.selected;
   return '<div class="msg ' + esc(m.dir) + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
@@ -3140,6 +3257,9 @@ function renderChatHeader() {
     mountAvatar($('peerAvatar'),state.selected);
   }
   const p = state.peers.find(x => x.personality === state.selected);
+  $('chatPeer').dataset.engine=p?.last_active_runtime||p?.default_runtime||'';
+  const portrait=Array.from($('peers').children).find(el=>el.dataset.peer===state.selected)?.firstElementChild;
+  $('peerAvatar').style.setProperty('--h',portrait?.style.getPropertyValue('--h')||'216');
   pill.title = p && p.description ? p.description : state.selected; // описание — в подсказку, не в полосу
   const warns = peerWarnings(p);
   const pw = $('peerWarn'), wl = $('warnList');
@@ -3283,7 +3403,7 @@ function selectPeer(name,restoring=false) {
     return;
   }
   if (!state.historyLoaded[name]||state.historyLoadError[name]) loadPeerHistory(name);
-  else recoverChat(name);
+  else recoverChat(name,true);
   makePicker();loadCommands(name);
   connectActivity(name);
   checkPending();
@@ -4637,12 +4757,14 @@ async function uploadPhoto(f,j){
     else if(offset===blob.size&&(!j.until||j.until<=start))j.until=start+30000;
     photoPaint(f,j);
   }
+  j.verifiedEpoch=photoEpoch;
   j.status='ready';j.progress=100;
   j.timer=setTimeout(()=>{
     if(!currentPhoto(f,j)||j.submitted)return;
     j.status='expired';photoPaint(f,j);
   },Math.max(0,j.until-Date.now()));
 }
+let photoEpoch=0;
 function checkPhotos(){
   if(!$('chips')||gateLocked()||document.hidden)return;
   for(const f of state.pendingFiles){
@@ -4651,12 +4773,14 @@ function checkPhotos(){
     if(!j){queuePhoto(f,state.selected);continue}
     if(!j.submitted&&photoAvailable(j)){
       poster(f,j);
+      if(freshPhoto(f,j)&&j.verifiedEpoch===photoEpoch)continue;
       if(['paused','ready','expired'].includes(j.status))transfer(f,j);
     }
   }
   renderChips();updateSendState();
 }
 function pausePhotos(){
+  photoEpoch++;
   for(const f of state.pendingFiles){
     const j=jobs.get(f);
     if(!j||j.submitted)continue;
@@ -4920,9 +5044,16 @@ function stopDownload(){
   resetIncoming();
 }
 function fileMode(){return !full && feature('files')}
-function boundFiles(m){
+function boundFiles(m,images){
   if(!fileMode() || m.peer!==state.selected || !Array.isArray(m.files))return '';
-  return m.files.slice(0,20).map(f=>boundFile(m,f)).join('');
+  return m.files.slice(0,20).map(f=>{
+    const card=boundFile(m,f);
+    if(!card||!images||m.dir!=='in')return card;
+    const tile=cachedTile(m.peer,m.id,f);
+    if(!tile)return card;
+    images.push(tile);
+    return card.replace('class="bound-file"','class="bound-file" hidden');
+  }).join('');
 }
 function boundFile(m,f){
     if(typeof f?.name!=='string'||!Number.isInteger(f.index)||f.index<0||f.index>=20||
@@ -5060,14 +5191,51 @@ if(incomingObserver)new MutationObserver(records=>{
     for(const row of record.addedNodes)if(row.matches?.('.incoming-files'))incomingObserver.observe(row);
   }
 }).observe(incomingRoot,{childList:true});
-function resetIncoming(){
+// A preview belongs to exactly one grant. Only the opted-in Gate can
+// retain PNG bytes between views; a URL exists only while authorized.
+function previewKey(peer,mid,f){
+  return JSON.stringify([receiptScope,peer,mid,f.index,f.token]);
+}
+function keepPreviews(){
+  return !full && !!receiptScope && state.meta?.sessionFamily===receiptScope &&
+    window.gateKeepPreviews?.()===true;
+}
+function cachedTile(peer,mid,f){
+  const key=previewKey(peer,mid,f),v=incomingCache.get(key);
+  if(!v?.blob||peer!==state.selected)return null;
+  const local=gateLocked()||document.hidden;
+  if(!local&&!v.url){
+    if(!keepPreviews())return null;
+    v.url=URL.createObjectURL(v.blob);
+  }
+  incomingCache.delete(key);incomingCache.set(key,v);
+  return {idx:f.index,name:local?'':f.name,src:v.url,local,size:v.size};
+}
+function resetIncoming(forget=false){
   clearTimeout(incomingTimer);
   incomingJob?.abort();incomingJob=null;
+  const retain=!forget&&keepPreviews();
   for(const row of incomingRoot.querySelectorAll('.incoming-files.with-album')){
-    restoreFiles(row);
+    if(!retain){restoreFiles(row);continue}
+    for(const img of row.querySelectorAll('.album img')){
+      img.alt='';img.removeAttribute('src');img.parentElement.disabled=true;
+    }
   }
-  for(const v of incomingCache.values())if(v.url)URL.revokeObjectURL(v.url);
-  incomingCache.clear();
+  for(const [key,v] of incomingCache){
+    if(v.url)URL.revokeObjectURL(v.url);
+    v.url=null;
+    if(!retain||!v.blob)incomingCache.delete(key);
+  }
+}
+window.addEventListener('gate-forget-previews',()=>resetIncoming(true));
+function resumeIncoming(){
+  if(gateLocked()||document.hidden)return;
+  for(const row of incomingRoot.querySelectorAll('.incoming-files.with-album')){
+    const mid=Number(row.dataset.row);
+    const m=state.messages.find(x=>x.peer===state.selected&&x.dir==='in'&&x.id===mid);
+    if(m?.files)paintIncoming(row,m.files.slice(0,20));
+  }
+  queueIncoming();
 }
 function restoreFiles(row){
   row.querySelector('.album')?.remove();row.classList.remove('with-album');
@@ -5078,12 +5246,16 @@ function queueIncoming(delay=100){
   incomingTimer=setTimeout(pumpIncoming,delay);
 }
 function paintIncoming(row,files){
-  const images=files.flatMap(f=>{
-    const item=incomingCache.get(f.token);
-    return item?.url?[{idx:f.index,name:f.name,src:item.url}]:[];
-  });
+  const images=files.flatMap(f=>f?cachedTile(state.selected,Number(row.dataset.row),f)||[]:[]);
   const old=row.querySelector('.album');
-  if(!images.length||old?.children.length===images.length)return;
+  if(!images.length)return;
+  if(old)for(const image of images){
+    const img=old.querySelector('[data-index="'+image.idx+'"] img');
+    if(img&&!img.hasAttribute('src')&&!image.local){
+      img.alt=image.name;img.src=image.src;img.parentElement.disabled=false;
+    }
+  }
+  if(old?.children.length===images.length)return;
   syncReading();
   // Keep the active tile connected when another index finishes loading.
   if(!old)row.insertAdjacentHTML('afterbegin',album(images));
@@ -5109,15 +5281,16 @@ function trimIncoming(reserve=0){
   for(const [token,v] of incomingCache){
     if(bytes+reserve<=40*1024*1024&&incomingCache.size<100)break;
     if(v.url&&$('viewerPhoto')?.getAttribute('src')===v.url)continue;
-    const row=incomingRoot.querySelector('.incoming-files[data-row="'+v.mid+'"]');
+    const row=v.peer===state.selected&&incomingRoot.querySelector('.incoming-files[data-row="'+v.mid+'"]');
     if(row&&visibleIncoming.has(row))continue;
-    if(v.url){
-      URL.revokeObjectURL(v.url);bytes-=v.bytes;
+    if(v.blob){
+      if(v.url)URL.revokeObjectURL(v.url);
+      bytes-=v.bytes;
       if(row){syncReading();restoreFiles(row);preserveReading()}
     }
     incomingCache.delete(token);
   }
-  return bytes+reserve<=40*1024*1024;
+  return bytes+reserve<=40*1024*1024&&incomingCache.size<100;
 }
 function pumpIncoming(){
   const peer=state.selected,epoch=generation,family=receiptScope;
@@ -5131,7 +5304,7 @@ function pumpIncoming(){
     const files=m.files.slice(0,20).filter(f=>Number.isInteger(f?.index)&&f.index>=0&&f.index<20&&
       typeof f.name==='string'&&/^[a-f0-9]{64}$/.test(f.token));
     paintIncoming(row,files);
-    const f=files.find(x=>extOf(x.name)!=='mp4'&&!incomingCache.has(x.token));
+    const f=files.find(x=>extOf(x.name)!=='mp4'&&!incomingCache.has(previewKey(peer,mid,x)));
     if(f){fetchIncoming(peer,epoch,family,mid,f);return}
   }
 }
@@ -5158,18 +5331,18 @@ async function fetchIncoming(peer,epoch,family,mid,f){
     const w=header.getUint32(16),h=header.getUint32(20);
     const cost=Math.max(size,4*w*h);
     if(!w||!h||w>2048||h>2048||!trimIncoming(cost))throw Error();
-    const url=URL.createObjectURL(new Blob([b],{type:'image/png'}));
-    incomingCache.set(f.token,{mid,url,bytes:cost});
+    const blob=new Blob([b],{type:'image/png'});
+    incomingCache.set(previewKey(peer,mid,f),{peer,mid,blob,url:URL.createObjectURL(blob),size:{w,h},bytes:cost});
   }catch{
-    if(current()){trimIncoming();incomingCache.set(f.token,{mid})}
+    if(current()&&trimIncoming())incomingCache.set(previewKey(peer,mid,f),{peer,mid})
   }finally{
     clearTimeout(timer);
     if(incomingJob===ctl){incomingJob=null;queueIncoming(delay)}
   }
 }
-window.addEventListener('gate-resume',()=>queueIncoming());
-window.addEventListener('pageshow',()=>queueIncoming());
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)queueIncoming()});
+window.addEventListener('gate-resume',resumeIncoming);
+window.addEventListener('pageshow',resumeIncoming);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeIncoming()});
 function photos(m){
   if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return [];
   return m.photos.slice(0,20).flatMap((id,i)=>{
@@ -5181,9 +5354,9 @@ function album(images,size){
   if(!images.length)return '';
   // Leading pairs leave complete rows of three, with no orphan tile.
   const paired=[0,4,2][images.length%3];
-  return '<div class="album">'+images.map(({idx,name,src,local},i)=>
+  return '<div class="album">'+images.map(({idx,name,src,local,size:ratio=size},i)=>
     '<button type="button" class="open-photo'+(i<paired?' pair':'')+'" data-index="'+idx+'"'+(local?' disabled':'')+'>'+
-    '<img class="photo" '+(size?'style="aspect-ratio:'+size.w+'/'+size.h+'" ':'')+(local||localOnly()?'':'src="'+esc(src)+'" ')+'alt="'+esc(name)+'" referrerpolicy="no-referrer" loading="lazy"></button>'
+    '<img class="photo" '+(ratio?'style="aspect-ratio:'+ratio.w+'/'+ratio.h+'" ':'')+(local||localOnly()?'':'src="'+esc(src)+'" ')+'alt="'+esc(name)+'" referrerpolicy="no-referrer" loading="lazy"></button>'
   ).join('')+'</div>';
 }
 $('log').addEventListener('error',e=>{
@@ -5193,7 +5366,7 @@ $('log').addEventListener('error',e=>{
   const row=img.closest('.incoming-files');
   if(!row||!row.isConnected)return;
   for(const v of incomingCache.values())if(v.url===img.src){
-    URL.revokeObjectURL(v.url);delete v.url;delete v.bytes;
+    URL.revokeObjectURL(v.url);delete v.url;delete v.blob;delete v.bytes;
     restoreFiles(row);queueIncoming();break;
   }
 },true);
@@ -5553,7 +5726,7 @@ async function speakMessage(btn,mid) {
 // A global stream cursor (or late POST response) cannot prove that this
 // peer's rows were replayed. Sweep only stale, opened chats from a contiguous
 // scoped checkpoint. No reads on normal selection of an up-to-date chat.
-async function recoverChat(peer){
+async function recoverChat(peer,background=false){
   const cursor=state.recovery.get(peer), epoch=state.streamEpoch, scope=receiptScope;
   const valid=()=>epoch===state.streamEpoch && scope===receiptScope && state.selected===peer &&
     !gateLocked() && allowed(peer) && !!$('log');
@@ -5561,7 +5734,7 @@ async function recoverChat(peer){
   cursor.busy=epoch;
   // The stream can open well before its missing rows arrive. Keep the
   // shared delayed indicator through this read, not just the handshake.
-  refreshing('catchup',true);
+  if(!background)refreshing('catchup',true);
   try{
     // At most one full retained window, even if a producer outpaces us.
     for(let page=0;page<125;page++){
@@ -5663,7 +5836,7 @@ let fleetStream;
 function connectFleetEvents() {
   if (gateLocked()) return;
   fleetStream?.close();
-  refreshing('dotFleet',true);
+  setLink('dotFleet','linkFleet','fleet events','conn');
   const es = fleetStream = new EventSource('/api/fleet/events');
   watchSource('events',es,()=>fleetStream===es,connectFleetEvents);
   es.onopen = () => { if(es!==fleetStream)return;setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
@@ -5697,7 +5870,7 @@ function refractEdges(){
   const surfaces=[scratch,...levels];
   function release(){for(const surface of surfaces)surface.width=0}
   const reduce=matchMedia('(prefers-reduced-transparency:reduce),(prefers-contrast:more),(prefers-reduced-motion:reduce)');
-  const controls=document.querySelectorAll('header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#inputLens,#recBar,#recSend,#recCancel,#speechNotice,#peerAvatar');
+  const controls=document.querySelectorAll('#peerPill,#island,header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#inputLens,#recBar,#recSend,#recCancel,#speechNotice,#peerAvatar');
   const panes=new Map();
   let frame=0,suspended=false;
   function clear(){
@@ -5952,14 +6125,18 @@ function refractEdges(){
   }
   function paint(){
     frame=0;
-    if(suspended||gateLocked()||document.hidden||!phoneLayout.matches||reduce.matches||
+    if(suspended||gateLocked()||document.hidden||reduce.matches||
        !document.body.dataset.access||document.documentElement.classList.contains('short'))return clear();
     const chat=document.body.classList.contains('chatting');
-    const list=$(chat?'log':'peers'),scale=Math.min(1.5,devicePixelRatio);
+    const wide=!phoneLayout.matches;
+    if(wide&&!chat)return clear();
+    const list=$(chat?'log':'peers'),scale=Math.min(wide?1:1.5,devicePixelRatio);
     const dark=getComputedStyle(document.body).backgroundColor==='rgb(0, 0, 0)';
     const groups=[];
     const visible=new Set();
     for(const el of controls){
+      const panel=el.id==='peerPill'||el.id==='island';
+      if(wide?!panel&&el.id!=='latest':panel)continue;
       const r=el.getBoundingClientRect();
       if(!r.width||!r.height||r.width>1024||r.height>240||!!el.closest('#chat')!==chat)continue;
       const style=getComputedStyle(el);
@@ -5976,7 +6153,8 @@ function refractEdges(){
     }
     try{
       for(const group of groups){
-        group.left=-16;group.right=list.clientWidth+16;
+        group.left=wide?Math.floor(Math.min(...group.items.map(x=>x.r.left)))-16:-16;
+        group.right=wide?Math.ceil(Math.max(...group.items.map(x=>x.r.right)))+16:list.clientWidth+16;
         strip(list,group,scale);
         const pixels=ink.getImageData(0,0,scratch.width,scratch.height).data;
         let soft,photo;
@@ -6025,15 +6203,31 @@ function placeSpinner(){
   if(document.body.dataset.access&&phoneLayout.matches&&!document.body.classList.contains('chatting'))$('filterWrap')?.append(spinner);
   else document.body.prepend(spinner);
 }
+function showLegend(on){
+  $('legend').hidden=!phoneLayout.matches&&!on;
+  $('statusKey').setAttribute('aria-expanded',String(on));
+}
+$('statusKey').onclick=()=>showLegend($('legend').hidden);
+document.addEventListener('pointerdown',e=>{
+  if(!phoneLayout.matches&&!e.target.closest('#legend,#statusKey'))showLegend(false);
+});
+document.addEventListener('keydown',e=>{
+  if(!phoneLayout.matches&&e.key==='Escape'&&!$('legend').hidden){
+    showLegend(false);$('statusKey').focus();
+  }
+});
+window.addEventListener('gate-suspend',()=>showLegend(false));
 function placeSettings(){
+  $('statusKey').hidden=phoneLayout.matches;
+  showLegend(false);
   const header=document.querySelector('header.bar'),row=$('searchRow');
   if(!header||!row||!$('settingsOpen'))return;
   if(phoneLayout.matches){
     $('directoryRow').append(header,$('legend'));
     row.append($('settingsOpen'));
   }else{
-    $('settings').before(header);
-    $('sidebar').append($('legend'));
+    $('directoryRow').append(header);
+    $('directoryRow').append($('legend'));
     header.append($('settingsOpen'));
   }
   placeSpinner();
@@ -6602,7 +6796,7 @@ function scheduleViewport(event) {
   if (!touchScreen) return;
   const type=event?.type;
   if(type==='resize'||type==='scroll')fitViewport();
-  if(type==='focusin'||type==='focusout'||type==='resize')trackUntil=performance.now()+550;
+  if(type==='focusin'||type==='focusout'||type==='resize')trackUntil=Math.max(trackUntil,performance.now()+550);
   viewportDirty=true;
   if(!viewportFrame)viewportFrame=requestAnimationFrame(viewportTick);
 }
@@ -6610,9 +6804,19 @@ if (touchScreen) {
   window.addEventListener('resize', scheduleViewport);
   window.visualViewport?.addEventListener('resize', scheduleViewport);
   window.visualViewport?.addEventListener('scroll', scheduleViewport);
-  window.addEventListener('pageshow', scheduleViewport);
-  window.addEventListener('focus', scheduleViewport);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)scheduleViewport()});
+  // WebKit can update visualViewport after visible without a resize.
+  // Resample actual bounds; never infer keyboard closure from focus loss.
+  function resumeViewport(){
+    if(viewportFrame)cancelAnimationFrame(viewportFrame);
+    viewportFrame=0;
+    if(document.hidden||protectedView())return;
+    trackUntil=performance.now()+1200;
+    fitViewport();
+    scheduleViewport();
+  }
+  for(const event of ['pageshow','focus','gate-local','gate-resume'])
+    window.addEventListener(event,resumeViewport);
+  document.addEventListener('visibilitychange',resumeViewport);
   document.addEventListener('focusin', scheduleViewport);
   document.addEventListener('focusout', scheduleViewport);
   scheduleViewport();
@@ -6646,9 +6850,14 @@ if (window.ResizeObserver) {
     const h=$('legend')?.offsetHeight;
     if(h)$('sidebar')?.style.setProperty('--legend-h',h+'px');
   }).observe($('legend'));
+  // Rewrap a multiline draft on laptop resize without waiting for a keystroke.
+  let draftWidth=0;
   const ro = new ResizeObserver(() => {
     if (!chatEl.clientHeight) return;
     if(!$('chatHeader')||!$('composerWrap'))return;
+    const width=phoneLayout.matches?0:$('input').clientWidth;
+    if(width && width!==draftWidth && $('input').value)autosize();
+    draftWidth=width;
     const h=$('chatHeader').offsetHeight,c=$('composerWrap').offsetHeight;
     chatEl.style.setProperty('--head-h',h+'px');
     chatEl.style.setProperty('--comp-h',c+'px');
