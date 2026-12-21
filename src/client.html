@@ -839,6 +839,11 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   }
 }
 .bound-file {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
+.movieSlot {display:grid;width:min(300px,68vw);max-width:100%;aspect-ratio:16/9;margin:6px auto 0;overflow:hidden;border-radius:13px;background:#101218}
+.movieSlot>* {grid-area:1/1;width:100%;height:100%;min-width:0;min-height:0;max-height:100%;object-fit:contain}
+.videoPlay {display:grid;place-content:center;justify-items:center;gap:10px;border:0;background:linear-gradient(140deg,#344459,#161d2b);color:white;font:inherit;font-size:13px;cursor:pointer}
+.videoPlay::before {content:"▶";display:grid;place-items:center;font:22px system-ui;width:52px;height:52px;border-radius:50%;background:#ffffff24;border:1px solid #ffffff54}
+.videoPlay[hidden]{display:none}
 .incoming-files :is(.bound-file,.att)[hidden] {display:none}
 .incoming-files.with-album>.bound-file {margin-inline:10px;max-width:calc(100% - 20px)}
 #chips {padding-inline:4px;align-items:center}
@@ -2342,7 +2347,12 @@ function renderAttachment(m, idx, images) {
       '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
   }
   if (VIDEO_EXT.has(ext)) {
-    return start+'<video controls preload="'+(m.dir==='in'?'none':'metadata')+'" src="' + src + '"></video>' +
+    const f=m.files?.find(f=>f.index===idx);
+    if(f&&extOf(f.name)==='mp4'&&m.peer===state.selected){
+      const card=boundFile(m,f);
+      if(card)return card;
+    }
+    return start+'<video controls playsinline preload="none" src="' + src + '"></video>' +
       '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
   }
   return start+'<span class="att-card">' + ICON_FILE + '<span class="fname">' + esc(name) + '</span>' +
@@ -4457,8 +4467,65 @@ function renderChips(){
   }
   box.scrollLeft=left;
 }
-let downloadJob=null;
+// One in-memory decoder. Never point the native media stack at an authenticated URL.
+let movie=null, prepared=null, downloadJob=null;
+const downloads=new Set();
+function forgetPrepared(){
+  if(!prepared)return;
+  clearTimeout(prepared.timer);
+  prepared.button.textContent=prepared.label;
+  prepared=null;
+}
+function forgetMovie(){
+  if(!movie)return;
+  const {video,url,button}=movie;
+  movie=null;
+  video.onerror=null;
+  video.pause();
+  video.removeAttribute('src');video.load();video.remove();
+  URL.revokeObjectURL(url);
+  button.hidden=false;
+}
+function showMovie(button,blob){
+  forgetMovie();
+  const video=document.createElement('video');
+  video.playsInline=true;video.controls=true;video.disablePictureInPicture=true;
+  video.disableRemotePlayback=true;video.setAttribute('controlslist','nodownload noremoteplayback');
+  video.setAttribute('aria-label',button.getAttribute('aria-label'));
+  const url=URL.createObjectURL(blob.slice(0,blob.size,'video/mp4'));
+  movie={video,url,button};
+  video.onerror=()=>{
+    if(movie?.video!==video)return;
+    forgetMovie();button.textContent='Cannot play · download original';
+  };
+  button.hidden=true;button.after(video);
+  video.src=url;
+  // Some engines require a second gesture after the authenticated fetch.
+  video.play().catch(()=>{/* native controls remain available */});
+}
+async function mp4Header(blob){
+  const bytes=new Uint8Array(await blob.slice(0,16).arrayBuffer());
+  if(bytes.length<16||String.fromCharCode(...bytes.slice(4,8))!=='ftyp')return false;
+  const size=new DataView(bytes.buffer).getUint32(0);
+  return size>=16&&size<=blob.size;
+}
+function offerSave(button,label,file){
+  forgetPrepared();
+  prepared={button,label,file,timer:setTimeout(forgetPrepared,60000)};
+  button.textContent='Share / Save to Files…';
+}
+function saveBlob(blob,name){
+  const a=document.createElement('a');
+  a.download=name;
+  const url=a.href=URL.createObjectURL(blob);
+  downloads.add(url);
+  a.click();
+  setTimeout(()=>{if(downloads.delete(url))URL.revokeObjectURL(url)},1000);
+}
 function stopDownload(){
+  forgetMovie();forgetPrepared();
+  for(const url of downloads)URL.revokeObjectURL(url);
+  downloads.clear();
   downloadJob?.abort();
   downloadJob=null;
   resetIncoming();
@@ -4466,11 +4533,15 @@ function stopDownload(){
 function fileMode(){return !full && feature('files')}
 function boundFiles(m){
   if(!fileMode() || m.peer!==state.selected || !Array.isArray(m.files))return '';
-  return m.files.slice(0,20).map(f=>{
+  return m.files.slice(0,20).map(f=>boundFile(m,f)).join('');
+}
+function boundFile(m,f){
     if(typeof f?.name!=='string'||!Number.isInteger(f.index)||f.index<0||f.index>=20||
        !/^[a-f0-9]{64}$/.test(f.token)||!Number.isSafeInteger(m.id))return '';
-    return '<button class="bound-file" data-mid="'+m.id+'" data-index="'+f.index+'">Download · '+esc(f.name)+'</button>';
-  }).join('');
+    const attrs=' data-mid="'+m.id+'" data-index="'+f.index+'"';
+    const card=extOf(f.name)==='mp4'
+      ? '<span class="movieSlot"><button class="videoPlay"'+attrs+' aria-label="Play '+esc(f.name)+'">MP4</button></span>':'';
+    return card+'<button class="bound-file"'+attrs+'>Download · '+esc(f.name)+'</button>';
 }
 function originalPath(peer,mid,f){
   return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
@@ -4484,12 +4555,29 @@ async function downloadOriginal(e,button,mid,index){
   const m=state.messages.find(x=>x.peer===peer&&x.id===mid);
   const f=m?.files?.find(x=>x.index===index);
   if(!f||!/^[a-f0-9]{64}$/.test(f.token))return;
+  const play=button.classList.contains('videoPlay');
+  const mp4=extOf(f.name)==='mp4';
+  if((play&&!mp4)||document.hidden)return;
+  if(prepared?.button===button){
+    const {file}=prepared;
+    forgetPrepared();
+    try{await navigator.share({files:[file]})}
+    catch(err){
+      if(err.name!=='AbortError'&&selected(peer,epoch)&&!gateLocked()&&!document.hidden){
+        button.dataset.direct='1';
+        showSendError('Save unavailable · tap Download again for a browser download');
+      }
+    }
+    return;
+  }
+  forgetPrepared();
+  if(play)forgetMovie();
   const ctl=downloadJob=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),210000);
   let failure='Download interrupted · no file saved';
   const label=button.textContent;
-  button.disabled=true;button.textContent='Downloading…';
-  const valid=()=>downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked();
+  button.disabled=true;button.textContent=play?'Loading…':'Downloading…';
+  const valid=()=>button.isConnected&&downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked();
   try{
     const r=await fetch(originalPath(peer,mid,f),{
       headers:fileHeaders(peer),redirect:'error',cache:'no-store',signal:ctl.signal
@@ -4504,18 +4592,30 @@ async function downloadOriginal(e,button,mid,index){
     const blob=await r.blob();
     if(!valid())return;
     if(blob.size!==length||ctl.signal.aborted)throw Error();
-    const a=document.createElement('a');
     const name=f.name.replace(/[\p{Cc}\p{Cf}\/\\":]/gu,'_').replace(/^\.+/,'').trim()||'attachment';
-    a.download=/\.(txt|png|jpe?g|webp|gif|mp3|mp4|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
-    a.href=URL.createObjectURL(blob);
-    a.click();
-    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    const safe=/\.(txt|png|jpe?g|webp|gif|mp3|mp4|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
+    const video=mp4&&await mp4Header(blob);
+    if(!valid()||ctl.signal.aborted)return;
+    if(play){
+      if(video)showMovie(button,blob);
+      else button.dataset.unsupported='Cannot play · download original';
+      return;
+    }
+    if(video&&!button.dataset.direct&&navigator.standalone&&navigator.share&&navigator.canShare){
+      const file=new File([blob],safe,{type:'video/mp4'});
+      if(navigator.canShare({files:[file]})){
+        offerSave(button,label,file);
+        return;
+      }
+    }
+    delete button.dataset.direct;
+    saveBlob(blob,safe);
   }catch{if(valid())showSendError(ctl.signal.aborted?'Download timed out after 210 s · no file saved':failure)}
-  finally{button.disabled=false;button.textContent=label;clearTimeout(timer);if(downloadJob===ctl)downloadJob=null}
+  finally{button.disabled=false;if(prepared?.button!==button)button.textContent=button.dataset.unsupported||label;clearTimeout(timer);if(downloadJob===ctl)downloadJob=null}
 }
 $('log').addEventListener('click',e=>{
-  const button=e.target.closest('.bound-file');
-  if(button&&fileMode())downloadOriginal(e,button,Number(button.dataset.mid),Number(button.dataset.index));
+  const button=e.target.closest('.bound-file,.videoPlay');
+  if(button&&feature('files'))downloadOriginal(e,button,Number(button.dataset.mid),Number(button.dataset.index));
 });
 function makePicker(){
   $('fileInput')?.remove();
@@ -4554,6 +4654,8 @@ const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(ent
 if(incomingObserver)new MutationObserver(records=>{
   for(const record of records){
     for(const row of record.removedNodes)if(row.matches?.('.incoming-files')){
+      if(movie&&row.contains(movie.button))forgetMovie();
+      if(prepared&&row.contains(prepared.button))forgetPrepared();
       incomingObserver.unobserve(row);visibleIncoming.delete(row);
     }
     for(const row of record.addedNodes)if(row.matches?.('.incoming-files'))incomingObserver.observe(row);
@@ -4630,7 +4732,7 @@ function pumpIncoming(){
     const files=m.files.slice(0,20).filter(f=>Number.isInteger(f?.index)&&f.index>=0&&f.index<20&&
       typeof f.name==='string'&&/^[a-f0-9]{64}$/.test(f.token));
     paintIncoming(row,files);
-    const f=files.find(x=>!incomingCache.has(x.token));
+    const f=files.find(x=>extOf(x.name)!=='mp4'&&!incomingCache.has(x.token));
     if(f){fetchIncoming(peer,epoch,family,mid,f);return}
   }
 }
