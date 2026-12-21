@@ -1341,9 +1341,35 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 .shell-line {display:block;color:var(--tint);font-weight:600;margin-bottom:6px}
 .shell-line .arg-value {display:inline}
 #log pre.io:has(.argv) {max-height:clamp(180px,calc(var(--visible) * .46),420px)}
+
+/* Public first paint. Never built from an active document's controls. */
+.publicChrome{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;
+  padding:calc(env(safe-area-inset-top,0px) + 4px) max(14px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom,0px) + 4px) max(14px,env(safe-area-inset-left));
+  color:var(--label);font:16px system-ui;text-align:left}
+.publicChrome :is(b,span){display:flex;align-items:center;height:44px;border-radius:22px;background:color-mix(in srgb,var(--label) 10%,var(--bg));border:1px solid color-mix(in srgb,var(--label) 14%,transparent)}
+.publicChrome b{font:650 clamp(14px,4vw,17px)/16px system-ui;letter-spacing:-.2px;padding-inline:clamp(9px,3vw,16px)}
+.publicChrome>div{display:flex;width:100%;gap:6px;opacity:.65}
+.publicChrome span:first-child{flex:1;gap:6px;padding-inline:10px}
+.publicChrome span:last-child{width:44px;justify-content:center}
+@media(max-width:389px){.publicChrome b{width:78px;text-align:center;padding-inline:5px}}
+@media(min-width:721px){.publicChrome>div{max-width:320px}}
+body[data-access]>.publicChrome,body:has(#accessStatus:not(:empty))>.publicChrome,#gateRecovery:has(#gateRetry:not([hidden]))>.publicChrome{display:none}
+body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-area-inset-top,0px) + 17px)}
+#chips .chip[data-video]{padding-left:0;max-width:none}
+#chips [data-video] .photo-open{display:grid;place-items:center;font-size:22px;background:var(--bg3);overflow:hidden}
+#chips [data-video] .photo-open img{grid-area:1/1;min-height:0;min-width:0}
+#chips [data-video] .cname{display:none}
+#chips [data-video] .video-status{position:absolute;bottom:3px;left:3px;border-radius:9px;padding:3px 5px;font:600 11px/14px system-ui;color:white;background:#15151eed}
+#chips [data-video] .photo-progress{display:none}
+#chips [data-video][data-photo=ready] .video-status{background:#086139ef}
+#chips [data-video][data-photo=failed] .video-status{background:#942828}
 </style>
 </head>
 <body>
+<div class="publicChrome" inert aria-hidden="true">
+  <b>iapeer console</b>
+  <div><span><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>Поиск</span><span><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4.2l2 3.5-1.9 1.9v4.8l1.9 1.9-2 3.5-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.5 1.9-1.9V9.6L3 7.7l2-3.5 2.4 1.3 2-.9Z"/><circle cx="12" cy="12" r="3.6"/></svg></span></div>
+</div>
 <div id="refreshSpinner" role="status" aria-label="Обновление" hidden></div>
 <div id="accessStatus" role="status"></div>
 <header class="bar">
@@ -2722,9 +2748,12 @@ async function submitAttempt(p,opts,originalFiles=false) {
       // Restore the draft; the next transmission always needs a new click.
       discardAttempt(p);
       state.pending.splice(state.pending.indexOf(p),1);
-      for(const f of p.originalFiles)forgetPhoto(f);
+      for(const f of p.originalFiles){
+        const j=jobs.get(f);
+        if(j){j.submitted=false;j.status='paused'}
+      }
       savePending();renderPeers();paintPending(false);
-      recoverDraft(p.peer,p.text,p.originalFiles,'Фото нужно загрузить снова. Проверьте черновик перед отправкой.');
+      recoverDraft(p.peer,p.text,p.originalFiles,'Вложение утрачено. Проверяем загрузку заново. Отправьте вручную после проверки.');
       return;
     }
     if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)
@@ -4109,7 +4138,7 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
      invalidText(text)||effects.has(action(text))!==confirmed)return;
   const headers=ownerHeaders(peer);
   if(blockedBatch())return;
-  const originalFiles=fileMode()&&files.some(f=>documents.has(f));
+  const originalFiles=fileMode()&&files.some(f=>documents.has(f)||jobs.get(f)?.video);
   const photos=files.filter(f=>!documents.has(f));
   if(full&&photos.length)headers['X-Session-Family']=directFamily;
   if(originalFiles)headers['X-Session-Family']=receiptScope;
@@ -4121,7 +4150,7 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
       if(documents.has(f)){body.append('files',f,f.name);continue}
       const j=jobs.get(f);
       if(!freshPhoto(f,j))return;
-      body.append('files',new Blob(['1'],{type:'application/octet-stream'}),'.stage-'+j.id+(j.blob.type==='image/jpeg'?'.jpg':'.png'));
+      body.append('files',new Blob(['1'],{type:'application/octet-stream'}),'.stage-'+j.id+(j.video?'.video-'+f.name:j.blob.type==='image/jpeg'?'.jpg':'.png'));
     }
   }else{
     headers['Content-Type']='application/json';
@@ -4227,9 +4256,79 @@ const directFamily=crypto.randomUUID?.();
 const familyForPhoto=()=>full?directFamily:receiptScope;
 const photoSupported=()=>full?state.meta?.photoStage===1:feature('photoStage')&&feature('chunks');
 const currentPhoto=(f,j)=>jobs.get(f)===j&&!j.ctrl.signal.aborted&&j.family===familyForPhoto();
+// Decode at most one local poster at a time. Failure never converts,
+// rejects or sends the original; unsupported codecs retain a video tile.
+let posters=Promise.resolve();
+function poster(f,j){
+  if(!j.video||j.poster||thumbnails.has(f))return;
+  j.poster=true;
+  const run=async()=>{
+    if(!currentPhoto(f,j)||!photoAvailable(j)||j.peer!==state.selected){j.poster=false;return}
+    const v=document.createElement('video'),c=document.createElement('canvas');
+    const url=URL.createObjectURL(f);
+    v.muted=true;v.playsInline=true;v.preload='auto';
+    try{
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(reject,6000);
+        j.stopPoster=()=>{clearTimeout(timer);reject()};
+        v.onerror=j.stopPoster;
+        // WebKit may report loadeddata before it paints a usable frame.
+        v.onloadedmetadata=()=>{
+          if(Number.isFinite(v.duration)&&v.duration>0)v.currentTime=Math.min(.12,v.duration/3);
+          else j.stopPoster();
+        };
+        v.onseeked=()=>{clearTimeout(timer);resolve()};
+        v.src=url;
+      });
+      if(!v.videoWidth||!v.videoHeight||!currentPhoto(f,j)||!photoAvailable(j))return;
+      const scale=Math.min(1,288/Math.max(v.videoWidth,v.videoHeight));
+      c.width=Math.max(1,Math.round(v.videoWidth*scale));c.height=Math.max(1,Math.round(v.videoHeight*scale));
+      const g=c.getContext('2d',{willReadFrequently:true});
+      // A seeked event can precede frame presentation in WebKit. Never
+      // use a blank backing store as a successful thumbnail.
+      for(let pass=0;;pass++){
+        if(!currentPhoto(f,j)||!photoAvailable(j)||!j.stopPoster)return;
+        g.clearRect(0,0,c.width,c.height);
+        g.drawImage(v,0,0,c.width,c.height);
+        const pixels=g.getImageData(0,0,c.width,c.height).data;
+        if(pixels.some((value,i)=>i%4!==3&&value>16))break;
+        if(pass===5)return;
+        await new Promise(r=>setTimeout(r,50*(pass+1)));
+      }
+      const thumb=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.84));
+      if(thumb&&currentPhoto(f,j)&&photoAvailable(j)){
+        thumbnails.set(f,thumb);
+        if(state.pendingFiles.includes(f))renderChips();
+      }
+    }catch{}finally{
+      j.stopPoster=null;v.onerror=v.onloadedmetadata=v.onseeked=null;
+      v.removeAttribute('src');v.load();URL.revokeObjectURL(url);c.width=c.height=0;
+    }
+  };
+  posters=posters.then(run,run);
+}
+function videoName(f){
+  return f.name.length<=80&&f.name===f.name.trim()&&!f.name.startsWith('.')&&!/[\p{Cc}\p{Cf}\/\\":]/u.test(f.name);
+}
+function isDraftVideo(f,b,s){
+  if(!/\.(mov|mp4|m4v|webm)$/i.test(f.name))return false;
+  return /\.webm$/i.test(f.name)?b[0]===26&&b[1]===69&&b[2]===223&&b[3]===163:
+    s.slice(4,8)==='ftyp'&&/^(isom|iso[2-9]|mp4[12]|qt  |avc1|M4V |MSNV|dash)$/.test(s.slice(8,12));
+}
+function mediaLabel(j){
+  const pct=j.progress+'%';
+  if(j.status==='ready')return '✓ Готово';
+  if(j.status==='paused')return 'Пауза · '+pct;
+  if(j.status==='verifying')return 'Проверка';
+  if(j.status==='expired')return 'Истёк срок';
+  if(j.status==='failed')return 'Ошибка · '+pct;
+  if(j.status==='invalid')return 'Ошибка';
+  return (j.restarted?'Заново · ':'')+pct;
+}
 const freshPhoto=(f,j)=>j?.status==='ready'&&currentPhoto(f,j)&&j.peer===state.selected&&j.until>Date.now();
 function batchError(files){
   const docs=files.filter(f=>documents.has(f));
+  if(files.some(f=>jobs.get(f)?.video&&!videoName(f)))return 'Переименуйте видео: простое имя до 80 символов';
   if(docs.length&&!feature('files'))return 'Documents unavailable';
   if(!full&&docs.some(f=>f.name.length>80||!f.name||f.name!==f.name.trim()||f.name.startsWith('.')||/[\p{Cc}\p{Cf}\/\\":]/u.test(f.name)))return 'Rename the file · plain name up to 80 characters';
   if(files.reduce((n,f)=>n+(jobs.get(f)?.blob?.size||f.size),0)>52428800)return 'Prepared files exceed 50 MiB';
@@ -4244,6 +4343,7 @@ function photoPaint(f,j){
   const chip=$('chips').children[state.pendingFiles.indexOf(f)];
   if(chip&&chip.dataset.photo===j.status&&j.status==='loading'){
     const progress=chip.querySelector('.photo-progress');
+    if(j.video&&chip.dataset.video)chip.querySelector('.video-status').textContent=mediaLabel(j);
     progress?.style.setProperty('--sent',j.progress+'%');
     progress?.setAttribute('aria-valuenow',j.progress);
     return;
@@ -4253,7 +4353,7 @@ function photoPaint(f,j){
 }
 function forgetPhoto(f,j=jobs.get(f)){
   if(!j||jobs.get(f)!==j)return;
-  jobs.delete(f);clearTimeout(j.timer);j.ctrl.abort();
+  jobs.delete(f);clearTimeout(j.timer);j.stopPoster?.();j.ctrl.abort();
   if(j.headers&&j.family===familyForPhoto()&&!gateLocked()){
     fetch('/api/photo-cancel',{method:'POST',redirect:'error',cache:'no-store',headers:j.headers,
       body:'{}',keepalive:true}).catch(()=>{});
@@ -4282,16 +4382,17 @@ function photoAvailable(j){
 }
 async function photoRequest(j,chunk,offset){
   const ctl=new AbortController(),abort=()=>ctl.abort();
+  j.request=ctl;j.started=true;
   j.ctrl.signal.addEventListener('abort',abort,{once:true});
   const timer=setTimeout(abort,25000);
   try{
     const res=await fetch(chunk?'/api/photo-part':'/api/photo-check',{method:'POST',cache:'no-store',redirect:'error',
       signal:ctl.signal,body:chunk||'{}',headers:chunk?{...j.headers,'Content-Type':'application/octet-stream',
         'X-Upload-Offset':String(offset)}:j.headers});
-    if(!chunk)return res.status;
+    if(!chunk)return res.status===200?await res.json():res.status;
     if(res.status===200&&(await res.json()).next===offset+chunk.size)return 200;
     return res.status===200?409:res.status;
-  }finally{clearTimeout(timer);j.ctrl.signal.removeEventListener('abort',abort)}
+  }finally{j.request=null;clearTimeout(timer);j.ctrl.signal.removeEventListener('abort',abort)}
 }
 // Keep image decoding serial on small devices, uploads at most two-wide.
 let decoding=Promise.resolve();
@@ -4310,53 +4411,94 @@ function queuePhoto(f,peer,blob){
         if(!type){
           if(f.type.startsWith('image/')||/\.(jpe?g|png|hei[cf]|avif|webp|gif|tiff?|bmp|dng|svg)$/i.test(f.name)||
              /^(GIF8|RIFF....WEBP|BM|II\*|MM\x00)|^....ftyp(hei.|mif1|avif)/s.test(sig))throw Error();
-          if(currentPhoto(f,j)){documents.add(f);j.status='document';photoPaint(f,j);jobs.delete(f)}
-          return;
-        }
-        j.blob=await cleanPhoto(f.type===type?f:new File([f],f.name,{type}),f);
+          if(isDraftVideo(f,b,sig)&&(full?state.meta?.videoStage===1:feature('videoStage')&&feature('files'))){
+            j.video=true;j.blob=f;
+            if(!videoName(f))throw Error();
+            poster(f,j);
+          }else{
+            if(currentPhoto(f,j)){documents.add(f);j.status='document';photoPaint(f,j);jobs.delete(f)}
+            return;
+          }
+        }else j.blob=await cleanPhoto(f.type===type?f:new File([f],f.name,{type}),f);
       }
       if(!currentPhoto(f,j))return;
       if(j.blob.size>52428800||!photoSupported())throw Error();
       if(state.pendingFiles.includes(f)&&$('chips'))renderChips();
-      const index=slot++%2;
-      slots[index]=slots[index].then(()=>uploadPhoto(f,j)).catch(()=>{
-        if(currentPhoto(f,j)){j.status='failed';photoPaint(f,j)}
-      });
+      transfer(f,j);
     }catch{j.status='invalid';photoPaint(f,j)}
   };
   decoding=decoding.then(run,run);
   return decoding;
 }
-async function uploadPhoto(f,j){
-  if(!currentPhoto(f,j))return;
-  const blob=j.blob;
-  const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
-  j.id=crypto.randomUUID();
-  j.headers={'X-Owner':'1','X-Session-Family':j.family,'X-Iapeer-Peer':j.peer,'X-Chat-ID':j.id,
-    'X-Upload-Kind':'photo','X-Upload-Size':String(blob.size),'Content-Type':'application/json',
-    'X-Upload-SHA256':Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
-  for(let offset=0;offset<blob.size;){
-    const chunk=blob.slice(offset,offset+524288);
-    for(let attempt=0;;attempt++){
-      if(!currentPhoto(f,j))return;
-      if(!photoAvailable(j))throw Error();
-      const start=Date.now(),status=await photoRequest(j,chunk,offset).catch(()=>0);
-      if(!currentPhoto(f,j))return;
-      if(status===200){
-        offset+=chunk.size;j.progress=Math.floor(100*offset/blob.size);
-        j.until=start+1800000;
-        photoPaint(f,j);break;
+// The local offset is a progress hint, never authority after interruption.
+// Reconcile the same id, including the case where only the reply was lost.
+function transfer(f,j){
+  if(!currentPhoto(f,j)||j.submitted||j.running)return;
+  j.running=true;
+  j.status=j.headers?'verifying':'loading';
+  photoPaint(f,j);
+  const index=slot++%slots.length;
+  slots[index]=slots[index].then(async()=>{
+    try{await uploadPhoto(f,j)}
+    catch{
+      if(currentPhoto(f,j))j.status=j.interrupted||!photoAvailable(j)?'paused':'failed';
+    }finally{
+      j.running=false;
+      if(currentPhoto(f,j)){
+        photoPaint(f,j);
+        if(j.status==='paused'&&photoAvailable(j)&&state.pendingFiles.includes(f))transfer(f,j);
       }
-      if(attempt>=2||(status&&status<500&&status!==408))throw Error();
-      await new Promise(r=>setTimeout(r,400*(attempt+1)));
     }
+  });
+}
+async function uploadPhoto(f,j){
+  const blob=j.blob;
+  j.interrupted=false;
+  const live=()=>currentPhoto(f,j)&&!j.interrupted&&photoAvailable(j);
+  if(!live())throw Error();
+  if(!j.headers){
+    const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+    if(!live())throw Error();
+    j.id=crypto.randomUUID();
+    j.headers={'X-Owner':'1','X-Session-Family':j.family,'X-Iapeer-Peer':j.peer,'X-Chat-ID':j.id,
+      'X-Upload-Kind':j.video?'video':'photo','X-Upload-Size':String(blob.size),'Content-Type':'application/json',
+      'X-Upload-SHA256':Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
   }
-  j.status=photoAvailable(j)?'ready':'paused';
+  let offset=0,failures=0,verify=!!j.started;
+  clearTimeout(j.timer);
+  while(offset<blob.size){
+    if(!live())throw Error();
+    const chunk=verify?null:blob.slice(offset,offset+524288);
+    const start=Date.now(),result=await photoRequest(j,chunk,offset).catch(()=>0);
+    if(!live())throw Error();
+    if(!chunk&&result===204){
+      offset=blob.size;
+    }else if(!chunk&&result===410){
+      j.restarted=j.progress>0;
+      offset=0;
+    }else if(!chunk&&typeof result==='object'&&Number.isSafeInteger(result.next)&&
+             result.next>0&&result.next<blob.size&&result.next%524288===0){
+      offset=result.next;
+    }else if(chunk&&result===200){
+      offset+=chunk.size;
+      failures=0;
+    }else{
+      if(++failures>2||typeof result!=='number'||(result&&result<500&&![408,409].includes(result)))throw Error();
+      verify=true;
+      await new Promise(r=>setTimeout(r,400*failures));
+      continue;
+    }
+    verify=false;
+    j.status='loading';j.progress=Math.floor(100*offset/blob.size);
+    if(chunk)j.until=start+1800000;
+    else if(offset===blob.size&&(!j.until||j.until<=start))j.until=start+30000;
+    photoPaint(f,j);
+  }
+  j.status='ready';j.progress=100;
   j.timer=setTimeout(()=>{
     if(!currentPhoto(f,j)||j.submitted)return;
     j.status='expired';photoPaint(f,j);
   },Math.max(0,j.until-Date.now()));
-  photoPaint(f,j);
 }
 function checkPhotos(){
   if(!$('chips')||gateLocked()||document.hidden)return;
@@ -4364,22 +4506,21 @@ function checkPhotos(){
     if(documents.has(f))continue;
     const j=jobs.get(f);
     if(!j){queuePhoto(f,state.selected);continue}
-    if(!['paused','ready','expired'].includes(j.status)||j.submitted||!photoAvailable(j))continue;
-    if(j.until<=Date.now()){queuePhoto(f,j.peer,j.blob);continue}
-    j.status='verifying';
-    photoRequest(j).catch(()=>0).then(status=>{
-      if(!currentPhoto(f,j))return;
-      if(status===410){queuePhoto(f,j.peer,j.blob);photoPaint(f,jobs.get(f));return}
-      j.status=status!==204?'failed':!photoAvailable(j)?'paused':j.until>Date.now()?'ready':'expired';
-      photoPaint(f,j);
-    });
+    if(!j.submitted&&photoAvailable(j)){
+      poster(f,j);
+      if(['paused','ready','expired'].includes(j.status))transfer(f,j);
+    }
   }
   renderChips();updateSendState();
 }
 function pausePhotos(){
   for(const f of state.pendingFiles){
     const j=jobs.get(f);
-    if(j?.status==='ready')j.status='paused';
+    if(!j||j.submitted)continue;
+    if(j.stopPoster){j.stopPoster();j.poster=false}
+    if(j.status==='ready'||j.running){
+      j.status='paused';j.interrupted=true;j.request?.abort();
+    }
   }
   if($('chips'))updateSendState();
 }
@@ -4450,8 +4591,22 @@ function renderChips(){
     const chip=document.createElement('span');
     chip.className='chip';
     chip.innerHTML='<span class="cname">'+esc(f.name)+'</span><span class="csize">'+Math.ceil(f.size/1024)+' KB</span><button type="button" aria-label="Remove attachment '+(i+1)+'">✕</button>';
-    const thumb=thumbnails.get(f);
-    if(thumb){
+    const thumb=thumbnails.get(f),job=jobs.get(f);
+    if(job?.video){
+      chip.dataset.video='1';
+      const tile=document.createElement('span');
+      tile.className='photo-open';tile.textContent=f.name.split('.').pop().toUpperCase();tile.title=f.name;
+      if(thumb){
+        const img=new Image(),url=URL.createObjectURL(thumb);
+        img.alt=f.name;img.onload=img.onerror=()=>URL.revokeObjectURL(url);
+        img.src=url;tile.replaceChildren(img);
+      }
+      const label=document.createElement('span');
+      label.setAttribute('role','status');label.className='video-status';label.textContent=mediaLabel(job);
+      chip.lastElementChild.className='photo-remove';
+      chip.lastElementChild.innerHTML='<span aria-hidden="true">✕</span>';
+      chip.prepend(tile,label);
+    }else if(thumb){
       const img=new Image(),url=URL.createObjectURL(thumb);
       img.alt=img.title=f.name;
       img.onload=()=>URL.revokeObjectURL(url);
@@ -4472,7 +4627,7 @@ function renderChips(){
         const ring=document.createElement('span');
         ring.className='photo-progress';
         ring.setAttribute('role','progressbar');
-        ring.setAttribute('aria-label',j.status==='loading'?'Загрузка фото':'Проверка фото');
+        ring.setAttribute('aria-label',(j.status==='loading'?'Загрузка ':'Проверка ')+(j.video?'видео':'фото'));
         if(j.status==='loading'){
           ring.setAttribute('aria-valuenow',j.progress);
           ring.style.setProperty('--sent',j.progress+'%');
@@ -4483,7 +4638,7 @@ function renderChips(){
         retry.type='button';retry.className='photo-retry';retry.textContent='Повторить';
         retry.onclick=()=>{
           if(selected(j.peer,epoch)&&!gateLocked()&&jobs.get(f)===j){
-            queuePhoto(f,j.peer,j.blob);renderChips();updateSendState();
+            transfer(f,j);
           }
         };
         chip.insertBefore(retry,btn);
@@ -6213,14 +6368,28 @@ function fitViewport() {
   root.classList.toggle('short', h < 290);
   return true;
 }
+// During keyboard transitions the reported bounds can keep moving
+// between events. Sample only the transition, never predict a keyboard
+// height or apply a delayed reset that would fight the native viewport.
+let trackUntil=0,lastBounds='',viewportDirty=false;
+function viewportTick(){
+  viewportFrame=0;
+  if(document.hidden||gateLocked())return;
+  const vv=window.visualViewport;
+  const bounds=vv?[vv.width,vv.height,vv.offsetTop,vv.scale,document.documentElement.clientHeight].join(':'):'';
+  if(viewportDirty||lastBounds!==bounds){
+    lastBounds=bounds;viewportDirty=false;
+    if(fitViewport())preserveReading();
+  }
+  if(performance.now()<trackUntil)viewportFrame=requestAnimationFrame(viewportTick);
+}
 function scheduleViewport(event) {
   if (!touchScreen) return;
-  if (event?.type === 'resize' || event?.type === 'scroll') fitViewport();
-  if (viewportFrame) return;
-  viewportFrame = requestAnimationFrame(() => {
-    viewportFrame = 0;
-    if (fitViewport()) preserveReading();
-  });
+  const type=event?.type;
+  if(type==='resize'||type==='scroll')fitViewport();
+  if(type==='focusin'||type==='focusout'||type==='resize')trackUntil=performance.now()+550;
+  viewportDirty=true;
+  if(!viewportFrame)viewportFrame=requestAnimationFrame(viewportTick);
 }
 if (touchScreen) {
   window.addEventListener('resize', scheduleViewport);
