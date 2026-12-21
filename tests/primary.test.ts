@@ -128,3 +128,42 @@ test('pre-upgrade helper envelope binds the entire ordered chain, not an exit la
  expect(await get(2)).toEqual({unavailable:'ambiguous'})
  }finally{rmSync(home,{recursive:true,force:true})}
 })
+
+test('Codex FileChange is not its wrapper; replay exact changes only, never read the destination',async()=>{
+ const home=realpathSync(mkdtempSync(join(tmpdir(),'patch-')))
+ const dir=home+'/.codex/sessions',root=home+'/.iapeer',cwd=home+'/demo'
+ const sid='01000000-0000-4000-8000-000000000001',file=dir+'/rollout-'+sid+'.jsonl'
+ const timestamp='2026-12-21T06:45:00Z',id='call_Test17'
+ const change=(id:string,status:string,changes:object)=>({type:'event_msg',timestamp,payload:{
+   type:'item_completed',thread_id:sid,turn_id:'demo',item:{type:'FileChange',id,status,changes,stderr:'not a diff'}}})
+ const rows=[
+  {type:'session_meta',payload:{id:sid,cwd}},
+  {type:'event_msg',payload:{type:'task_started',turn_id:'demo'}},
+  {type:'response_item',timestamp,payload:{type:'function_call',name:'exec_command',call_id:id,arguments:'{"cmd":"echo demo"}'}},
+  change(id,'completed',{'note.txt':{type:'update',unified_diff:'@@ -1 +1 @@\n-Первая\n+Вторая\n',move_path:'new.txt'},
+    'demo.ts':{type:'add',content:'const price = 7\n'}}),
+  {type:'response_item',timestamp,payload:{type:'function_call_output',call_id:id,output:'wrapper only'}},
+  change('exec-2','failed',{'demo.ts':{type:'delete',content:'const price = 7\n'}}),
+  change('exec-3','unknown',{'other.txt':{type:'add',content:'<b>text</b>'}}),
+  change('exec-4','completed',{'safe':{type:'add',content:'a'.repeat(40000)},'.env':{type:'add',content:'private'}}),
+  change('exec-5','completed',{'safe':{type:'add',content:'a'.repeat(40000)+'\npassword=private'}}),
+ ]
+ try{
+  mkdirSync(root);mkdirSync(dir,{recursive:true})
+  writeFileSync(root+'/peers-profiles.json',JSON.stringify({peers:[{personality:'echo',cwd}]}))
+  const body=rows.map(x=>JSON.stringify(x)+'\n').join('')
+  writeFileSync(file,body)
+  const parse=nativeParser('codex',undefined,undefined,sid)!
+  const sequence=rows.flatMap(o=>bindSource(file,'codex',o,parse(o))).filter(x=>x.kind==='tool')
+  const get=(slot:number)=>primary({HOME:home},'echo',{runtime:'codex',step:sequence[slot]!,slot,sequence},null,new AbortController().signal)
+  expect(sequence.map(s=>s.outcome)).toEqual([undefined,'finished','failed','unknown','finished','finished'])
+  expect(JSON.stringify(sequence)).not.toMatch(/Вторая|price|private/)
+  expect(await get(0)).toMatchObject({output:'wrapper only'})
+  expect(await get(1)).toMatchObject({source:'codex',input:'*** Update File: note.txt\n*** Move to: new.txt\n@@ -1 +1 @@\n-Первая\n+Вторая\n*** Add File: demo.ts\n+const price = 7\n'})
+  expect(await get(2)).toMatchObject({isError:true,input:'*** Delete File: demo.ts\n-const price = 7\n'})
+  expect(await get(3)).toMatchObject({input:'*** Add File: other.txt\n+<b>text</b>\n'})
+  for(const slot of [4,5])expect(await get(slot)).toEqual({unavailable:'restricted'})
+  writeFileSync(file,body.replace('Вторая','Подмена'))
+  expect(await get(1)).toHaveProperty('unavailable')
+ }finally{rmSync(home,{recursive:true,force:true})}
+})

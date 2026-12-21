@@ -1,4 +1,4 @@
-import {fields} from './visibility.ts'
+import {fields,restricted} from './visibility.ts'
 import {sessionMeta} from './sessionHead.ts'
 // On-demand replay only. No client-supplied locator, no network, no raw row
 // leaves this module. Match immutable row commitments, not "latest session".
@@ -17,7 +17,7 @@ export type Target={step:StoredToolStep; runtime:string; sequence:StoredToolStep
 export type Result={source:string;inputUnavailable?:Failure;outputUnavailable?:Failure;input?:string;output?:string;isError?:boolean;outputTruncated?:boolean;inputTruncated?:boolean}|{unavailable:Failure}
 const unavailable=(unavailable:Failure)=>({unavailable})
 const permitted:Record<string,string[]>={
- codex:['Shell','exec_command','shell','write_stdin'],
+ codex:['Shell','exec_command','shell','write_stdin','Patch'],
  claude:['Bash','Read','Grep','Glob','Write','Edit'],
  opencode:['bash','read','write','edit','grep','glob']
 }
@@ -29,6 +29,27 @@ function anchor(s:StoredToolStep){
   return createHash('sha256').update(JSON.stringify([s.at,s.tool,s.label,s.input,s.output,s.outcome,!!s.isError])).digest('hex')
 }
 let active=0
+
+// Never open a changed file. Render only the committed FileChange, after
+// checking the entire batch (including paths) before formatting or capping.
+function patchText(changes:Record<string,any>){
+  const blocks:string[]=[]
+  for(const [path,change] of Object.entries(changes)){
+    if(!path || /[\r\n\0]/.test(path) || restricted(path))return
+    const {type,content,unified_diff,move_path}=change??{}
+    if(type==='update'){
+      if(typeof unified_diff!=='string'||restricted(unified_diff))return
+      if(move_path!=null&&(typeof move_path!=='string'||!move_path||/[\r\n\0]/.test(move_path)||restricted(move_path)))return
+      blocks.push('*** Update File: '+path+(move_path?'\n*** Move to: '+move_path:'')+'\n'+unified_diff)
+    }else if(type==='add'||type==='delete'){
+      if(typeof content!=='string'||restricted(content))return
+      const add=type==='add'
+      blocks.push((add?'*** Add File: ':'*** Delete File: ')+path+'\n'+
+        (content?content.replace(/\n$/,'').replace(/^/gm,add?'+':'-')+'\n':''))
+    }else return
+  }
+  return blocks.join('')
+}
 export async function primary(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|null,signal:AbortSignal):Promise<Result>{
   if(active>=2)return unavailable('limit')
   active++
@@ -133,7 +154,10 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
         for(const e of events){
           if(e.kind!=='tool'&&e.kind!=='tool-result')continue
           const native=codex&&p?.item?.type==='CommandExecution'?p.item:null
-          const id=native?.id||e.callId,key=JSON.stringify([sid,id])
+          const patch=codex&&p?.item?.type==='FileChange'&&e.kind==='tool'&&e.tool==='Patch'?p.item:null
+          const id=patch?.id||native?.id||e.callId
+          // Direct exec_command and its FileChange may share the provider ID.
+          const key=JSON.stringify(patch?[sid,id,'FileChange']:[sid,id])
           if(e.kind==='tool-result'){
             const call=byId.get(key)
             if(!call)continue
@@ -149,7 +173,14 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
           const dup=byId.get(key)
           if(dup){dup.bad=true;call.bad=true}
           byId.set(key,call)
-          if(native){
+          if(patch){
+            if(step.tool==='Patch' && step.sourceHash && step.sourceHash===e.sourceHash){
+              call.input=patchText(patch.changes)
+              if(!call.input)return unavailable('restricted')
+              call.error=e.isError;call.done=true
+              if(step.outcome!==e.outcome||!!step.isError!==!!e.isError)call.bad=true
+            }
+          }else if(native){
             if(!native.command.every((v:unknown)=>typeof v==='string'))call.bad=true
             call.input=JSON.stringify(native.command,null,1)
             call.output=typeof native.aggregated_output==='string'?native.aggregated_output:undefined

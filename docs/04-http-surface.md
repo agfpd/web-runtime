@@ -325,3 +325,11 @@ Restricted internal records, missing or ambiguous sources and lookup limits are 
 disclose another call. Discovery reads at most 1 MiB per header; native lookup
 has a 160 MiB journal budget and a 2.4 s cooperative deadline. Use a paired
 gateway with the correct HTML digest and explicit route support.
+
+Codex Patch: enable Detailed before the edit, expand the turn and select
+Patch. Only an exact FileChange commitment can disclose a diff; the file
+itself is never read. The entire batch is checked before truncation.
+Unbound entries retain names only. Applied requires completed FileChange;
+failed and unknown rows show attempted changes, not a claim about disk
+state. A script can fail before producing any FileChange. Shell writes,
+JavaScript source and command output are not evidence of an applied patch.

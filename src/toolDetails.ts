@@ -148,7 +148,9 @@ export class ToolDetails{
       const {step}=target
       if(step.ambiguousCall)return reply(200,{peer,turnId,detailId,revision,tool:step.tool,unavailable:'ambiguous'})
       const lower=['bash','read','edit','write','grep','glob'].includes(step.tool)
-      const native=supported(target.runtime,step.tool)
+      // A filename-only record cannot bind a diff. Preserve the existing
+      // filtered names in Detailed but never look up changes by basename.
+      const native=supported(target.runtime,step.tool)&&(step.tool!=='Patch'||!!step.sourceHash)
       // Legacy exact records already have the paired data. Do not rescan
       // every session to reproduce fields the web ledger already owns.
       const needReplay=step.sourceHash||step.input===undefined||step.output===undefined

@@ -598,7 +598,7 @@ function commandLabel(cmd: string): string {
 }
 
 function nativeCompletion(i: any): RawEvent | undefined {
-  if (i.type === 'FileChange' && i.id.startsWith('exec-') && i.changes && typeof i.changes === 'object') {
+  if (i.type === 'FileChange' && i.changes && typeof i.changes === 'object' && !Array.isArray(i.changes)) {
     const files = Object.keys(i.changes)
     const paths = capBody(files.map(path => basename(path)).join('\n'))
     return { kind: 'tool', tool: 'Patch', label: files.length + (files.length === 1 ? ' file' : ' files'),
