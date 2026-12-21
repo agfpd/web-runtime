@@ -1080,6 +1080,9 @@ dialog:not(#settings,#viewer,#draftPhoto,#edgeGuide) {width:min(360px,calc(100vw
 #draftFrame {display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 #draftImage {display:block;margin:auto;flex:none;max-width:100%;max-height:100%;cursor:zoom-in}
 #draftImage.zoom {max-width:none;max-height:none;cursor:zoom-out}
+:is(#draftPhoto,#viewer)::backdrop {background:transparent}
+:is(#draftPhoto,#viewer).pulling {background:rgba(16,16,18,var(--shade))}
+html:not(.pageZoom) :is(#viewerPhoto,#draftFrame:not(:has(.zoom))) {touch-action:pinch-zoom}
 dialog:not(#settings) p:not(:empty) {margin-block:8px}
 dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:4px 0 0}
 :is(#detailDialog,#pendingDialog)>button+button {margin-inline-start:8px}
@@ -1230,8 +1233,6 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
         --tint-glass:var(--cap);
         --wash:color-mix(in srgb,var(--tint-glass) 26%,transparent);
         --core:color-mix(in srgb,var(--tint-glass) 34%,transparent);
-        --spark:radial-gradient(ellipse 32% 3px at 25% 0%,#fffd,transparent 95%),
-                radial-gradient(ellipse 28% 3px at 74% 100%,#ffffff78,transparent);
         background:none;border-color:transparent;box-shadow:none;color:var(--label);
         -webkit-backdrop-filter:none;backdrop-filter:none
       }
@@ -1240,7 +1241,8 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
       :is(#directoryRow .title,#back,#filterWrap,#legend,#limits:not(:empty),#latest,#inputLens,#composer button:not(#cmdBtn))::after,
       .lensRim {
         content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-2;
-        background:var(--spark),var(--reflection,var(--wash));
+        background:var(--reflection,var(--wash));
+        box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--label) 10%,transparent);
         -webkit-backdrop-filter:saturate(155%) blur(5px);backdrop-filter:saturate(155%) blur(5px)
       }
       body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer button)::before {
@@ -1257,7 +1259,26 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
       body #composer #cmdBtn,body #composer #sendBtn.ready:not(:disabled) {
         color:white;--tint-glass:#0051b4;--wash:rgba(0,81,180,.76)
       }
+      /* Feather just the two ends, including the gaps between controls.
+         Separate siblings so the controls themselves stay sharp. */
+      html:not(.short) #chat::before,html:not(.short) #chat::after {
+        content:'';position:absolute;inset-inline:0;pointer-events:none;z-index:1;
+        -webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);
+        /* Same conservative fallback as diffuseCapsules: on renderers
+           without the preference query, glyphs can stay razor sharp. */
+        background:color-mix(in srgb,var(--bg) 89%,transparent);
+        mask-image:linear-gradient(var(--toward),black,rgba(0,0,0,.96) calc(100% - 32px),
+          rgba(0,0,0,.8) calc(100% - 22px),rgba(0,0,0,.25) calc(100% - 10px),transparent)
+      }
+      @media (prefers-reduced-transparency:no-preference) {
+        html:not(.short) #chat::before,html:not(.short) #chat::after {
+          background:color-mix(in srgb,var(--bg) 51%,transparent)
+        }
+      }
+      #chat::before {top:0;height:calc(var(--head-h) + 6px);--toward:to bottom}
+      #chat::after {bottom:0;height:calc(var(--comp-h) + 8px);--toward:to top}
       @media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+        html:not(.short) #chat::before,html:not(.short) #chat::after {content:none}
         body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer :is(button,#cmdBtn)) {
           background:var(--tint-glass);-webkit-backdrop-filter:none;backdrop-filter:none
         }
@@ -4676,6 +4697,65 @@ $('log').addEventListener('click',e=>{
 $('viewerPhoto').onload=()=>{$('viewerPhoto').alt='Your photo'};
 $('viewerPhoto').onerror=()=>{$('viewerPhoto').alt='Photo unavailable · close and try again'};
 $('closePhoto').onclick=()=>$('viewer').close();
+// Only the fitted photo surface claims a one-finger pull. Leave the
+// dialog modal (and the chat inert) until the initiating touch ends.
+for(const [dialog,surface] of [[$('viewer'),$('viewerPhoto')],[$('draftPhoto'),$('draftFrame')]]){
+  let pull,returning;
+  const reduced=matchMedia('(prefers-reduced-motion:reduce)');
+  const eligible=()=>dialog.open&&dialog.isConnected&&!gateLocked()&&!document.hidden&&
+    !goingBack&&(!window.visualViewport||visualViewport.scale===1)&&!surface.querySelector('.zoom');
+  function reset(animate=false){
+    const from=surface.style.transform;
+    returning?.cancel();
+    pull=null;
+    dialog.classList.remove('pulling');
+    dialog.style.removeProperty('--shade');
+    surface.style.removeProperty('transform');
+    if(animate&&from&&dialog.open&&!reduced.matches&&surface.animate)
+      returning=surface.animate([{transform:from},{transform:'none'}],{duration:150,easing:'ease-out'});
+  }
+  surface.addEventListener('touchstart',e=>{
+    reset();
+    const t=e.touches[0];
+    if(e.touches.length!==1||t.clientX<=24||!eligible())return;
+    pull={id:t.identifier,x:t.clientX,y:t.clientY,time:e.timeStamp,dy:0,height:dialog.clientHeight};
+  },{passive:true});
+  window.addEventListener('touchstart',e=>{
+    if(pull&&e.touches.length>1)reset();
+  },{capture:true,passive:true});
+  surface.addEventListener('touchmove',e=>{
+    if(!pull)return;
+    const t=e.touches[0];
+    if(e.touches.length!==1||t.identifier!==pull.id||!eligible()||!e.cancelable)return reset();
+    const dx=t.clientX-pull.x,dy=t.clientY-pull.y;
+    if(!pull.dragging){
+      if(Math.hypot(dx,dy)<9)return;
+      if(dy<Math.abs(dx)*1.35)return reset();
+      pull.dragging=true;
+    }
+    e.preventDefault();
+    pull.dy=Math.max(0,dy);
+    dialog.classList.add('pulling');
+    dialog.style.setProperty('--shade',String(Math.max(.15,1-pull.dy/(pull.height*.46))));
+    surface.style.transform='translateY('+pull.dy+'px)';
+  },{passive:false});
+  surface.addEventListener('touchend',e=>{
+    const p=pull,t=e.changedTouches[0];
+    if(!p?.dragging)return reset();
+    if(e.cancelable)e.preventDefault();
+    const elapsed=Math.max(1,e.timeStamp-p.time);
+    const distance=t?Math.min(p.dy,t.clientY-p.y):0;
+    const close=eligible()&&!e.touches.length&&t?.identifier===p.id&&
+      distance>Math.abs(t.clientX-p.x)&&
+      (distance>=Math.min(144,p.height*.22)||distance>=56&&distance/elapsed>.65);
+    reset(!close);
+    if(close)dialog.close();
+  },{passive:false});
+  surface.addEventListener('touchcancel',()=>reset(true),{passive:true});
+  dialog.addEventListener('close',()=>reset());
+  window.addEventListener('gate-suspend',()=>reset(),true);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)reset()});
+}
 $('viewer').onclose=e=>{
   if(e.target.open)return;
   $('viewerPhoto')?.removeAttribute('src');
@@ -5595,6 +5675,8 @@ function preserveReading(){
 // the reported viewport in the event itself; only reading-anchor work waits.
 function fitViewport() {
   const vv = window.visualViewport;
+  // A native pinch must also restore one-finger panning of the zoomed page.
+  document.documentElement.classList.toggle('pageZoom',!!vv&&vv.scale!==1);
   if (vv && (Math.abs(vv.scale - 1) > .01 || vv.height < 100 || !vv.width)) return false;
   const root = document.documentElement;
   const h = Math.round(vv?.height || innerHeight);
