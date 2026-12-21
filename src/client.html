@@ -1222,7 +1222,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   body.chatting #refreshSpinner {left:auto;right:calc(env(safe-area-inset-right,0px) + 18vw)}
   /* iOS may keep the accessory bar while leaving visualViewport at full
      height. Reserve it only during focus without a reported keyboard. */
-  html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus),.hold-focus) {
+  html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus),.hold-focus,.returned-chat) {
     /* Do not pay twice for the part already outside the visual viewport. */
     padding-bottom:max(6px,calc(max(68px,var(--safe-b)) - var(--covered-b,0px)))
   }
@@ -3105,7 +3105,10 @@ setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
 
 function selectPeer(name,restoring=false) {
   if (!allowed(name)) return;
-  if(name!==state.selected)endMobileEditing();
+  if(name!==state.selected){
+    endMobileEditing();
+    composerWrap.classList.remove('returned-chat');
+  }
   if(!restoring && name!==state.selected)enterScreen({peer:name});
   resetComposer();
   rememberComposer();
@@ -4621,9 +4624,15 @@ function makePicker(){
   $('fileInput')?.remove();
   const picker=document.createElement('input'),peer=state.selected,epoch=generation;
   Object.assign(picker,{id:'fileInput',type:'file',hidden:true,multiple:true,accept:feature('files')?'':'image/jpeg,image/png'});
-  picker.oncancel=()=>{scheduleViewport();window.gateHealth('picker','cancel',0)};
-  picker.onchange=()=>{
+  const editing=document.activeElement===$('input');
+  function returned(){
+    if(editing&&document.activeElement!==$('input')&&peer===state.selected&&generation===epoch&&$('fileInput')===picker)
+      reserveAccessory();
     scheduleViewport();
+  }
+  picker.oncancel=()=>{returned();window.gateHealth('picker','cancel',0)};
+  picker.onchange=()=>{
+    returned();
     window.gateHealth('picker','change',0);
     const batch=Array.from(picker.files);picker.value='';
     if($('fileInput')===picker)prepareFiles(batch,peer,epoch);
@@ -5714,6 +5723,7 @@ function endMobileEditing(){
   scheduleViewport();
 }
 function leaveChat(){
+  composerWrap.classList.remove('returned-chat');
   endMobileEditing();
   clearLimits();
   resetComposer();rememberComposer();
@@ -5911,6 +5921,15 @@ const chatLog = $('log');
 // iOS can blur the textarea between pointerup and click. Do not move
 // a pressed control in that gap; only a real click may perform its action.
 const composerWrap=$('composerWrap');
+// In standalone iOS the accessory bar can survive the OS transition,
+// even after Gate blurs the field, with no visualViewport change.
+// Reserve once per open chat, not on authentication/network retries.
+function reserveAccessory(){
+  if(state.selected&&installedApp()&&document.documentElement.classList.contains('ios'))
+    composerWrap.classList.add('returned-chat');
+}
+window.addEventListener('pagehide',reserveAccessory);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)reserveAccessory()});
 let releaseFocus;
 function releaseComposer(){
   clearTimeout(releaseFocus);
