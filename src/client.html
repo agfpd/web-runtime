@@ -720,12 +720,11 @@
   #confirmControl { width:min(340px,84vw); }
   #confirmControl div { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap }
   #approveControl { background:var(--accent); color:white; }
-  #viewerPhoto { display:block; max-height:calc(var(--visible) - 110px); max-width:100%; object-fit:contain; margin-top:6px; }
   .sysnote[data-execution="failed"],.sysnote[data-execution="partial"] { color:var(--stopped) }
   #recBar { gap:6px; padding:3px 4px }
   .rec-hint { min-width:0; overflow-wrap:anywhere }
   #input { min-width:0 }
-  @media (max-width:400px){ #viewer,#confirmControl{ padding:10px } }
+  @media (max-width:400px){ #confirmControl{ padding:10px } }
 
 body:not([data-access]) > :is(header,main),body[data-access] #accessStatus,
 body:not([data-access=gate]) #lab-logout {display:none!important}
@@ -1065,14 +1064,17 @@ body>header.bar,#settings,#peers .peer {padding-inline:var(--rail)}
 #settings section>#lab-logout {margin-top:16px}
 #runtimeRows>div {overflow-wrap:anywhere}
 dialog:not(#settings,#viewer,#draftPhoto,#edgeGuide) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
-#draftPhoto {
+#draftPhoto,#viewer {
   background:#101012;color:white;width:100%;height:var(--visible);max-height:none;max-width:none;
   border:0;border-radius:0;overflow:hidden;
-  padding:max(4px,env(safe-area-inset-top)) env(safe-area-inset-right) var(--safe-b) env(safe-area-inset-left)
+  padding:max(4px,env(safe-area-inset-top)) env(safe-area-inset-right) max(8px,env(safe-area-inset-bottom)) env(safe-area-inset-left)
 }
-#draftPhoto[open] {display:flex;flex-direction:column}
-#draftPhoto .tools {display:flex;align-items:center;justify-content:space-between;padding:0 8px 6px}
-#draftPhoto .tools button {color:white;background:#34343a;font-weight:600;min-height:44px}
+:is(#draftPhoto,#viewer)[open] {display:flex;flex-direction:column}
+:is(#draftPhoto,#viewer) .tools {flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 8px 0}
+:is(#draftPhoto,#viewer) .tools button {color:white;background:#34343a;font-weight:600;min-height:44px;margin:0}
+#viewerPhoto {display:block;min-height:0;width:100%;flex:1;object-fit:contain}
+#viewer a {color:white;padding:12px 8px;min-height:44px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#closePhoto {flex:none}
 #draftFrame {display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 #draftImage {display:block;margin:auto;flex:none;max-width:100%;max-height:100%;cursor:zoom-in}
 #draftImage.zoom {max-width:none;max-height:none;cursor:zoom-out}
@@ -1137,26 +1139,41 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 }
 .photo-progress:before {content:'';position:absolute;inset:3px;border-radius:50%;background:#23232a}
 #chips .chip[data-photo=loading]:not(:has(img)) {padding-left:42px}
-#searchRow {display:contents}
+#searchRow,#directoryRow,#inputLens {display:contents}
 @media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
   body {
     --cap:color-mix(in srgb,var(--label) 10%,var(--bg));
   }
-  #searchRow header.bar {display:contents}
-  #searchRow .title {
+  #directoryRow header.bar {display:contents}
+  #directoryRow .title {
     font:650 clamp(14px,4vw,17px)/42px system-ui;letter-spacing:-.2px;border-radius:22px;
     white-space:nowrap;padding-inline:clamp(9px,3vw,16px);border:1px solid var(--edge,var(--separator));background:var(--cap)
   }
-  #searchRow:has(#filter:is(:focus,:not(:placeholder-shown))) header {display:none}
   #sidebar {
     background:var(--bg);
-    --directory-top:calc(env(safe-area-inset-top,0px) + 54px + var(--alerts-h,0px))
+    --directory-top:calc(env(safe-area-inset-top,0px) + 10px + var(--legend-h,44px) + var(--alerts-h,0px))
   }
   #notices,#approvals {z-index:1}
-  #searchRow {
+  #directoryRow,#searchRow {
     order:-1;display:flex;gap:6px;align-items:center;flex:none;
-    padding:calc(env(safe-area-inset-top,0px) + 4px) var(--rail) 6px;
+    padding-inline:max(var(--rail),env(safe-area-inset-left)) max(var(--rail),env(safe-area-inset-right));
     z-index:1;pointer-events:none
+  }
+  #directoryRow {padding-block:calc(env(safe-area-inset-top,0px) + 4px) 6px}
+  #searchRow {order:1;padding-block:6px calc(var(--safe-b) + 4px)}
+  #sidebar {padding-bottom:0}
+  html:not(.short) #sidebar #peers {--under:calc(var(--safe-b) + 54px)}
+  html.short #sidebar #peers {min-height:40px;flex:1 1 40px}
+  #directoryRow #legend {
+    flex:1;min-width:0;margin:0;max-width:none;padding-inline:8px;
+    column-gap:7px;font-size:clamp(11px,3.2vw,13px)
+  }
+  #directoryRow #legend>.lrow {column-gap:7px}
+  @media(max-width:389px) {
+    #directoryRow .title {
+      display:grid;place-items:center;text-align:center;white-space:normal;
+      width:78px;min-height:44px;line-height:16px;padding-inline:5px
+    }
   }
   #searchRow #filterWrap {margin:0;flex:1;min-width:0;padding:0}
   #searchRow #filter {padding:0 8px 0 34px;text-align:left;appearance:none}
@@ -1164,10 +1181,10 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   #searchRow #filterWrap:has(#refreshSpinner:not([hidden])) .ficon {visibility:hidden}
   #searchRow #filterWrap #refreshSpinner {position:absolute;left:11px;top:calc(50% - 8px);background:none}
   #searchRow #settingsOpen {flex:none}
-  #searchRow :is(.title,#filterWrap,#settingsOpen),#legend {border-radius:22px}
+  #searchRow :is(#filterWrap,#settingsOpen),#legend {border-radius:22px}
   #legend {min-height:44px;padding-block:3px;align-content:center}
   #legend>.lrow2 {margin-top:4px}
-  #searchRow>* {pointer-events:auto}
+  #directoryRow>*,#searchRow>* {pointer-events:auto}
   html:not(.short) body #sidebar:has(#fleetLoad[hidden]):not(:has(#pendingWarning:not([hidden]))) #peers {
     margin-top:calc(-1 * var(--directory-top));padding-top:var(--directory-top);
     scroll-padding-top:var(--directory-top);mask-image:none
@@ -1199,23 +1216,49 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
     /* Some WebKit builds report neither preference. Do not gate the
        default on a media feature the browser may not recognise. */
-      body {
-        --pane:color-mix(in srgb,var(--cap) 62%,transparent);
-        --frost:saturate(150%) blur(13px);
-        --action:rgba(0,81,180,.82)
+      #inputLens {display:flex;flex:1;min-width:0;border-radius:23px}
+      #composer #input {background:none;border-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
+      :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits,#inputLens,#composer button) {position:relative;z-index:0}
+      /* A lightly diffused rim and a separate, feathered second blur behind
+         the label. Neither layer intercepts taps or samples foreground text. */
+      body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer :is(button,#cmdBtn)) {
+        --tint-glass:var(--cap);
+        --wash:color-mix(in srgb,var(--tint-glass) 26%,transparent);
+        --core:color-mix(in srgb,var(--tint-glass) 34%,transparent);
+        --spark:radial-gradient(ellipse 32% 3px at 25% 0%,#fffd,transparent 95%),
+                radial-gradient(ellipse 28% 3px at 74% 100%,#ffffff78,transparent);
+        background:none;border-color:transparent;box-shadow:none;color:var(--label);
+        -webkit-backdrop-filter:none;backdrop-filter:none
       }
-      @media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
-        body {--pane:var(--cap);--frost:none;--action:#0051b4}
+      /* Siblings: putting a filter on the parent would isolate the core
+         from the page. Three controls already use ::after for content. */
+      :is(#directoryRow .title,#back,#filterWrap,#legend,#limits:not(:empty),#latest,#inputLens,#composer button:not(#cmdBtn))::after,
+      .lensRim {
+        content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-2;
+        background:var(--spark),var(--reflection,var(--wash));
+        -webkit-backdrop-filter:saturate(155%) blur(5px);backdrop-filter:saturate(155%) blur(5px)
       }
-      #searchRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#latest,
-      html:not(.short) #limits:not(:empty),#composer .iconbtn:not(#cmdBtn),#composer #input,#composer #sendBtn:disabled {
-        background:var(--reflection,var(--pane));
-        color:var(--label);-webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost)
+      body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer button)::before {
+        content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
+        background:var(--core);
+        -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+        mask-image:radial-gradient(ellipse 64% 63% at center,black 48%,transparent 100%)
+      }
+      body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen {box-shadow:none}
+      body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen::after {
+        content:'';position:absolute;right:2px;top:2px;width:9px;height:9px;background:var(--stopped);border-radius:50%
       }
       #chatPeer:after,#filterWrap .ficon,#filter::placeholder,#composer #input::placeholder {color:var(--label);opacity:.95}
-      #composer #cmdBtn,#composer #sendBtn.ready:not(:disabled) {
-        color:white;background:var(--reflection,var(--action));
-        -webkit-backdrop-filter:var(--frost);backdrop-filter:var(--frost)
+      body #composer #cmdBtn,body #composer #sendBtn.ready:not(:disabled) {
+        color:white;--tint-glass:#0051b4;--wash:rgba(0,81,180,.76)
+      }
+      @media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
+        body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer :is(button,#cmdBtn)) {
+          background:var(--tint-glass);-webkit-backdrop-filter:none;backdrop-filter:none
+        }
+        body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits,#latest,#inputLens,#composer button)::before,
+        :is(#directoryRow .title,#back,#filterWrap,#legend,#limits,#latest,#inputLens,#composer button:not(#cmdBtn))::after {content:none}
+        .lensRim {display:none}
       }
   }
 }
@@ -1257,10 +1300,6 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   position:absolute;right:10px;bottom:6px;margin:0;padding:0;font:500 11px/15px system-ui
 }
 #log .with-album>.att {padding-inline:10px}
-#viewer {width:100%;height:var(--visible);max-width:none;max-height:none;border:0;border-radius:0;background:#101012;color:white;padding:calc(env(safe-area-inset-top) + 6px) 12px max(var(--safe-b),8px)}
-#viewer[open] {display:flex;flex-direction:column;align-items:center}
-#viewerPhoto {min-height:0;width:100%;flex:1}
-#viewer a {color:white;padding:10px;overflow-wrap:anywhere}
 .argv {display:block;white-space:pre-wrap;tab-size:2}
 .arg-name,.arg-value {display:block;overflow-wrap:anywhere;word-break:normal}
 .arg-name {color:var(--secondary-label);font-size:11px;margin-top:5px}
@@ -1303,6 +1342,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 </dialog>
 <main>
   <div id="sidebar">
+    <div id="directoryRow"></div>
     <div id="notices">
       <div id="ntc-head"><span class="ntc-dot"></span><span class="ntc-title"></span><span class="chev">⌄</span></div>
       <div id="ntc-list"></div>
@@ -1340,7 +1380,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
       <div id="composer">
         <button id="attachBtn" class="iconbtn" title="attach files" aria-label="attach files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.5" x2="12" y2="18.5"/><line x1="5.5" y1="12" x2="18.5" y2="12"/></svg><svg class="clipIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><path d="M20 13l-7 7A6.5 6.5 0 0 1 4 11l8-8a4.5 4.5 0 0 1 6.4 6.4L10 18a2.5 2.5 0 0 1-3.5-3.5l7-7"/></svg></button>
         <button id="cmdBtn" class="iconbtn" title="peer commands" aria-label="commands">/</button>
-        <textarea autocomplete="off" id="input" aria-label="Message" rows="1" placeholder="Message" title="Enter — send, Shift+Enter — newline, / — commands"></textarea>
+        <div id="inputLens"><textarea autocomplete="off" id="input" aria-label="Message" rows="1" placeholder="Message" title="Enter — send, Shift+Enter — newline, / — commands"></textarea></div>
         <button id="micBtn" class="iconbtn" title="voice message" aria-label="voice message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg></button>
         <button id="sendBtn" class="sendbtn" title="send" aria-label="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5.5"/><polyline points="6.5 11 12 5.5 17.5 11"/></svg></button>
       </div>
@@ -1386,10 +1426,13 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   <div id="edgeMetrics"></div><button type="button" id="edgeClose">Закрыть</button>
 </dialog>
 <dialog id="draftPhoto" aria-label="Просмотр фото">
-  <div class="tools"><button type="button" id="draftClose">Закрыть</button><span id="draftIndex"></span><button type="button" id="draftZoom">Увеличить</button></div>
   <div id="draftFrame" tabindex="0"><img id="draftImage" alt="Фото" draggable="false"></div>
+  <div class="tools"><button type="button" id="draftClose">Закрыть</button><span id="draftIndex"></span><button type="button" id="draftZoom">Увеличить</button></div>
 </dialog>
-<dialog id="viewer" aria-label="Photo"><button id="closePhoto">Close</button><img id="viewerPhoto" alt="Your photo"><a id="savePhoto" hidden></a></dialog>
+<dialog id="viewer" aria-label="Photo">
+  <img id="viewerPhoto" alt="Your photo">
+  <div class="tools"><button type="button" id="closePhoto">Закрыть</button><a id="savePhoto" hidden></a></div>
+</dialog>
 <script>
 'use strict';
 const state = {
@@ -2044,8 +2087,11 @@ function renderPeers() {
       const blocked=e.detail&&down&&(down.row!==el||down.cancel||movedRow(e,down));
       finishRow();
       if(blocked||!el.isConnected||gateLocked())return;
-      if(e.detail&&e.clientY&&e.clientY>0&&
-         (e.clientY<$('filterWrap').getBoundingClientRect().bottom||e.clientY>$('legend').getBoundingClientRect().top))return;
+      if(e.detail&&e.clientY>0){
+        const filter=$('filterWrap').getBoundingClientRect(),legend=$('legend').getBoundingClientRect();
+        const [upper,lower]=phoneLayout.matches?[legend,filter]:[filter,legend];
+        if(e.clientY<upper.bottom||e.clientY>lower.top)return;
+      }
       selectPeer(el.dataset.peer);
     });
     el.addEventListener('keydown', e => {
@@ -2861,14 +2907,14 @@ function renderLog(keepScroll) {
 function renderChatHeader() {
   const pill = $('peerPill');
   if (!state.selected) {
-    $('chatPeer').textContent = '—';
+    $('chatPeer').replaceChildren('—',lensRim());
     $('peerAvatar').textContent = '';
     pill.style.visibility = 'hidden';
     $('warnList').classList.remove('open');
     return;
   }
   pill.style.removeProperty('visibility'); // inherit the session lock
-  $('chatPeer').textContent = state.selected;
+  $('chatPeer').replaceChildren(state.selected,lensRim());
   if($('peerAvatar').dataset.id!==state.selected||!$('peerAvatar').textContent){
     $('peerAvatar').dataset.id=state.selected;
     $('peerAvatar').textContent=state.selected.charAt(0).toUpperCase();
@@ -4846,7 +4892,7 @@ const phoneLayout=matchMedia('(max-width:720px),(max-width:1024px) and (max-heig
 function diffuseCapsules(){
   const known=matchMedia('(prefers-reduced-transparency:reduce),(prefers-reduced-transparency:no-preference),(prefers-contrast:more)');
   if(!CSS.supports('backdrop-filter:blur(1px)')&&!CSS.supports('-webkit-backdrop-filter:blur(1px)'))return;
-  const caps=document.querySelectorAll('header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#input');
+  const caps=document.querySelectorAll('header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#inputLens');
   let frame=0,reflected=false;
   const sample=(x,y)=>{
     const layers=document.elementsFromPoint(x,y);
@@ -4876,26 +4922,45 @@ function diffuseCapsules(){
       const r=el.getBoundingClientRect();
       if(!r.width||!r.height)continue;
       const action=el.id==='cmdBtn'||el.id==='sendBtn'&&!el.disabled;
-      const base=action?'#0051b4 82%':'var(--cap) 64%';
-      const stops=(r.width>90?[.14,.5,.86]:[.5]).map(t=>{
+      const base=action?'#0051b4 76%':'var(--cap) 32%';
+      const glows=[];
+      const wide=r.width>90;
+      const stops=(wide?[.1,.5,.9]:[.5]).map(t=>{
         const x=r.left+r.width*t;
         const a=sample(x,r.top+r.height*.25),b=sample(x,r.top+r.height*.75);
+        // A narrower footprint at the rim, with the upper/lower samples
+        // merging into the same broad wash behind the text.
+        if(!action&&a!==b){
+          for(const [color,y] of [[a,0],[b,100]])
+            glows.push('radial-gradient(ellipse '+(wide?39:100)+'% 68% at '+t*100+'% '+y+'%,color-mix(in srgb,'+color+' 70%,transparent),transparent)');
+        }
         return 'color-mix(in srgb,'+base+',color-mix(in srgb,'+a+','+b+'))';
       });
-      updates.push([el,stops.length===1?stops[0]:'linear-gradient(90deg,'+stops.join(',')+')']);
+      glows.push(stops.length===1?stops[0]:'linear-gradient(90deg,'+stops.join(',')+')');
+      updates.push([el,glows.join(',')]);
     }
     reflected=true;
     for(const [el,value] of updates)el.style.setProperty('--reflection',value);
   }
   function update(){if(!frame&&(reflected||phoneLayout.matches&&!known.matches))frame=requestAnimationFrame(paint)}
   const resize=new ResizeObserver(update);
-  caps.forEach(el=>resize.observe(el));
+  // preserveReading can hide this fixed-size button during composer resize.
+  // Watch visibility, not a second size change in the same observer cycle.
+  caps.forEach(el=>{if(el.id!=='latest')resize.observe(el)});
+  new MutationObserver(update).observe($('latest'),{attributes:true,attributeFilter:['hidden']});
   for(const id of ['log','peers'])$(id).addEventListener('scroll',update,{passive:true});
   for(const media of [known,phoneLayout,matchMedia('(prefers-color-scheme:dark)')])media.addEventListener('change',update);
   new MutationObserver(update).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
   for(const event of ['gate-suspend','gate-resume','pageshow'])window.addEventListener(event,update);
   document.addEventListener('visibilitychange',update);
 }
+function lensRim(){
+  const layer=document.createElement('span');
+  layer.className='lensRim';
+  layer.setAttribute('aria-hidden','true');
+  return layer;
+}
+for(const id of ['cmdBtn','settingsOpen'])$(id).append(lensRim());
 diffuseCapsules();
 function placeSpinner(){
   const spinner=$('refreshSpinner');
@@ -4907,10 +4972,11 @@ function placeSettings(){
   const header=document.querySelector('header.bar'),row=$('searchRow');
   if(!header||!row||!$('settingsOpen'))return;
   if(phoneLayout.matches){
-    row.prepend(header);
+    $('directoryRow').append(header,$('legend'));
     row.append($('settingsOpen'));
   }else{
     $('settings').before(header);
+    $('sidebar').append($('legend'));
     header.append($('settingsOpen'));
   }
   placeSpinner();
