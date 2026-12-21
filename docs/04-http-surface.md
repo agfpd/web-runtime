@@ -12,6 +12,7 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/turns` | GET | completed turns; `?peer=&limit=&before=<startedAt>&beforeId=<id>` |
 | `/api/stream` | GET | SSE: every recorded message as `event: message` |
 | `/api/send` | POST | JSON `{ peer, message, topic? }` **or** multipart (`peer`, `message`, `topic?`, `files`×N) → deliver from the owner's web identity; slash commands intercepted (below) |
+| `/api/photo-part`, `/api/photo-check`, `/api/photo-cancel` | POST | Temporary photo bytes, readiness or discard; no message, history, inbox or peer delivery |
 | `/api/file/<msgId>/<idx>` | GET | download a RECORDED attachment; `?download=1` forces attachment disposition |
 | `/api/peer/<p>/commands` | GET | composer menu: `{ control:[{name,hint}], aliases:[{name,preview}], activity }` |
 | `/api/peer/<p>/command` | POST | `{ command }` → daemon control verb via Fleet API |
@@ -139,6 +140,29 @@ does not hide it. This requires a core that emits the v1 header; web does not
 infer the type from old trailing markers or rewrite already persisted turns.
 
 ## Attachments
+
+The current client re-encodes JPEG and PNG pixels locally (up to 16 MP)
+before staging. Unsupported images block the draft until removed. A new
+click or Enter is required after all parts are acknowledged; no deferred send.
+Documents stay local until submission. Text edits do not upload another photo.
+
+The direct server and Gate each implement staging independently. A 512 KiB
+part carries an offset, total length, SHA-256, random photo UUID, peer and
+scope (ephemeral per-tab UUID on trusted direct, authenticated session family
+at Gate). Acknowledgment returns the next offset. Check and cancel use the
+same tuple without offset and JSON `{}`. No download endpoint. RAM only:
+40 items and 50 MiB total, 30 minutes after the last new part. Direct
+checks expiry on access and sweeps every 15 s. Removal cancels best-effort;
+expiry covers a closed or offline client. A restart loses temporary bytes.
+
+After explicit send, ordered multipart files can contain single-use
+`.stage-<uuid>.jpg` or `.png` markers (one ASCII `1`). Direct uses `stagePeer`
+instead of `peer` and a tab scope header; Gate resolves references before
+forwarding normal multipart. Old servers must not deliver a placeholder.
+A missing reference (410) restores the draft, never resubmits the message.
+Old direct browser tabs cannot distinguish a cleaned image from a chosen
+original: reject image batches with an editable receipt, not a silent conversion.
+Use a fresh tab, preserving unsent drafts first.
 
 - **Browser → peer**: multipart `files` are persisted into
   `<IAPEER_ROOT>/runtimes/web/inbox/YYYY-MM/` (0600, sanitized basename) and delivered

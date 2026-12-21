@@ -477,3 +477,16 @@ describe('CONTROL_COMMANDS contract', () => {
     for (const { fleet } of Object.values(CONTROL_COMMANDS)) expect(documented.has(fleet)).toBe(true)
   })
 })
+
+test('legacy direct browser image + document: rejected receipt, not partial or unknown',async()=>{
+  const id=crypto.randomUUID(),count=sent.length
+  const form=new FormData()
+  form.append('peer','boris');form.append('message','keep this draft')
+  form.append('files',new File(['doc'],'notes.txt'))
+  form.append('files',new File([new Uint8Array([255,216,255])],'photo.jpg',{type:'image/jpeg'}))
+  const request=()=>fetch(base+'/api/send',{method:'POST',headers:{origin:base,'sec-fetch-site':'same-origin','x-chat-id':id},body:form})
+  expect(await (await request()).json()).toMatchObject({ok:false,peer:'boris',chatId:id,status:'rejected'})
+  expect(await (await fetch(base+'/api/send-status?peer=boris&id='+id)).json()).toMatchObject({status:'rejected'})
+  expect((await request()).status).toBe(409)
+  expect(sent.length).toBe(count)
+})

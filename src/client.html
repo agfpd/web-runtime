@@ -841,10 +841,6 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
 }
 .bound-file {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
 #chips {padding-inline:4px;align-items:center}
-#batchMode:not(:empty) {display:flex;justify-content:center;padding:2px 4px}
-#batchMode .batch {flex:0 1 auto;max-width:100%;border-radius:17px;background:var(--bg2);padding-left:10px}
-#batchMode button {flex:none;max-width:50%;font-weight:600;color:var(--tint)}
-#batchMode span {padding:3px 0}
 #chips .chip button {min-width:44px;min-height:44px;color:var(--label)}
 #chips .chip {background:var(--bg2);padding:0 1px 0 6px;gap:2px;min-height:44px}
 #chips .chip img {width:40px;height:40px;border-radius:9px;object-fit:cover}
@@ -854,9 +850,6 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
 #chips .chip .csize {display:none}
 #speechNotice:not([hidden]) {position:absolute;bottom:calc(var(--comp-h) + 9px);left:50%;transform:translateX(-50%);z-index:5;background:var(--bg2);border:1px solid var(--separator);border-radius:20px;padding-left:15px;display:flex;align-items:center;font-size:14px;width:max-content;max-width:95%}
 #speechNotice button {font:inherit;color:var(--label);background:none;border:0;min-height:44px;min-width:44px;cursor:pointer}
-#batchMode .batch {display:flex;align-items:center;gap:5px;font-size:12px;color:var(--label)}
-#batchMode .batch button {border:0;border-radius:17px;padding:0 10px;min-height:44px;font-size:13px;background:var(--chip-bg);color:var(--label)}
-#batchMode .batch :is(span,button) {white-space:pre-line;line-height:15px}
   /* Chat directory and in-app settings */
   body > header.bar { justify-content:space-between;padding:calc(7px + env(safe-area-inset-top)) 14px 0;border:0;background:var(--bg) }
   header.bar .title {font-size:22px;font-weight:700;letter-spacing:-.45px}
@@ -1108,18 +1101,84 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   #slashMenu {max-width:76ch;margin-inline:auto}
 }
 #legend {background:color-mix(in srgb,var(--label) 10%,var(--bg));box-shadow:none}
-/* A single solid bar under white system glyphs, also in light mode. */
-@media(display-mode:standalone) and (max-width:720px),
-      (display-mode:standalone) and (max-width:1024px) and (max-height:540px) and (pointer:coarse){
-  body>header.bar,#chatHeader {background:#1c1c1e;color:white}
-  body>header.bar {padding-bottom:5px}
-  #refreshSpinner {color:white;border-color:#ffffff69;border-top-color:currentColor}
-  #settingsOpen,#chatPeer,#back {background:#333336;color:white}
-  #chatPeer:after {color:#ddd}
-  html:not(.short) #chatHeader::before {display:none}
-  #settings {background:linear-gradient(#1c1c1e calc(env(safe-area-inset-top,0px) + 60px),var(--bg2) 0)}
-  #settings h2,#settingsClose {color:white}
+#chips .chip {position:relative}
+#chips .chip[data-photo=invalid] {outline:2px solid var(--stopped);outline-offset:-2px}
+#chips .photo-retry {background:var(--bg);border-radius:14px;padding-inline:7px;font-weight:600}
+.photo-progress {
+  position:absolute;left:8px;width:28px;height:28px;pointer-events:none;
+  border-radius:50%;border:1px solid #0006;
+  background:conic-gradient(white var(--sent,0%),#ffffff50 0),#141419cc
 }
+.photo-progress:before {content:'';position:absolute;inset:3px;border-radius:50%;background:#23232a}
+#chips .chip[data-photo=loading]:not(:has(img)) {padding-left:42px}
+#searchRow {display:contents}
+@media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
+  body {
+    --cap:color-mix(in srgb,var(--label) 10%,var(--bg));
+    --title-space:calc(env(safe-area-inset-top,0px) + 48px);
+    --directory-top:calc(var(--title-space) + 54px)
+  }
+  body>header.bar {
+    height:var(--title-space);margin-bottom:calc(-1 * var(--title-space));
+    padding:env(safe-area-inset-top,0px) 0 0;justify-content:center;
+    pointer-events:none;background:none;backdrop-filter:none;-webkit-backdrop-filter:none
+  }
+  body>header.bar .title {
+    font:650 17px/36px system-ui;letter-spacing:-.2px;border-radius:22px;
+    padding-inline:16px;border:1px solid var(--edge,var(--separator));background:var(--cap)
+  }
+  #sidebar {background:var(--bg)}
+  #sidebar:before {content:'';flex:none;height:var(--title-space)}
+  #searchRow {
+    display:flex;gap:8px;align-items:center;flex:none;height:54px;padding:4px var(--rail) 6px;
+    z-index:1;pointer-events:none
+  }
+  #searchRow #filterWrap {margin:0;flex:1;min-width:0}
+  #searchRow>* {pointer-events:auto}
+  html:not(.short) body:not(.has-notices) #sidebar:has(#fleetLoad[hidden]):has(#approvals:empty):not(:has(#pendingWarning:not([hidden]))) #peers {
+    margin-top:calc(-1 * var(--directory-top));padding-top:var(--directory-top);
+    scroll-padding-top:var(--directory-top);mask-image:none
+  }
+  html:not(.short) #log {
+    top:0;bottom:0;padding-block:calc(var(--head-h) + 6px) calc(var(--comp-h) + 10px);
+    scroll-padding-block:calc(var(--head-h) + 6px) calc(var(--comp-h) + 10px)
+  }
+  html:not(.short) #chatHeader,#peerPill,#composerWrap,#island,#composer {
+    background:none;box-shadow:none;pointer-events:none;backdrop-filter:none;-webkit-backdrop-filter:none
+  }
+  #chatHeader::before,#composerWrap::before,#composerWrap::after {display:none}
+  #peerPill>*,#composer>*,#island>*,#sendError,#warnList,#slashMenu {pointer-events:auto}
+  #island>#composer {pointer-events:none}
+  #chatPeer,#back,#latest,#filterWrap,#settingsOpen,#composer .iconbtn:not(#cmdBtn),#composer #input,#composer #cmdBtn,#composer #sendBtn,#speechNotice:not([hidden]) {
+    box-shadow:none
+  }
+  #chatPeer,#back,#latest,#filterWrap,#settingsOpen,#composer .iconbtn:not(#cmdBtn),#composer #input,#sendError,#composer #sendBtn:disabled,html:not(.short) #limits:not(:empty) {
+    background:var(--cap)
+  }
+  #settingsOpen {color:var(--label)}
+  #sendError {padding:5px 10px;border-radius:14px}
+  #composer #cmdBtn {background:#1267dc}
+  #refreshSpinner,body:not(.chatting) #refreshSpinner {left:var(--rail);top:calc(var(--pan) + env(safe-area-inset-top,0px) + 16px);background:var(--bg);color:var(--label)}
+  body.chatting #refreshSpinner {left:auto;right:calc(env(safe-area-inset-right,0px) + 18vw)}
+  /* iOS may keep the accessory bar while leaving visualViewport at full
+     height. Reserve it only during focus without a reported keyboard. */
+  html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus),.hold-focus) {padding-bottom:max(68px,var(--safe-b))}
+  @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+    @media(prefers-reduced-transparency:no-preference){
+      body>header.bar .title,#chatPeer,#back,#filterWrap,#settingsOpen,#composer .iconbtn:not(#cmdBtn),#composer #input {
+        background:color-mix(in srgb,var(--cap) 91%,transparent);
+        backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)
+      }
+    }
+  }
+}
+.argv {display:block;white-space:pre-wrap;tab-size:2}
+.arg-name,.arg-value {display:block;overflow-wrap:anywhere;word-break:normal}
+.arg-name {color:var(--secondary-label);font-size:11px;margin-top:5px}
+.arg-value {min-height:1em;white-space:break-spaces}
+.shell-line {display:block;color:var(--tint);font-weight:600;margin-bottom:6px}
+.shell-line .arg-value {display:inline}
+#log pre.io:has(.argv) {max-height:clamp(180px,calc(var(--visible) * .46),420px)}
 </style>
 </head>
 <body>
@@ -1160,7 +1219,9 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
       <div id="ntc-actions"><button id="ntc-clear">dismiss all</button></div>
     </div>
     <div id="approvals"></div>
-    <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="Поиск" autocomplete="off"></div>
+    <div id="searchRow">
+      <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="Поиск" autocomplete="off"></div>
+    </div>
     <div id="fleetLoad" role="status" hidden></div>
     <div id="pendingWarning" role="alert" hidden>Some pending messages could not be recovered or cleared. Check history before sending.</div>
     <div id="peers"></div><div id="emptySearch" hidden>Ничего не найдено</div>
@@ -1184,7 +1245,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
       <div id="slashMenu"></div>
       <div id="sendError" role="status"></div>
       <div id="island" class="bar">
-      <div id="batchMode"></div><div id="chips"></div>
+      <div id="chips"></div>
       <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>
       <div id="composer">
         <button id="attachBtn" class="iconbtn" title="attach files" aria-label="attach files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.5" x2="12" y2="18.5"/><line x1="5.5" y1="12" x2="18.5" y2="12"/></svg><svg class="clipIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><path d="M20 13l-7 7A6.5 6.5 0 0 1 4 11l8-8a4.5 4.5 0 0 1 6.4 6.4L10 18a2.5 2.5 0 0 1-3.5-3.5l7-7"/></svg></button>
@@ -2367,6 +2428,16 @@ async function submitAttempt(p,opts,originalFiles=false) {
   try {
     const {status,body}=parts?await stageUpload(p,opts,originalFiles,controller):await fetchJson(originalFiles?'/api/send-files':'/api/send',opts);
     if (!$('input')) return;
+    if(status===410&&state.pending.includes(p)&&p.originalFiles?.some(f=>jobs.has(f))){
+      // The stage has gone away. Both origins guarantee no send on 410.
+      // Restore the draft; the next transmission always needs a new click.
+      discardAttempt(p);
+      state.pending.splice(state.pending.indexOf(p),1);
+      for(const f of p.originalFiles)forgetPhoto(f);
+      savePending();renderPeers();paintPending(false);
+      recoverDraft(p.peer,p.text,p.originalFiles,'Фото нужно загрузить снова. Проверьте черновик перед отправкой.');
+      return;
+    }
     if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)
         && typeof body.message.text==='string') {
       appendLive(body.message);
@@ -2719,6 +2790,7 @@ function restoreComposer(name) {
   state.pendingFiles = d?.files || [];
   showSendError(d?.error);
   renderChips();
+  if(state.pendingFiles.length)checkPhotos();
   autosize();
   if (d?.start != null) input.setSelectionRange(d.start, d.end);
 }
@@ -3375,6 +3447,45 @@ $('detailConfirm').onclick=e=>{
   $('detailDialog').close();
   readMode({enabled:true,revision:detailMode.revision});
 };
+// Present only complete, losslessly round-trippable command records.
+// One JSON layer only: no shell parsing, quoting, substitution or markdown.
+function showCommand(line,label,tool,value){
+  if(!['Shell','shell','exec_command','Bash','bash'].includes(tool)||typeof value!=='string')return false;
+  let record;
+  try{
+    record=JSON.parse(value);
+    // Keep unusual encodings, duplicate keys and rounded numbers verbatim.
+    if(JSON.stringify(record)!==value.replace(/"(?:[^"\\]|\\.)*"|\s+/g,m=>m[0]==='"'?m:''))return false;
+  }catch{return false}
+  const array=Array.isArray(record);
+  if(array?(!record.length||!record.every(v=>typeof v==='string')):
+    (!record||typeof record!=='object'||!['cmd','command'].some(k=>typeof record[k]==='string')))return false;
+  const args=Object.entries(record);
+  if(args.length>256||args.some(([key,v])=>!/^[-a-zA-Z0-9_]{1,64}$/.test(key)||
+      typeof v==='string'&&/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(v)))return false;
+  const list=document.createElement('span');
+  list.className='argv';
+  const simple=array&&record.length===3&&/^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh|dash)$/.test(record[0])&&
+    ['-c','-lc'].includes(record[1])&&record[2]!=='';
+  label.textContent='Command';
+  if(simple){
+    const command=document.createElement('span');
+    command.className='shell-line';list.append(command);
+    label.textContent='Shell';
+  }
+  for(const [key,v] of args){
+    const arg=document.createElement('span'),name=document.createElement('span');
+    name.className='arg-name';
+    name.textContent=(array?'argv['+key+']':key)+(v===''?' · empty string':typeof v==='string'?'':' · JSON');
+    arg.className='arg-value';
+    arg.textContent=typeof v==='string'?v:JSON.stringify(v);
+    if(!simple)list.append(name,arg);
+    else if(key==='2')list.append(arg);
+    else list.firstChild.append(...(key==='1'?[' ',arg]:[arg]));
+  }
+  line.append(list);
+  return true;
+}
 function patchStatus(s){
   return s.isError||s.outcome==='failed'?'Failed · attempted changes':
     s.outcome==='finished'?'Applied':'Attempt · outcome unknown';
@@ -3437,7 +3548,8 @@ async function disclose(card,s,t,refresh=false){
         span.textContent=row+(i<rows.length-1?'\n':'');
         line.append(span);
       }
-    }else line.append(document.createTextNode(reason?'Unavailable: '+reason:typeof value==='string'?value:'Unavailable'));
+    }else if(key!=='input'||truncated||reason||!showCommand(line,label,s.tool,value))
+      line.append(document.createTextNode(reason?'Unavailable: '+reason:typeof value==='string'?value:'Unavailable'));
     body.append(line);
   }
   if(!body.childElementCount)body.append(document.createTextNode(' · Not recorded or no result yet.'));
@@ -3670,16 +3782,19 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
      invalidText(text)||effects.has(action(text))!==confirmed)return;
   const headers=ownerHeaders(peer);
   if(blockedBatch())return;
-  const originalFiles=fileMode()&&files.length>0&&files.every(f=>originals.has(f));
+  const originalFiles=fileMode()&&files.some(f=>documents.has(f));
+  const photos=files.filter(f=>!documents.has(f));
+  if(full&&photos.length)headers['X-Session-Family']=directFamily;
   if(originalFiles)headers['X-Session-Family']=receiptScope;
   let body;
   if(files.length){
     body=new FormData();
-    body.append('peer',peer);body.append('message',text);
+    body.append(full&&photos.length?'stagePeer':'peer',peer);body.append('message',text);
     for(const f of files){
-      const part=originals.has(f)?f:cleanPhotos.get(f);
-      if(!part)return;
-      body.append('files',part,originals.has(f)?f.name:part.type==='image/jpeg'?'photo.jpg':'photo.png');
+      if(documents.has(f)){body.append('files',f,f.name);continue}
+      const j=jobs.get(f);
+      if(!freshPhoto(f,j))return;
+      body.append('files',new Blob(['1'],{type:'application/octet-stream'}),'.stage-'+j.id+(j.blob.type==='image/jpeg'?'.jpg':'.png'));
     }
   }else{
     headers['Content-Type']='application/json';
@@ -3687,6 +3802,7 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   }
   const pending=beginAttempt(peer,original,files);
   if(!pending)return;
+  for(const f of photos)jobs.get(f).submitted=true;
   const name=text.split(/\s+/,1)[0];
   const alias=!files.length && aliases.get(name);
   if(alias){
@@ -3698,7 +3814,9 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   showSendError('');
   $('input').value='';state.pendingFiles=[];
   renderChips();autosize();updateSendState();rememberComposer();paintPending(false);
-  return submitAttempt(pending,{method:'POST',headers,body},originalFiles);
+  return submitAttempt(pending,{method:'POST',headers,body},originalFiles).finally(()=>{
+    for(const f of photos)if(jobs.get(f)?.submitted)forgetPhoto(f);
+  });
 }
 $('confirmControl').oncancel=()=>{confirmation=null};
 $('cancelControl').onclick=()=>{confirmation=null;$('confirmControl').close()};
@@ -3775,46 +3893,178 @@ async function validatePhoto(file) {
   catch{throw Error('Could not read this photo')}
   finally{img.removeAttribute('src');URL.revokeObjectURL(url)}
 }
-// Keep originals scoped to the RAM draft. A new selection never inherits
-// consent to send an image with metadata from a previous batch.
-const thumbnails=new WeakMap();
-const originals=new WeakSet(), cleanPhotos=new WeakMap(), documents=new WeakSet();
-function blockedBatch(){
-  const files=state.pendingFiles;
-  if(!files.length)return false;
-  if(files.every(f=>originals.has(f)))return !!originalError(files);
-  return files.some(f=>originals.has(f)||!cleanPhotos.has(f))||files.reduce((n,f)=>n+cleanPhotos.get(f).size,0)>52428800;
-}
-function originalError(files){
-  if(!feature('files'))return 'Original files unavailable';
-  if(!full&&files.some(f=>f.name.length>80||!f.name||f.name!==f.name.trim()||f.name.startsWith('.')||/[\p{Cc}\p{Cf}\/\\":]/u.test(f.name)))return 'Rename the file · plain name up to 80 characters';
+// Original images never enter a request, not even on the document path.
+// Identity and transport state belong to the RAM draft, not local storage.
+const thumbnails=new WeakMap(), documents=new WeakSet(), jobs=new WeakMap();
+const directFamily=crypto.randomUUID?.();
+const familyForPhoto=()=>full?directFamily:receiptScope;
+const photoSupported=()=>full?state.meta?.photoStage===1:feature('photoStage')&&feature('chunks');
+const currentPhoto=(f,j)=>jobs.get(f)===j&&!j.ctrl.signal.aborted&&j.family===familyForPhoto();
+const freshPhoto=(f,j)=>j?.status==='ready'&&currentPhoto(f,j)&&j.peer===state.selected&&j.until>Date.now();
+function batchError(files){
+  const docs=files.filter(f=>documents.has(f));
+  if(docs.length&&!feature('files'))return 'Documents unavailable';
+  if(!full&&docs.some(f=>f.name.length>80||!f.name||f.name!==f.name.trim()||f.name.startsWith('.')||/[\p{Cc}\p{Cf}\/\\":]/u.test(f.name)))return 'Rename the file · plain name up to 80 characters';
+  if(files.reduce((n,f)=>n+(jobs.get(f)?.blob?.size||f.size),0)>52428800)return 'Prepared files exceed 50 MiB';
+  if(files.some(f=>jobs.get(f)?.status==='invalid'))return 'Не удалось очистить фото. Нужен JPEG или PNG до 16 Мп. Уберите неподдерживаемый файл.';
   return '';
 }
+function blockedBatch(){
+  return !!batchError(state.pendingFiles)||state.pendingFiles.some(f=>!documents.has(f)&&!freshPhoto(f,jobs.get(f)));
+}
+function photoPaint(f,j){
+  if(!currentPhoto(f,j)||!$('chips')||!state.pendingFiles.includes(f))return;
+  const chip=$('chips').children[state.pendingFiles.indexOf(f)];
+  if(chip&&chip.dataset.photo===j.status&&j.status==='loading'){
+    const progress=chip.querySelector('.photo-progress');
+    progress?.style.setProperty('--sent',j.progress+'%');
+    progress?.setAttribute('aria-valuenow',j.progress);
+    return;
+  }
+  renderChips();updateSendState();
+  showSendError(batchError(state.pendingFiles),true);
+}
+function forgetPhoto(f,j=jobs.get(f)){
+  if(!j||jobs.get(f)!==j)return;
+  jobs.delete(f);clearTimeout(j.timer);j.ctrl.abort();
+  if(j.headers&&j.family===familyForPhoto()&&!gateLocked()){
+    fetch('/api/photo-cancel',{method:'POST',redirect:'error',cache:'no-store',headers:j.headers,
+      body:'{}',keepalive:true}).catch(()=>{});
+  }
+}
 async function cleanPhoto(f,source){
-  // For Gate, its decoder independently validates and strips metadata.
-  // Direct Web has no Gate, so send a fresh raster, never the source blob.
   await validatePhoto(f);
   const url=URL.createObjectURL(f),img=new Image(),c=document.createElement('canvas');
   try{
     img.src=url;await img.decode();
-    c.width=img.naturalWidth;c.height=img.naturalHeight;
-    if(!c.width||!c.height||c.width*c.height>16000000)throw Error('Photo too large');
-    const scale=96/Math.max(c.width,c.height);
-    c.width=Math.max(1,Math.round(c.width*scale));c.height=Math.max(1,Math.round(c.height*scale));
+    const w=img.naturalWidth,h=img.naturalHeight,scale=96/Math.max(w,h);
+    if(!w||!h||w*h>16000000)throw Error();
+    c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
     c.getContext('2d').drawImage(img,0,0,c.width,c.height);
     const thumb=await new Promise(resolve=>c.toBlob(resolve,'image/png'));
     if(thumb)thumbnails.set(source,thumb);
-    if(!full)return f;
-    c.width=img.naturalWidth;c.height=img.naturalHeight;
+    c.width=w;c.height=h;
     c.getContext('2d').drawImage(img,0,0);
     const blob=await new Promise(resolve=>c.toBlob(resolve,f.type,0.94));
-    if(!blob?.size)throw Error('Could not prepare photo');
+    if(!blob?.size||!['image/jpeg','image/png'].includes(blob.type))throw Error();
     return blob;
   }finally{URL.revokeObjectURL(url);c.width=c.height=0}
 }
+function photoAvailable(j){
+  return !gateLocked()&&!document.hidden&&allowed(j.peer)&&j.family===familyForPhoto()&&photoSupported();
+}
+async function photoRequest(j,chunk,offset){
+  const ctl=new AbortController(),abort=()=>ctl.abort();
+  j.ctrl.signal.addEventListener('abort',abort,{once:true});
+  const timer=setTimeout(abort,25000);
+  try{
+    const res=await fetch(chunk?'/api/photo-part':'/api/photo-check',{method:'POST',cache:'no-store',redirect:'error',
+      signal:ctl.signal,body:chunk||'{}',headers:chunk?{...j.headers,'Content-Type':'application/octet-stream',
+        'X-Upload-Offset':String(offset)}:j.headers});
+    if(!chunk)return res.status;
+    if(res.status===200&&(await res.json()).next===offset+chunk.size)return 200;
+    return res.status===200?409:res.status;
+  }finally{clearTimeout(timer);j.ctrl.signal.removeEventListener('abort',abort)}
+}
+// Keep image decoding serial on small devices, uploads at most two-wide.
+let decoding=Promise.resolve();
+const slots=[Promise.resolve(),Promise.resolve()];
+let slot=0;
+function queuePhoto(f,peer,blob){
+  forgetPhoto(f);
+  const j={peer,family:familyForPhoto(),ctrl:new AbortController(),status:'loading',progress:0,blob};
+  jobs.set(f,j);
+  const run=async()=>{
+    if(!currentPhoto(f,j))return;
+    try{
+      if(!j.blob){
+        const b=new Uint8Array(await f.slice(0,16).arrayBuffer()),sig=String.fromCharCode(...b);
+        const type=b[0]===255&&b[1]===216?'image/jpeg':sig.startsWith('\x89PNG')?'image/png':'';
+        if(!type){
+          if(f.type.startsWith('image/')||/\.(jpe?g|png|hei[cf]|avif|webp|gif|tiff?|bmp|dng|svg)$/i.test(f.name)||
+             /^(GIF8|RIFF....WEBP|BM|II\*|MM\x00)|^....ftyp(hei.|mif1|avif)/s.test(sig))throw Error();
+          if(currentPhoto(f,j)){documents.add(f);j.status='document';photoPaint(f,j);jobs.delete(f)}
+          return;
+        }
+        j.blob=await cleanPhoto(f.type===type?f:new File([f],f.name,{type}),f);
+      }
+      if(!currentPhoto(f,j))return;
+      if(j.blob.size>52428800||!photoSupported())throw Error();
+      if(state.pendingFiles.includes(f)&&$('chips'))renderChips();
+      const index=slot++%2;
+      slots[index]=slots[index].then(()=>uploadPhoto(f,j)).catch(()=>{
+        if(currentPhoto(f,j)){j.status='failed';photoPaint(f,j)}
+      });
+    }catch{j.status='invalid';photoPaint(f,j)}
+  };
+  decoding=decoding.then(run,run);
+  return decoding;
+}
+async function uploadPhoto(f,j){
+  if(!currentPhoto(f,j))return;
+  const blob=j.blob;
+  const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
+  j.id=crypto.randomUUID();
+  j.headers={'X-Owner':'1','X-Session-Family':j.family,'X-Iapeer-Peer':j.peer,'X-Chat-ID':j.id,
+    'X-Upload-Kind':'photo','X-Upload-Size':String(blob.size),'Content-Type':'application/json',
+    'X-Upload-SHA256':Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
+  for(let offset=0;offset<blob.size;){
+    const chunk=blob.slice(offset,offset+524288);
+    for(let attempt=0;;attempt++){
+      if(!currentPhoto(f,j))return;
+      if(!photoAvailable(j))throw Error();
+      const start=Date.now(),status=await photoRequest(j,chunk,offset).catch(()=>0);
+      if(!currentPhoto(f,j))return;
+      if(status===200){
+        offset+=chunk.size;j.progress=Math.floor(100*offset/blob.size);
+        j.until=start+1800000;
+        photoPaint(f,j);break;
+      }
+      if(attempt>=2||(status&&status<500&&status!==408))throw Error();
+      await new Promise(r=>setTimeout(r,400*(attempt+1)));
+    }
+  }
+  j.status=photoAvailable(j)?'ready':'paused';
+  j.timer=setTimeout(()=>{
+    if(!currentPhoto(f,j)||j.submitted)return;
+    j.status='expired';photoPaint(f,j);
+  },Math.max(0,j.until-Date.now()));
+  photoPaint(f,j);
+}
+function checkPhotos(){
+  if(!$('chips')||gateLocked()||document.hidden)return;
+  for(const f of state.pendingFiles){
+    if(documents.has(f))continue;
+    const j=jobs.get(f);
+    if(!j){queuePhoto(f,state.selected);continue}
+    if(!['paused','ready','expired'].includes(j.status)||j.submitted||!photoAvailable(j))continue;
+    if(j.until<=Date.now()){queuePhoto(f,j.peer,j.blob);continue}
+    j.status='verifying';
+    photoRequest(j).catch(()=>0).then(status=>{
+      if(!currentPhoto(f,j))return;
+      if(status===410){queuePhoto(f,j.peer,j.blob);photoPaint(f,jobs.get(f));return}
+      j.status=status!==204?'failed':!photoAvailable(j)?'paused':j.until>Date.now()?'ready':'expired';
+      photoPaint(f,j);
+    });
+  }
+  renderChips();updateSendState();
+}
+function pausePhotos(){
+  for(const f of state.pendingFiles){
+    const j=jobs.get(f);
+    if(j?.status==='ready')j.status='paused';
+  }
+  if($('chips'))updateSendState();
+}
+window.addEventListener('gate-suspend',pausePhotos);
+window.addEventListener('gate-resume',checkPhotos);
+document.addEventListener('visibilitychange',()=>document.hidden?pausePhotos():checkPhotos());
+window.addEventListener('pageshow',e=>{if(e.persisted)checkPhotos()});
+window.addEventListener('pagehide',e=>{
+  if(e.persisted)return;
+  for(const d of [...drafts.values(),state])for(const f of d.pendingFiles||d.files||[])forgetPhoto(f);
+});
 async function prepareFiles(files,peer,epoch){
-  // Native picker may return before Gate revalidates the foreground.
-  // Stage in memory only; submission still requires unlocked scope.
   if(checking||recording||!selected(peer,epoch)||!files.length)return;
   hideMenu();
   const next=state.pendingFiles.concat(files);
@@ -3822,70 +4072,16 @@ async function prepareFiles(files,peer,epoch){
     next.reduce((n,f)=>n+f.size,0)>52428800?'Files exceed 50 MiB total':
     !full&&$('input').value.trimStart().startsWith('/')?'Commands cannot include attachments':'';
   if(error){showSendError(error,true);return}
-  checking=true;updateSendState();renderChips();
-  let warning='';
-  try{
-    for(const f of files){
-      if(!selected(peer,epoch))return;
-      const b=new Uint8Array(await f.slice(0,16).arrayBuffer());
-      const sig=String.fromCharCode(...b);
-      const type=b[0]===255&&b[1]===216?'image/jpeg':sig.startsWith('\x89PNG')?'image/png':'';
-      if(type){
-        try{
-          cleanPhotos.set(f,await cleanPhoto(f.type===type?f:new File([f],f.name,{type}),f));
-        }catch{warning='Cannot clean this photo · JPEG/PNG up to 16 MP. Remove or choose originals.'}
-      }else if(f.type.startsWith('image/')||/\.(jpe?g|png|hei[cf]|avif|webp|gif|tiff?|bmp|dng|svg)$/i.test(f.name)||
-               /^(GIF8|RIFF|BM|II\*|MM\x00)|^....ftyp/s.test(sig)){
-        warning='Формат не поддерживает очистку. Уберите файл или выберите оригиналы.';
-      }else{
-        documents.add(f);originals.add(f);
-      }
-    }
-    if(!selected(peer,epoch))return;
-    if(next.every(f=>documents.has(f))){
-      const invalid=originalError(next);
-      if(invalid){showSendError(invalid,true);return}
-    }
-    state.pendingFiles=next;
-    const total=next.reduce((n,f)=>n+(cleanPhotos.get(f)?.size||f.size),0);
-    if(total>52428800)warning='Prepared photos exceed 50 MiB · remove files or choose originals.';
-    showSendError(warning,true);
-  }catch{if(selected(peer,epoch))showSendError('Could not read selection. Try again.',true)}
-  finally{if(selected(peer,epoch)){checking=false;renderChips();updateSendState()}}
+  state.pendingFiles=next;
+  for(const f of files)queuePhoto(f,peer);
+  showSendError('',true);renderChips();updateSendState();
+  await decoding;
 }
 function renderChips(){
-  const box=$('chips'),mode=$('batchMode');
-  mode.replaceChildren();
+  const box=$('chips'),left=box.scrollLeft;
   box.replaceChildren();
   box.style.display=state.pendingFiles.length?'flex':'none';
   const epoch=generation;
-  const files=state.pendingFiles;
-  if(files.length&&files.some(f=>!documents.has(f))){
-    const batch=document.createElement('div'),label=document.createElement('span'),button=document.createElement('button');
-    batch.className='batch';
-    const original=files.every(f=>originals.has(f));
-    const mixed=files.some(f=>documents.has(f));
-    const convertible=files.some(f=>cleanPhotos.has(f));
-    label.textContent=original?'Оригиналы с метаданными':
-      blockedBatch()?(mixed?'Уберите документ, отправьте фото и прикрепите документ отдельно.':'Уберите неподдерживаемые файлы или выберите оригиналы.'):'Фото без метаданных';
-    batch.append(label);
-    if(original?convertible:feature('files')){
-      button.type='button';button.id=original?'asPhoto':'asOriginal';button.disabled=checking;
-      button.textContent=original?'Как фото':'Оригиналы\nс метаданными';
-      button.onclick=()=>{
-        if(epoch!==generation||gateLocked()||checking||state.pendingFiles!==files)return;
-        const error=original?'':originalError(files);
-        if(error){showSendError(error,true);return}
-        for(const f of files){
-          if(!original)originals.add(f);
-          else if(!documents.has(f))originals.delete(f);
-        }
-        showSendError('');renderChips();updateSendState();
-      };
-      batch.append(button);
-    }
-    mode.append(batch);
-  }
   for(const [i,f] of state.pendingFiles.entries()){
     const chip=document.createElement('span');
     chip.className='chip';
@@ -3898,16 +4094,40 @@ function renderChips(){
       img.onerror=()=>{URL.revokeObjectURL(url);img.remove()};
       img.src=url;chip.prepend(img);
     }
-    const btn=chip.lastElementChild;
+    const btn=chip.lastElementChild,j=jobs.get(f);
+    if(j){
+      chip.dataset.photo=j.status;
+      if(j.status==='loading'||j.status==='verifying'||j.status==='paused'){
+        const ring=document.createElement('span');
+        ring.className='photo-progress';
+        ring.setAttribute('role','progressbar');
+        ring.setAttribute('aria-label',j.status==='loading'?'Загрузка фото':'Проверка фото');
+        if(j.status==='loading'){
+          ring.setAttribute('aria-valuenow',j.progress);
+          ring.style.setProperty('--sent',j.progress+'%');
+        }
+        chip.prepend(ring);
+      }else if(j.status==='failed'||j.status==='expired'){
+        const retry=document.createElement('button');
+        retry.type='button';retry.className='photo-retry';retry.textContent='Повторить';
+        retry.onclick=()=>{
+          if(selected(j.peer,epoch)&&!gateLocked()&&jobs.get(f)===j){
+            queuePhoto(f,j.peer,j.blob);renderChips();updateSendState();
+          }
+        };
+        chip.insertBefore(retry,btn);
+      }
+    }
     btn.disabled=checking;
     btn.onclick=()=>{
       if(generation!==epoch||checking||state.pendingFiles[i]!==f)return;
-      state.pendingFiles.splice(i,1);
+      forgetPhoto(f);state.pendingFiles.splice(i,1);
       renderChips();updateSendState();
-      showSendError(state.pendingFiles.length&&state.pendingFiles.every(item=>originals.has(item))?originalError(state.pendingFiles):'',true);
+      showSendError(batchError(state.pendingFiles),true);
     };
     box.append(chip);
   }
+  box.scrollLeft=left;
 }
 let downloadJob=null;
 function stopDownload(){
@@ -3975,6 +4195,7 @@ function makePicker(){
 $('attachBtn').onclick=()=>{
   hideMenu();
   window.gateHealth('picker','open',0);
+  $('input').blur();
   makePicker().click();
 };
 function photos(m){
@@ -4141,6 +4362,10 @@ function autosize() {
   const input = $('input');
   input.style.height = 'auto';
   input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  // Native caret reveal need not include the rounded bottom padding.
+  // Keep that padding only when typing at the end, never while editing above.
+  if(document.activeElement===input&&input.selectionStart===input.value.length)
+    input.scrollTop=input.scrollHeight;
 }
 
 async function loadVoiceHealth() {
@@ -4369,6 +4594,15 @@ function connectFleetEvents() {
 }
 
 // ── wiring ───────────────────────────────────────────────────────────────────
+const phoneLayout=matchMedia('(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse)');
+function placeSettings(){
+  const parent=phoneLayout.matches?$('searchRow'):document.querySelector('header.bar');
+  if(parent&&$('settingsOpen'))parent.append($('settingsOpen'));
+}
+placeSettings();
+phoneLayout.addEventListener('change',placeSettings);
+document.documentElement.classList.toggle('ios',/iPhone|iPad|iPod/.test(navigator.userAgent)||
+  navigator.standalone===true||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
 $('peerWarn').addEventListener('click', e => { e.stopPropagation(); $('warnList').classList.toggle('open'); });
 $('fleetDetails').ontoggle=renderRuntimeRows;
@@ -4593,12 +4827,12 @@ $('log').addEventListener('scroll', () => {
 $('input').addEventListener('input', () => {
   autosize(); updateSendState();pinTypedAlias();showCommands();
   if($('input').value.trim()==='/')loadCommands(state.selected);
-  if ($('sendError').dataset.validation==='yes') showSendError(invalidText($('input').value.trim()),true);
+  if ($('sendError').dataset.validation==='yes') showSendError(batchError(state.pendingFiles)||invalidText($('input').value.trim()),true);
 });
 $('input').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
   if(menuKey(e)){e.preventDefault();return}
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendCurrent(); }
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if(!e.repeat)sendCurrent(); }
 });
 $('input').addEventListener('paste',e=>{
   if(e.clipboardData?.files.length){e.preventDefault();addFiles(e.clipboardData.files)}
@@ -4611,6 +4845,29 @@ let dragDepth = 0;
 const chatEl = $('chat');
 const touchScreen = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
 const chatLog = $('log');
+// iOS can blur the textarea between pointerup and click. Do not move
+// a pressed control in that gap; only a real click may perform its action.
+const composerWrap=$('composerWrap');
+let releaseFocus;
+function releaseComposer(){
+  clearTimeout(releaseFocus);
+  composerWrap.classList.remove('hold-focus');
+}
+composerWrap.addEventListener('pointerdown',e=>{
+  releaseComposer();
+  if(document.activeElement===$('input')&&e.target.closest('button')){
+    composerWrap.classList.add('hold-focus');
+  }
+},true);
+composerWrap.addEventListener('mousedown',e=>{
+  if(touchScreen&&document.activeElement===$('input')&&e.target.closest('button'))e.preventDefault();
+},true);
+window.addEventListener('pointercancel',releaseComposer,true);
+window.addEventListener('pointerup',()=>{
+  if(composerWrap.classList.contains('hold-focus'))releaseFocus=setTimeout(releaseComposer,500);
+},true);
+window.addEventListener('click',releaseComposer);
+window.addEventListener('pagehide',releaseComposer);
 // Pin the pressed message control, not just the top row. Never synthesize
 // activation. Scrolling, cancellation or a peer change releases the pin.
 let press=null;

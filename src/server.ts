@@ -28,6 +28,7 @@ import {codexLimits} from './activity.ts'
 
 import { ownerFiles } from './ownerFiles.ts'
 import { ToolDetails } from './toolDetails.ts'
+import { PhotoStage } from './photoStage.ts'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { CHAT_ID, SendReceipts } from './sendReceipts.ts'
 import { noteFleetSnapshot } from './opencode.ts'
@@ -396,6 +397,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
     createHmac('sha256', aliasKey).update(JSON.stringify([peer, name, template])).digest('hex')
   const previews=previewService(env,opts.store,opts.sessionStarts)
   const details = new ToolDetails(env)
+  const photos = new PhotoStage()
   if(opts.activity)details.listen(mode=>{opts.activity!.primaryEnabled=mode.enabled})
   const receipts = new SendReceipts(env)
   const projected: IncidentIndex = new Map()
@@ -412,6 +414,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       const url = new URL(req.url)
       const path = url.pathname
       const method = req.method.toUpperCase()
+      if(path==='/api/photo-part'||path==='/api/photo-cancel'||path==='/api/photo-check')
+        return photos.part(req,path!=='/api/photo-part')
       // The owner gate is upstream of this loopback-only listener. Count even
       // if upload/body parsing, STT, validation or downstream delivery fails.
       if (method === 'POST' && (path === '/api/send' || path === '/api/voice/stt')) {
@@ -554,7 +558,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
-          chatPreviews: 1, toolDetails: 1, boundTts: 1, boundFiles: 1,
+          chatPreviews: 1, toolDetails: 1, boundTts: 1, boundFiles: 1, photoStage: 1,
           recoverPage: 40,
           messagePage: 40,
           turnPage: 12,
@@ -746,7 +750,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         let peer = ''
         let message = ''
         let topic: string | undefined
-        const files: File[] = []
+        let files: File[] = []
+        let stagedPhotos=false
         const contentType = req.headers.get('content-type') ?? ''
         if (contentType.startsWith('multipart/form-data')) {
           let form: FormData
@@ -761,6 +766,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           topic = topicRaw || undefined
           for (const entry of form.getAll('files')) {
             if (entry instanceof File && entry.size > 0) files.push(entry)
+          }
+          if(form.has('stagePeer')){
+            if(form.has('peer'))return json(400,{})
+            peer=String(form.get('stagePeer'))
+            stagedPhotos=true
           }
         } else {
           let body: Record<string, unknown>
@@ -808,6 +818,25 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         }
         if (files.length > ATTACHMENT_LIMIT) {
           return reject(`too many attachments (${files.length} > ${ATTACHMENT_LIMIT})`)
+        }
+        // Old direct tabs must not forward an image as a document. Gate
+        // submits its own processed multipart without browser headers.
+        if(req.headers.has('origin')||req.headers.has('sec-fetch-site')){
+          for(const file of files){
+            if(stagedPhotos&&file.name.startsWith('.stage-'))continue
+            const magic=Buffer.from(await file.slice(0,16).arrayBuffer()).toString('latin1')
+            if(file.type.startsWith('image/')||/\.(jpe?g|png|hei[cf]|avif|webp|gif|tiff?|bmp|dng|svg)$/i.test(file.name)||
+              /^(\xff\xd8|\x89PNG|GIF8|RIFF....WEBP|BM|II\*|MM\x00)|^....ftyp(hei.|mif1|avif)/s.test(magic))
+              return reject('Photo requires a new tab. Keep this draft and reselect the photo there.',422)
+          }
+        }
+        if(stagedPhotos){
+          const resolved=await photos.resolve(req,peer,files)
+          if(!resolved){
+            finish('rejected')
+            return json(410,{})
+          }
+          files=resolved
         }
         for (const file of files) {
           if (file.size > maxUploadBytes) {
@@ -1169,6 +1198,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   ingress.beat()
   const stop = server.stop.bind(server)
   server.stop = close => {
+    photos.stop()
     ingress.stop()
     return stop(close)
   }
