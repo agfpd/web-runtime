@@ -1081,7 +1081,7 @@ dialog:not(#settings,#movieViewer,#viewer,#draftPhoto,#edgeGuide) {width:min(360
 :is(#movieViewer,#draftPhoto,#viewer) .tools button {color:white;background:#34343a;font-weight:600;min-height:44px;margin:0}
 #movieViewer .tools {order:1}
 html.ios:not(.keyboard):not(.short) body:has(#composerWrap.returned-chat) #movieViewer {
-  padding-bottom:max(8px,calc(max(68px,var(--safe-b)) - var(--covered-b,0px)))
+  padding-bottom:max(8px,calc(max(58px,var(--safe-b)) - var(--covered-b,0px)))
 }
 .movieName,.movieTools {display:block;width:min(300px,68vw);max-width:100%;margin:auto}
 .movieName {padding:6px 0 2px;overflow-wrap:anywhere;font-size:14px}
@@ -1207,7 +1207,12 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   #directoryRow>*,#searchRow>* {pointer-events:auto}
   html:not(.short) body #sidebar:has(#fleetLoad[hidden]):not(:has(#pendingWarning:not([hidden]))) #peers {
     margin-top:calc(-1 * var(--directory-top));padding-top:var(--directory-top);
-    scroll-padding-top:var(--directory-top);mask-image:none
+    scroll-padding-top:var(--directory-top)
+  }
+  html:not(.short) body #sidebar:has(#fleetLoad[hidden]):not(:has(#pendingWarning:not([hidden]))) #peers,
+  html:not(.short) #log {
+    mask-image:linear-gradient(to bottom,rgba(0,0,0,.35),rgba(0,0,0,.82) 3px,#000 6px,
+      #000 calc(100% - 6px),rgba(0,0,0,.82) calc(100% - 3px),rgba(0,0,0,.35))
   }
   html:not(.short) #log {
     top:0;bottom:0;padding-block:calc(var(--head-h) + 6px) calc(var(--comp-h) + 10px);
@@ -1230,11 +1235,11 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   #composer #cmdBtn {background:#1267dc}
   #refreshSpinner,body:not(.chatting) #refreshSpinner {left:var(--rail);top:calc(var(--pan) + env(safe-area-inset-top,0px) + 16px);background:var(--bg);color:var(--label)}
   body.chatting #refreshSpinner {left:auto;right:calc(env(safe-area-inset-right,0px) + 18vw)}
-  /* iOS may keep the accessory bar while leaving visualViewport at full
-     height. Reserve it only during focus without a reported keyboard. */
+  /* The iOS accessory strip can overlay the last 48px, 10px above
+     the bottom. Cover that footprint, not a second safe-area inset. */
   html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus),.hold-focus,.returned-chat) {
     /* Do not pay twice for the part already outside the visual viewport. */
-    padding-bottom:max(6px,calc(max(68px,var(--safe-b)) - var(--covered-b,0px)))
+    padding-bottom:max(6px,calc(max(58px,var(--safe-b)) - var(--covered-b,0px)))
   }
   @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
     /* Some WebKit builds report neither preference. Do not gate the
@@ -1606,6 +1611,7 @@ const VIDEO_EXT = new Set(['mp4','webm','mov']);
 // Accept only enumerated phases/outcomes. Do not retain an error, request,
 // response, timestamp per action, identity, or free-form label.
 const healthRows=new Map();
+let lastLock=null;
 const healthPhases={
   picker:'Photo picker',visibility:'Page',connectivity:'Browser',lock:'Access paused',
   access:'Access check',receipt:'Delivery check',photo:'Photo send',file:'File send',text:'Message send',voice:'Voice upload / recognition'
@@ -1617,6 +1623,7 @@ const healthNames={
   suspended:'page suspended',renew:'session renewal'
 };
 function expireHealth(){
+  if(lastLock&&lastLock.until<=Date.now())lastLock=null;
   for(const [key,row] of healthRows)if(row.until<=Date.now())healthRows.delete(key);
 }
 function healthLabel(result){
@@ -1629,9 +1636,19 @@ function healthLabel(result){
 function renderHealth(){
   const list=$('healthRows');
   if(!list)return;
-  list.textContent=Array.from(healthRows.values(),row=>
-    row.name+' × '+row.count+(row.max?' · max '+row.max+' ms':'')).join('\n') || 'No recent checks';
+  const lines=Array.from(healthRows.values(),row=>
+    row.name+' × '+row.count+(row.max?' · max '+row.max+' ms':''));
+  if(lastLock)lines.unshift(lastLock.text);
+  list.textContent=lines.join('\n') || 'No recent checks';
 }
+// No identifiers, payloads, storage or network reporting. Duration counts
+// only visible waiting, not the time spent outside the application.
+window.gateLastLock=function(code,ms){
+  const label=healthLabel(code);
+  if(window.gateReady!==true||!label||!Number.isFinite(ms)||ms<0)return;
+  lastLock={text:'Last access pause · '+label+' · visible '+Math.round(ms)+' ms',until:Date.now()+180000};
+  if($('healthDialog')?.open)renderHealth();
+};
 window.gateHealth=function(phase,result,ms){
   if((window.gateReady!==true&&!full) || typeof phase!=='string' || !Object.hasOwn(healthPhases,phase) ||
      !Number.isFinite(ms) || ms<0 || !$('healthDialog'))return;
@@ -1656,7 +1673,7 @@ $('healthBtn').onclick=()=>{
 $('healthClose').onclick=()=>$('healthDialog').close();
 $('healthDialog').onclose=()=>{if($('healthRows'))$('healthRows').textContent=''};
 setInterval(()=>{
-  if(!healthRows.size)return;
+  if(!healthRows.size&&!lastLock)return;
   expireHealth();
   if($('healthDialog')?.open)renderHealth();
 },15000);
@@ -5988,10 +6005,27 @@ const composerWrap=$('composerWrap');
 // In standalone iOS the accessory bar can survive the OS transition,
 // even after Gate blurs the field, with no visualViewport change.
 // Reserve once per open chat, not on authentication/network retries.
+let accessoryRisk=false;
+document.addEventListener('focusin',e=>{
+  if(e.target.matches('textarea,input:not([type=file]),[contenteditable=true]'))accessoryRisk=true;
+},true);
 function reserveAccessory(){
-  if(state.selected&&installedApp()&&document.documentElement.classList.contains('ios'))
+  if(accessoryRisk&&state.selected&&installedApp()&&document.documentElement.classList.contains('ios'))
     composerWrap.classList.add('returned-chat');
 }
+// A completed touch in the middle of the strip reached the feed, not
+// the OS. Do not move a button under an ongoing tap or infer from time.
+chatLog.addEventListener('click',e=>{
+  if(!e.isTrusted||!e.detail||!composerWrap.classList.contains('returned-chat')||
+     document.hidden||gateLocked()||document.activeElement===$('input')||
+     e.target.closest('button,a,input,textarea,video,audio,[role=button]'))return;
+  const vv=window.visualViewport;
+  if(!vv||vv.scale!==1||vv.offsetTop||Math.abs(vv.height-document.documentElement.clientHeight)>1)return;
+  const fromBottom=vv.height-e.clientY;
+  if(e.clientX<vv.width*.22||e.clientX>vv.width*.78||fromBottom<26||fromBottom>48)return;
+  accessoryRisk=false;
+  composerWrap.classList.remove('returned-chat');
+});
 window.addEventListener('pagehide',reserveAccessory);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)reserveAccessory()});
 let releaseFocus;
