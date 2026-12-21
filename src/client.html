@@ -120,7 +120,6 @@
   html.keyboard body { --safe-b: 0px; }
   html.keyboard header { padding-top: calc(3px + env(safe-area-inset-top, 0px)); }
   #fleetLoad { padding: 10px; text-align: center; color: var(--secondary-label); }
-  #fleetLoad button { padding: 8px; border-radius: 10px; border: none; color: var(--tint); background: var(--chip-bg); }
   #sidebar { padding-bottom: var(--safe-b); }
   #approvals { max-height: min(32vh, 340px); overflow: auto; }
   .apv, .inmeta, .inbody, .sysnote, .ntc, #sendError, .turn { overflow-wrap: anywhere; }
@@ -263,7 +262,7 @@
      flex-shrink:1 — при переполнении они СЖИМАЮТСЯ вместо прокрутки, ранние
      сообщения схлопываются и до них не долистать. Дети потока не сжимаются. */
   #log > * { flex-shrink: 0; }
-  #older, #retryHistory { align-self: center; background: var(--chip-bg); color: var(--tint); border: none; border-radius: 12px; padding: 5px 14px; cursor: pointer; font-size: 13px; min-height: 32px; }
+  #older { align-self: center; background: var(--chip-bg); color: var(--tint); border: none; border-radius: 12px; padding: 5px 14px; cursor: pointer; font-size: 13px; min-height: 32px; }
   #older { display: none; }
   .msg { max-width: 72ch; width: fit-content; padding: 8px 12px; border-radius: 16px; word-break: break-word; }
   /* rich-рендер тел (markdown), санитизированный — см. renderMarkdown */
@@ -1110,7 +1109,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 #log pre.io {font-size:12px;line-height:17px}
 #log .script-toggle {min-height:var(--tap);font-size:13px;padding-inline:0 8px;text-align:left}
 #log .turn .thead .tinfo {min-width:0;overflow-wrap:anywhere}
-#older,#retryHistory,#retryActions {min-height:var(--tap)}
+#older {min-height:var(--tap)}
 @media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
   #peerPill {grid-template-columns:minmax(0,1fr) min(45vw,178px) minmax(0,1fr)}
   #chatPeer {line-height:20px}
@@ -1259,26 +1258,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
       body #composer #cmdBtn,body #composer #sendBtn.ready:not(:disabled) {
         color:white;--tint-glass:#0051b4;--wash:rgba(0,81,180,.76)
       }
-      /* Feather just the two ends, including the gaps between controls.
-         Separate siblings so the controls themselves stay sharp. */
-      html:not(.short) #chat::before,html:not(.short) #chat::after {
-        content:'';position:absolute;inset-inline:0;pointer-events:none;z-index:1;
-        -webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);
-        /* Same conservative fallback as diffuseCapsules: on renderers
-           without the preference query, glyphs can stay razor sharp. */
-        background:color-mix(in srgb,var(--bg) 89%,transparent);
-        mask-image:linear-gradient(var(--toward),black,rgba(0,0,0,.96) calc(100% - 32px),
-          rgba(0,0,0,.8) calc(100% - 22px),rgba(0,0,0,.25) calc(100% - 10px),transparent)
-      }
-      @media (prefers-reduced-transparency:no-preference) {
-        html:not(.short) #chat::before,html:not(.short) #chat::after {
-          background:color-mix(in srgb,var(--bg) 51%,transparent)
-        }
-      }
-      #chat::before {top:0;height:calc(var(--head-h) + 6px);--toward:to bottom}
-      #chat::after {bottom:0;height:calc(var(--comp-h) + 8px);--toward:to top}
       @media (prefers-reduced-transparency:reduce),(prefers-contrast:more) {
-        html:not(.short) #chat::before,html:not(.short) #chat::after {content:none}
         body :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits:not(:empty),#latest,#inputLens,#composer :is(button,#cmdBtn)) {
           background:var(--tint-glass);-webkit-backdrop-filter:none;backdrop-filter:none
         }
@@ -1466,7 +1446,16 @@ const state = {
   peers: [],                    // fleet snapshot rows
   messages: [],                 // ConsoleMessage[] sorted by id
   msgIds: new Set(),
-  previews:new Map(),refreshChat:on=>refreshing('chat',on),
+  previews:new Map(),refreshChat:on=>{
+    const failed=state.historyLoadError[state.selected];
+    refreshing('chat',on||failed);
+    if(on)return;
+    if(!failed)return recovered('history');
+    retryRead('history',()=>{
+      const peer=state.selected;
+      if(peer&&state.historyLoadError[peer])loadPeerHistory(peer);
+    });
+  },
   selected: null,               // personality
   unread: Object.create(null),
   filter: '',
@@ -1724,6 +1713,7 @@ async function loadMeta(body,valid) {
     $('dropOverlay').textContent='drop photos to attach';
   }
   document.body.dataset.access=full?'console':'gate';
+  placeSpinner();
   return true;
 }
 
@@ -1747,26 +1737,50 @@ function refreshing(key,on){
     },350);
   }
 }
-window.addEventListener('offline',()=>refreshing('network',true));
-window.addEventListener('online',()=>refreshing('network',false));
+// One pending timer per read channel. Only failed GETs and closed
+// EventSources participate; never replay sends or compete with CONNECTING.
+const retries=new Map();
+function recovered(key){
+  clearTimeout(retries.get(key)?.timer);
+  retries.delete(key);
+}
+function retryRead(key,read){
+  const slot=retries.get(key)||{delay:1500};
+  slot.read=read;
+  if(slot.timer)return;
+  retries.set(key,slot);
+  slot.timer=setTimeout(()=>{
+    slot.timer=null;
+    if(!document.hidden&&!gateLocked())slot.read();
+    else retryRead(key,slot.read);
+  },slot.delay);
+  slot.delay=Math.min(15000,slot.delay*2);
+}
+function watchSource(key,es,current,reopen){
+  es.addEventListener('open',()=>{if(current())recovered(key)});
+  es.addEventListener('error',()=>{
+    if(current()&&es.readyState===EventSource.CLOSED)
+      retryRead(key,()=>{if(current())reopen()});
+  });
+}
 async function loadSnapshot() {
-  if(!receiptScope)return;
+  if(!receiptScope||gateLocked()||document.hidden)return;
   if(!state.peers.length)refreshing('fleet',true);
   const generation = ++snapshotGeneration;
   const banner = $('fleetLoad');
   const { status, body } = await fetchJson('/api/fleet/snapshot');
   if (generation !== snapshotGeneration) return;
-  refreshing('fleet',false);
   if (status !== 200 || !body || !Array.isArray(body.peers)) {
     if(gateLocked())return;
-    banner.hidden = false;
+    refreshing('fleet',true);
     clearLimits();
-    banner.innerHTML = '<button type="button">Fleet unavailable · retry</button>';
-    banner.firstChild.onclick = () => { banner.hidden = true; loadSnapshot(); };
     resetPanel();
     $('daemonLabel').textContent = 'daemon unreachable';
+    retryRead('snapshot',loadSnapshot);
     return;
   }
+  recovered('snapshot');
+  refreshing('fleet',false);
   banner.hidden = body.peers.length > 0;
   banner.textContent = banner.hidden ? '' : 'No peers';
   state.peers = body.peers.filter(p=>p && typeof p.personality==='string' && p.personality && (full || (!isSystemPeer(p) && !isHumanPeer(p))));
@@ -2825,20 +2839,16 @@ const paintedRows = new WeakMap();
 function renderLog(keepScroll) {
   const same=chatLog.dataset.peer===state.selected;
   if(same)syncReading();
-  else {chatLog.dataset.peer=state.selected||'';readingAnchor=null;followTail=true;$('latest').hidden=true}
+  else {refreshing('catchup',false);chatLog.dataset.peer=state.selected||'';readingAnchor=null;followTail=true;$('latest').hidden=true}
   const log = $('log');
   const sel = state.selected;
-  refreshing('chat',!!sel&&!!state.historyLoading[sel]&&!state.historyLoadError[sel]);
+  refreshing('chat',!!sel&&(state.historyLoading[sel]||state.historyLoadError[sel]));
   if (!sel) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
   // Пока границы сессии не знаем — не рисуем ничего: иначе на миг протекло бы
   // раннее из общего префетча (ровно та утечка, что чиним). Запрос локальный, мс.
   if (!state.historyLoaded[sel]) {
-    log.innerHTML = state.historyLoadError[sel]
-      ? '<button id="retryHistory">could not load history · retry</button>'
-      : '';
+    log.innerHTML = '';
     log.insertAdjacentHTML('beforeend',state.pending.filter(p=>p.peer===sel).map(renderPending).join(''));
-    const retry = document.getElementById('retryHistory');
-    if (retry) retry.addEventListener('click', () => { loadPeerHistory(sel); renderLog(true); });
     return;
   }
   // Границу вида применяет САМ вид — ко всему, что лежит в state.messages, откуда
@@ -2849,8 +2859,7 @@ function renderLog(keepScroll) {
   const hiddenByCutoff = all.length - rows.length;
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
-  const older = state.historyLoading[sel]?'':
-    state.historyLoadError[sel]?'<button id="retryActions">Actions unavailable · retry</button>': ((!state.showAll[sel] && hiddenByCutoff > 0) || hasOlderHistory(sel))
+  const older = state.historyLoading[sel]||state.historyLoadError[sel]?'': ((!state.showAll[sel] && hiddenByCutoff > 0) || hasOlderHistory(sel))
     ? '<button id="older">' + (state.historyError[sel] ? 'could not load earlier history · retry' : 'show earlier') + '</button>' : '';
   // Лента = сообщения И блоки ходов в одной хронологии (правка владельца п.4):
   // ход стоит на СВОЁМ месте — сразу за сообщением, на которое отвечает (afterId),
@@ -2912,7 +2921,7 @@ function renderLog(keepScroll) {
     const id=Number(row.dataset.row);
     if(!paintedRows.has(row) && msgHtml.has(id))paintedRows.set(row,msgHtml.get(id));
   }
-  document.getElementById('retryActions')?.addEventListener('click',()=>{loadPeerHistory(sel);renderLog(true)});
+
   if(state.recovery.get(sel)?.failed){
     const retry=document.createElement('button');
     retry.textContent='Recent messages unavailable · retry';
@@ -3086,7 +3095,7 @@ function selectPeer(name,restoring=false) {
   renderPeers(); renderChatHeader(); renderLog();
   const saved = drafts.get(name);
   if (saved?.tail === false) { followTail = false; readingAnchor=saved.anchor; $('log').scrollTop = saved.top; preserveReading(); }
-  if (!state.historyLoaded[name]) loadPeerHistory(name);
+  if (!state.historyLoaded[name]||state.historyLoadError[name]) loadPeerHistory(name);
   else recoverChat(name);
   makePicker();loadCommands(name);
   connectActivity(name);
@@ -3265,6 +3274,8 @@ function connectActivity(peer) {
   // Прежний pop терял ранние шаги, когда кольцо было усечено потолком.
   act.es = new EventSource('/api/activity?peer=' + encodeURIComponent(peer));
   act.esPeer = peer;
+  const source=act.es;
+  watchSource('activity',source,()=>act.es===source,()=>connectActivity(peer));
   act.lastEventAt = Date.now();
   act.es.addEventListener('hb', () => { act.lastEventAt = Date.now(); });
   act.es.addEventListener('activity', ev => {
@@ -3843,6 +3854,7 @@ function connectActivitySummary() {
   summaryStream?.close();
   resetPanel();
   const es = summaryStream = new EventSource('/api/activity/summary');
+  watchSource('summary',es,()=>summaryStream===es,connectActivitySummary);
   if(state.meta?.toolDetails){
     es.addEventListener('detail-mode',ev=>{
       if(es!==summaryStream||!modeVisible())return;
@@ -5038,6 +5050,11 @@ async function recoverChat(peer){
     for(let page=0;page<125;page++){
       const result=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&after='+cursor.id+'&limit=40',{cache:'no-store'});
       if(!valid())return;
+      if(!result.status||result.status===408||result.status===429||result.status>=500){
+        refreshing('catchup',true);
+        retryRead('catchup',()=>{if(state.selected===peer)recoverChat(peer)});
+        return;
+      }
       const rows=result.body?.messages, more=result.body?.hasMore;
       let last=cursor.id;
       if(result.status!==200 || typeof more!=='boolean' || !Array.isArray(rows) || rows.length>40)break;
@@ -5050,13 +5067,20 @@ async function recoverChat(peer){
       const added=mergeMessages(rows);
 
       cursor.id=next;
-      if(!more)cursor.epoch=epoch;
+      if(!more){
+        cursor.epoch=epoch;
+        recovered('catchup');
+        refreshing('catchup',false);
+      }
       if(added || cursor.failed){cursor.failed=false;renderLog(true)}
       if(!more)return;
     }
   }catch{}
   finally{if(cursor.busy===epoch)delete cursor.busy}
-  if(valid()){cursor.failed=true;renderLog(true)}
+  if(valid()){
+    refreshing('catchup',false);
+    cursor.failed=true;renderLog(true);
+  }
 }
 let esStream = null;
 let lastStreamEventAt = 0;
@@ -5067,6 +5091,7 @@ function connectStream() {
   refreshing('dotStream',true);
   const es = new EventSource('/api/stream' + after);
   esStream = es;
+  watchSource('messages',es,()=>esStream===es,connectStream);
   lastStreamEventAt = Date.now();
   es.onopen = () => {
     if(es!==esStream || gateLocked())return;
@@ -5118,6 +5143,7 @@ function connectFleetEvents() {
   fleetStream?.close();
   refreshing('dotFleet',true);
   const es = fleetStream = new EventSource('/api/fleet/events');
+  watchSource('events',es,()=>fleetStream===es,connectFleetEvents);
   es.onopen = () => { if(es!==fleetStream)return;setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
   es.onerror = () => {if(es===fleetStream)setLink('dotFleet','linkFleet','fleet events','off')};
   es.onmessage = () => scheduleSnapshotRefetch();
@@ -5217,7 +5243,7 @@ diffuseCapsules();
 function placeSpinner(){
   const spinner=$('refreshSpinner');
   if(!spinner)return;
-  if(phoneLayout.matches&&!document.body.classList.contains('chatting'))$('filterWrap')?.append(spinner);
+  if(document.body.dataset.access&&phoneLayout.matches&&!document.body.classList.contains('chatting'))$('filterWrap')?.append(spinner);
   else document.body.prepend(spinner);
 }
 function placeSettings(){
@@ -6344,42 +6370,45 @@ applyTheme(currentTheme());
 
 // Only bootstrap reads may repeat. No stream, peer data or send until a
 // fresh profile agrees with the session verified by the access overlay.
-let bootJob=null, pendingResume=false, resumeUsed=false;
+let bootJob=null, pendingResume=false;
 function cold(){return document.getElementById('accessStatus')&&!document.body.dataset.access}
 function bootResume(){
   if(!cold()||gateLocked())return;
   if(bootJob){pendingResume=true;return}
-  if(!resumeUsed){resumeUsed=true;void bootstrap()}
+  if(!retries.has('profile'))void bootstrap()
 }
 window.addEventListener('gate-suspend',()=>{
   if(!cold())return;
+  recovered('profile');
   pendingResume=false;
   bootJob?.abort();
 });
 window.addEventListener('gate-resume',bootResume);
 async function bootstrap(){
   if(!cold()||bootJob||gateLocked())return;
+  if(document.hidden)return retryRead('profile',bootstrap);
   const job=bootJob=new AbortController();
   const banner=$('accessStatus');
   const valid=()=>!job.signal.aborted&&cold()&&!gateLocked();
   refreshing('profile',true);
   banner.replaceChildren();
-  let signIn=false;
+  let signIn=false,temporary=false;
   try{
     for(let round=0;round<2;round++){
       const ctl=new AbortController(), abort=()=>ctl.abort();
       const timer=setTimeout(()=>ctl.abort(new DOMException('Deadline','TimeoutError')),round?7500:4500);
       job.signal.addEventListener('abort',abort,{once:true});
-      let res,body;
+      let res,body,interrupted=false;
       try{
         res=await fetch('/api/meta',{cache:'no-store',redirect:'error',signal:ctl.signal});
         if(res.status===200)body=await res.json();
       }catch(e){
+        interrupted=true;
         window.gateHealth?.('access',transportFailure(e,ctl.signal),0);
       }finally{clearTimeout(timer);job.signal.removeEventListener('abort',abort)}
       if(!valid())return;
+      temporary=interrupted||!res||res.status===408||res.status===429||res.status>=500;
       if(body){
-
         if(!await loadMeta(body,valid))break;
         scheduleViewport();
         loadSnapshot();
@@ -6399,14 +6428,19 @@ async function bootstrap(){
     }
   }catch{window.gateHealth?.('access','invalid',0)}
   finally{
-    refreshing('profile',false);
     bootJob=null;
-    if(cold()&&!gateLocked()){
-      const retry=document.createElement('button');
-      retry.textContent='Try again';
-      retry.onclick=()=>{resumeUsed=false;void bootstrap()};
-      banner.replaceChildren(signIn?'Sign in again. ':'Cannot open the console. ',retry);
-      if(pendingResume&&!resumeUsed)queueMicrotask(bootResume);
+    if(cold()&&!gateLocked()&&(temporary||job.signal.aborted)){
+      if(pendingResume&&job.signal.aborted)queueMicrotask(bootResume);
+      else retryRead('profile',bootstrap);
+    }else{
+      recovered('profile');
+      refreshing('profile',false);
+      if(cold()&&!gateLocked()){
+        const retry=document.createElement('button');
+        retry.textContent='Try again';
+        retry.onclick=()=>void bootstrap();
+        banner.replaceChildren(signIn?'Sign in again. ':'Cannot open the console. ',retry);
+      }
     }
     pendingResume=false;
   }
