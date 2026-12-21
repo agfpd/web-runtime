@@ -117,7 +117,7 @@ function client(fetchJson: (url: string) => Promise<any>) {
     selected: 'boris', messages: [], msgIds: new Set(), lastMsgId: 0, turns: {},
     noOlder: {}, noOlderTurns: {}, olderBefore: {}, olderTurnsBefore: {},
     olderTurnsBeforeId: {}, loadingOlder: {}, historyError: {}, showAll: {},
-    historyLoaded: {}, historyLoading: {}, historyLoadError: {}, sessionStarts: {}, cutoff: {},
+    localScopes: new Map(), historyLoaded: {}, historyLoading: {}, historyLoadError: {}, sessionStarts: {}, cutoff: {},
   } as any
   const log = { scrollHeight: 100, scrollTop: 20 }
   const renderPeers: string[] = []
@@ -129,6 +129,35 @@ function client(fetchJson: (url: string) => Promise<any>) {
 }
 
 describe('client history pagination', () => {
+  test('only scoped history with a consistent server boundary qualifies for local switching', async () => {
+    const messages = [{ id: 7, peer: 'boris' }]
+    let page: object = { messages }
+    const c = client(async url => ({ status: 200, body: url.startsWith('/api/turns') ? { turns: [] } : page }))
+    c.state.meta = { sessionFamily: 'test-family' }
+    await c.loadRecent()
+    expect(c.state.messages).toHaveLength(1)
+    expect(c.state.localScopes.size).toBe(0)
+    for (const invalid of [
+      { messages },
+      { messages, sessionStarts: [3, 2] },
+      { messages, sessionStarts: [3, 2], cutoff: 3 },
+      { messages: [{ id: 8, peer: 'other' }], sessionStarts: [] },
+    ]) {
+      page = invalid
+      await c.loadPeerHistory('boris')
+      expect(c.state.historyLoadError.boris).toBe(true)
+      expect(c.state.localScopes.size).toBe(0)
+      expect(c.state.messages).toHaveLength(1)
+    }
+    page = { messages, sessionStarts: [3, 2], cutoff: 2 }
+    await c.loadPeerHistory('boris')
+    expect(c.state.localScopes.get('boris')).toBe('test-family')
+    expect(c.state.historyLoaded.boris).toBe(true)
+    expect(c.state.cutoff.boris).toBe(2)
+    page = { messages: [], sessionStarts: [] }
+    await c.loadPeerHistory('other')
+    expect(c.state.localScopes.get('other')).toBe('test-family')
+  })
   test('turn requests carry the timestamp tie-breaker from the previous page', async () => {
     const urls: string[] = []
     const c = client(async url => {

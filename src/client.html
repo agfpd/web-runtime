@@ -296,6 +296,12 @@
   .msg.out { align-self: flex-end; background: var(--out-bubble); color: var(--out-bubble-text); border-bottom-right-radius: 5px; }
   body.local-view :is(button,a,[role=button],summary,.peer,.thead,.thdr,video,audio) {pointer-events:none}
   body.local-view.local-chat-only #sidebar {display:none}
+  body.local-view.local-sessions :is(#back,#peers .peer[data-offline=ready]) {pointer-events:auto}
+  #peers .peer[data-offline=missing] .preview {display:none}
+  #peers .peer[data-offline=missing] .lines::after {
+    content:"Нет истории офлайн";display:block;font-size:13px;line-height:18px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--label)
+  }
   body.local-view #sendBtn {opacity:.5}
   .msg.optimistic {position:relative}
   .msg.optimistic .cancel-upload {position:absolute;right:4px;top:4px;z-index:1;
@@ -1539,7 +1545,7 @@ const state = {
   pendingFiles: [],             // File[] queued in the composer
   commands: { control: [], aliases: [] }, // for the selected peer
   historyLoaded: Object.create(null),     // peer -> true once fetched
-  streamEpoch:0, recovery:new Map(),
+  streamEpoch:0, recovery:new Map(), localScopes:new Map(),
   historyLoading: Object.create(null),
   historyLoadError: Object.create(null),
   noOlder: Object.create(null),           // peer -> true when history exhausted
@@ -1728,7 +1734,10 @@ function transportFailure(e,signal){
   return 'network';
 }
 
+let readGeneration=0;
+window.addEventListener('gate-suspend',()=>readGeneration++);
 async function fetchJson(path, opts) {
+  const startedIn=readGeneration;
   const phase=window.gateReady!==true?null:path==='/api/upload-commit'?(opts.headers['X-Upload-Kind']==='file'?'file':'photo'):path==='/api/send-files'?'file':path==='/api/send'?(opts?.body instanceof FormData?'photo':'text'):
     path==='/api/voice/stt'?'voice':path.startsWith('/api/send-status?')?'receipt':null;
   const start=performance.now();
@@ -1746,7 +1755,7 @@ async function fetchJson(path, opts) {
     if (!read) throw e;
     return { status: 0, body: { error: 'connection unavailable' } };
   } finally { clearTimeout(timer); }
-  if(read&&gateLocked())return {status:0,body:{}};
+  if(read&&(gateLocked()||startedIn!==readGeneration))return {status:0,body:{}};
   if(phase)window.gateHealth(phase,res.status,performance.now()-start);
   let body = null;
   try {
@@ -2218,7 +2227,7 @@ function renderPeers() {
       const down=rowPress;
       const blocked=e.detail&&down&&(down.row!==el||down.cancel||movedRow(e,down));
       finishRow();
-      if(blocked||!el.isConnected||gateLocked())return;
+      if(blocked||!el.isConnected||navigationLocked())return;
       if(e.detail&&e.clientY>0){
         const filter=$('filterWrap').getBoundingClientRect(),legend=$('legend').getBoundingClientRect();
         const [upper,lower]=phoneLayout.matches?[legend,filter]:[filter,legend];
@@ -2296,6 +2305,18 @@ async function loadPeerHistory(peer) {
   const actions=loadPeerTurns(peer).catch(()=>false);
   const {status,body}=await messages;
   if (status !== 200 || !Array.isArray(body.messages)) {await actions;throw new Error('history unavailable')}
+  // Only a scoped reply proves a boundary. Gate omits null cutoff for
+  // peers with no starts. Neither the global replay nor previews qualify.
+  if(state.meta?.sessionFamily){
+    const starts=body.sessionStarts;
+    if(!Array.isArray(starts)||!starts.every(Number.isFinite)||
+       !(starts.length?body.cutoff===starts.at(-1):body.cutoff==null)||
+       !body.messages.every(m=>m?.peer===peer&&Number.isSafeInteger(m.id))){
+      await actions;
+      throw new Error('invalid history scope');
+    }
+    state.localScopes.set(peer,state.meta.sessionFamily);
+  }
   state.sessionStarts[peer] = Array.isArray(body.sessionStarts) ? body.sessionStarts : [];
   // Граница вида — сервер посчитал её по транскриптам агента. renderLog применяет
   // её САМ ко всему state.messages: сообщения попадают туда не только отсюда, но и
@@ -3240,7 +3261,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)clearLimits
 setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
 
 function selectPeer(name,restoring=false) {
-  if (localOnly()||!allowed(name)) return;
+  if(!allowed(name)||navigationLocked()||(localOnly()&&!cachedPeer(name)))return;
   if(name!==state.selected){
     endMobileEditing();
     composerWrap.classList.remove('returned-chat');
@@ -3249,7 +3270,7 @@ function selectPeer(name,restoring=false) {
   resetComposer();
   rememberComposer();
   state.selected = name; $('input').dataset.recipient = name;
-  loadLimits();
+  if(localOnly())clearLimits();else loadLimits();
   delete state.unread[name];
   document.body.classList.add('chatting');
   placeSpinner();
@@ -3257,6 +3278,10 @@ function selectPeer(name,restoring=false) {
   renderPeers(); renderChatHeader(); renderLog();
   const saved = drafts.get(name);
   if (saved?.tail === false) { followTail = false; readingAnchor=saved.anchor; $('log').scrollTop = saved.top; preserveReading(); }
+  if(localOnly()){
+    isolateSurface();updateSendState();scheduleViewport();
+    return;
+  }
   if (!state.historyLoaded[name]||state.historyLoadError[name]) loadPeerHistory(name);
   else recoverChat(name);
   makePicker();loadCommands(name);
@@ -5158,7 +5183,7 @@ function album(images,size){
   const paired=[0,4,2][images.length%3];
   return '<div class="album">'+images.map(({idx,name,src,local},i)=>
     '<button type="button" class="open-photo'+(i<paired?' pair':'')+'" data-index="'+idx+'"'+(local?' disabled':'')+'>'+
-    '<img class="photo" '+(size?'style="aspect-ratio:'+size.w+'/'+size.h+'" ':'')+(local?'':'src="'+esc(src)+'" ')+'alt="'+esc(name)+'" referrerpolicy="no-referrer" loading="lazy"></button>'
+    '<img class="photo" '+(size?'style="aspect-ratio:'+size.w+'/'+size.h+'" ':'')+(local||localOnly()?'':'src="'+esc(src)+'" ')+'alt="'+esc(name)+'" referrerpolicy="no-referrer" loading="lazy"></button>'
   ).join('')+'</div>';
 }
 $('log').addEventListener('error',e=>{
@@ -6127,8 +6152,8 @@ function restoreScreen(next){
     if(d===$('confirmControl'))confirmation=null;
     d.close();
   }
-  if(gateLocked())return;
-  const peer=screen.peer&&allowed(screen.peer)?screen.peer:null;
+  if(navigationLocked())return;
+  const peer=screen.peer&&allowed(screen.peer)&&(!localOnly()||cachedPeer(screen.peer))?screen.peer:null;
   if(peer!==state.selected){
     if(peer)selectPeer(peer,true);
     else leaveChat();
@@ -6138,7 +6163,7 @@ function restoreScreen(next){
     $('peers').scrollTop=screen.list;
   }
   // Forward must never resurrect an old approval, photo or confirmation.
-  if(screen.dialog===$('settings')&&!screen.dialog.open)screen.dialog.showModal();
+  if(!gateLocked()&&screen.dialog===$('settings')&&!screen.dialog.open)screen.dialog.showModal();
 }
 function previousScreen(){
   if(goingBack||!level)return;
@@ -6167,7 +6192,7 @@ if(navigator.standalone||matchMedia('(display-mode: standalone)').matches){
   window.addEventListener('touchstart',e=>{
     edge=null;
     const t=e.touches[0];
-    if(!level||goingBack||gateLocked()||e.touches.length!==1||t.clientX>22||
+    if(!level||goingBack||navigationLocked()||e.touches.length!==1||t.clientX>22||
        (visualViewport&&visualViewport.scale!==1)||
        e.target.closest('input,textarea,select,audio,video,pre,[contenteditable]'))return;
     edge={x:t.clientX,y:t.clientY,id:t.identifier,level};
@@ -6185,7 +6210,7 @@ if(navigator.standalone||matchMedia('(display-mode: standalone)').matches){
   window.addEventListener('touchend',e=>{
     const swipe=edge,t=e.changedTouches[0];
     edge=null;
-    if(!swipe?.horizontal||swipe.level!==level||gateLocked()||e.touches.length||
+    if(!swipe?.horizontal||swipe.level!==level||navigationLocked()||e.touches.length||
        t.identifier!==swipe.id||t.clientX-swipe.x<Math.max(64,innerWidth*.17)||
        Math.abs(t.clientY-swipe.y)*2>t.clientX-swipe.x)return;
     if(e.cancelable)e.preventDefault();
@@ -6531,7 +6556,12 @@ function preserveReading(){
     const node=chatLog.querySelector('[data-'+field+'="'+CSS.escape(id)+'"]');
     // WebKit truncates fractional assignments. Repeated restore/patch
     // cycles otherwise drift up a pixel on every negative fractional delta.
-    if(node)chatLog.scrollTop+=Math.round(node.getBoundingClientRect().top-chatLog.getBoundingClientRect().top-offset);
+    if(node){
+      const delta=node.getBoundingClientRect().top-chatLog.getBoundingClientRect().top-offset;
+      // Round both directions symmetrically: Math.round(-0.5) is zero,
+      // otherwise each narrow/wide round trip can add a pixel in WebKit.
+      chatLog.scrollTop+=Math.sign(delta)*Math.round(Math.abs(delta));
+    }
   }
   notePosition();
 }
@@ -7330,6 +7360,19 @@ setInterval(() => { if (!document.hidden) { loadApprovals(); loadNotices(); } },
 // An installation-specific gate may keep only the currently rendered surface.
 // This capability grants no network access. Local mode is never inferred by Web.
 function localOnly(){return window.gateReady===true&&window.gateLocal===true}
+function localSessions(){
+  return localOnly()&&window.gateSessions===true&&receiptScope&&
+    receiptScope===state.meta?.sessionFamily&&!document.hidden;
+}
+function navigationLocked(){
+  return gateLocked()&&(!localSessions()||protectedView());
+}
+function cachedPeer(peer){
+  return state.historyLoaded[peer]===true && state.localScopes.get(peer)===receiptScope;
+}
+function localRoute(el){
+  return el.id==='back'||(el.matches('#peers .peer')&&el.dataset.offline==='ready');
+}
 function protectedView(){
   return window.gateReady===true&&(document.body.inert||document.body.style.visibility==='hidden');
 }
@@ -7343,7 +7386,15 @@ window.addEventListener('gate-suspend',()=>{
 });
 function isolateSurface(){
   if(!localOnly())return;
+  if(localSessions()){
+    for(const row of $('peers').querySelectorAll('.peer')){
+      const ready=cachedPeer(row.dataset.peer);
+      row.dataset.offline=ready?'ready':'missing';
+      if(!ready)row.setAttribute('aria-disabled','true');
+    }
+  }
   for(const el of document.querySelectorAll(frozenTargets)){
+    if(localSessions()&&localRoute(el))continue;
     if(el.id==='input'||el.inert||el.contains($('input')))continue;
     el.inert=true;el.dataset.localInert='';
   }
@@ -7357,6 +7408,10 @@ function isolateSurface(){
 const isolation=new MutationObserver(isolateSurface);
 function blockLocal(e){
   if(!localOnly())return;
+  if(localSessions()&&(e.type==='click'||e.type==='keydown')){
+    const route=e.target.closest?.('#back,#peers .peer');
+    if(route&&localRoute(route))return;
+  }
   const input=e.target===$('input');
   if(input&&!['drop','dragover','dragstart'].includes(e.type)&&
       !(e.type==='paste'&&e.clipboardData?.files.length))return;
@@ -7368,6 +7423,10 @@ for(const event of ['click','auxclick','dblclick','keydown','submit','drop','dra
 window.addEventListener('gate-local',()=>{
   if(!localOnly())return;
   document.body.classList.add('local-view');
+  if(localSessions()){
+    document.body.classList.remove('local-chat-only');
+    document.body.classList.add('local-sessions');
+  }
   hideMenu();
   isolateSurface();
   isolation.observe(document.body,{subtree:true,childList:true});
@@ -7379,7 +7438,11 @@ window.addEventListener('gate-resume',()=>{
   document.body.classList.remove('local-chat-only');
   if(!document.body.classList.contains('local-view'))return;
   isolation.disconnect();
-  document.body.classList.remove('local-view');
+  const switched=document.body.classList.contains('local-sessions');
+  document.body.classList.remove('local-view','local-sessions');
+  for(const row of document.querySelectorAll('#peers [data-offline]')){
+    delete row.dataset.offline;row.removeAttribute('aria-disabled');
+  }
   for(const el of document.querySelectorAll('[data-local-inert]')){
     delete el.dataset.localInert;el.inert=false;
   }
@@ -7387,9 +7450,17 @@ window.addEventListener('gate-resume',()=>{
     const path=parkedImages.get(img);
     if(path){parkedImages.delete(img);img.src=path}
   }
+  if(switched&&state.selected){
+    const peer=state.selected;
+    if(!$('fileInput'))makePicker();
+    loadLimits();loadCommands(peer);
+    if(!state.historyLoading[peer]&&(!state.historyLoaded[peer]||state.historyLoadError[peer]))loadPeerHistory(peer);
+    else if($('log').querySelector('img.photo:not([src])'))renderLog(true);
+  }
   refreshing('local',false);updateSendState();
 },true);
 window.gateLocalSupported=true;
+window.gateSessionsSupported=true;
 </script>
 </body>
 </html>
