@@ -1223,6 +1223,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
     /* Some WebKit builds report neither preference. Do not gate the
        default on a media feature the browser may not recognise. */
+      canvas.refraction {position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;z-index:-1;pointer-events:none}
       #inputLens {display:flex;flex:1;min-width:0;border-radius:23px}
       #composer #input {background:none;border-color:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
       :is(#directoryRow .title,#chatPeer,#back,#filterWrap,#settingsOpen,#legend,#limits,#inputLens,#composer button) {position:relative;z-index:0}
@@ -1240,7 +1241,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
       :is(#directoryRow .title,#back,#filterWrap,#legend,#limits:not(:empty),#latest,#inputLens,#composer button:not(#cmdBtn))::after,
       .lensRim {
         content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-2;
-        background:var(--reflection,var(--wash));
+        background:var(--reflection,var(--tint-glass));
         box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--label) 10%,transparent);
         -webkit-backdrop-filter:saturate(155%) blur(5px);backdrop-filter:saturate(155%) blur(5px)
       }
@@ -5163,75 +5164,6 @@ function connectFleetEvents() {
 
 // ── wiring ───────────────────────────────────────────────────────────────────
 const phoneLayout=matchMedia('(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse)');
-// Some renderers advertise backdrop-filter but paint unfiltered glyphs.
-// When the transparency preference itself is unknown, retain native frost
-// and add a text-free diffusion layer sampled from the row backgrounds.
-// Never copy message DOM, read pixels or filter a scrolling surface.
-function diffuseCapsules(){
-  const known=matchMedia('(prefers-reduced-transparency:reduce),(prefers-reduced-transparency:no-preference),(prefers-contrast:more)');
-  if(!CSS.supports('backdrop-filter:blur(1px)')&&!CSS.supports('-webkit-backdrop-filter:blur(1px)'))return;
-  const caps=document.querySelectorAll('header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#inputLens');
-  let frame=0,reflected=false;
-  const sample=(x,y)=>{
-    const layers=document.elementsFromPoint(x,y);
-    const item=layers.find(el=>el.matches('.peer,.msg,.turn'));
-    if(!item)return 'var(--bg)';
-    if(item.matches('.peer')){
-      const portrait=item.querySelector('.portrait');
-      if(!portrait)return 'var(--bg)';
-      const hue=Number(portrait.style.getPropertyValue('--h'));
-      if(!Number.isFinite(hue))return 'var(--bg)';
-      const rect=portrait.getBoundingClientRect();
-      const weight=x<rect.right+6?90:Math.round(22*Math.max(0,1-Math.abs(y-rect.top-27)/34));
-      return 'color-mix(in srgb,hsl('+hue+' 80% 55%) '+weight+'%,var(--bg))';
-    }
-    const color=getComputedStyle(item).backgroundColor;
-    return color==='rgba(0, 0, 0, 0)'?'var(--bg)':color;
-  };
-  function paint(){
-    frame=0;
-    if(!phoneLayout.matches||known.matches||gateLocked()||document.hidden){
-      if(reflected)caps.forEach(el=>el.style.removeProperty('--reflection'));
-      reflected=false;
-      return;
-    }
-    const updates=[];
-    for(const el of caps){
-      const r=el.getBoundingClientRect();
-      if(!r.width||!r.height)continue;
-      const action=el.id==='cmdBtn'||el.id==='sendBtn'&&!el.disabled;
-      const base=action?'#0051b4 76%':'var(--cap) 32%';
-      const glows=[];
-      const wide=r.width>90;
-      const stops=(wide?[.1,.5,.9]:[.5]).map(t=>{
-        const x=r.left+r.width*t;
-        const a=sample(x,r.top+r.height*.25),b=sample(x,r.top+r.height*.75);
-        // A narrower footprint at the rim, with the upper/lower samples
-        // merging into the same broad wash behind the text.
-        if(!action&&a!==b){
-          for(const [color,y] of [[a,0],[b,100]])
-            glows.push('radial-gradient(ellipse '+(wide?39:100)+'% 68% at '+t*100+'% '+y+'%,color-mix(in srgb,'+color+' 70%,transparent),transparent)');
-        }
-        return 'color-mix(in srgb,'+base+',color-mix(in srgb,'+a+','+b+'))';
-      });
-      glows.push(stops.length===1?stops[0]:'linear-gradient(90deg,'+stops.join(',')+')');
-      updates.push([el,glows.join(',')]);
-    }
-    reflected=true;
-    for(const [el,value] of updates)el.style.setProperty('--reflection',value);
-  }
-  function update(){if(!frame&&(reflected||phoneLayout.matches&&!known.matches))frame=requestAnimationFrame(paint)}
-  const resize=new ResizeObserver(update);
-  // preserveReading can hide this fixed-size button during composer resize.
-  // Watch visibility, not a second size change in the same observer cycle.
-  caps.forEach(el=>{if(el.id!=='latest')resize.observe(el)});
-  new MutationObserver(update).observe($('latest'),{attributes:true,attributeFilter:['hidden']});
-  for(const id of ['log','peers'])$(id).addEventListener('scroll',update,{passive:true});
-  for(const media of [known,phoneLayout,matchMedia('(prefers-color-scheme:dark)')])media.addEventListener('change',update);
-  new MutationObserver(update).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
-  for(const event of ['gate-suspend','gate-resume','pageshow'])window.addEventListener(event,update);
-  document.addEventListener('visibilitychange',update);
-}
 function lensRim(){
   const layer=document.createElement('span');
   layer.className='lensRim';
@@ -5239,7 +5171,259 @@ function lensRim(){
   return layer;
 }
 for(const id of ['cmdBtn','settingsOpen'])$(id).append(lensRim());
-diffuseCapsules();
+// Reconstruct just the strips under the controls. No screen capture, cloned
+// DOM, new resource loads, workers or persistent scene graph. Only our
+// own temporary drawing is sampled, never the page or an external image.
+function refractEdges(){
+  if(!CSS.supports('backdrop-filter:blur(1px)')&&!CSS.supports('-webkit-backdrop-filter:blur(1px)'))return;
+  const scratch=document.createElement('canvas');
+  const ink=scratch.getContext('2d',{willReadFrequently:true});
+  if(!ink?.roundRect||!window.ResizeObserver)return;
+  const native=matchMedia('(prefers-reduced-transparency:no-preference)');
+  const reduce=matchMedia('(prefers-reduced-transparency:reduce),(prefers-contrast:more),(prefers-reduced-motion:reduce)');
+  const controls=document.querySelectorAll('header .title,#filterWrap,#settingsOpen,#legend,#back,#chatPeer,#limits,#latest,#composer button,#inputLens');
+  const panes=new Map();
+  let frame=0,suspended=false;
+  function clear(){
+    cancelAnimationFrame(frame);frame=0;
+    for(const [el,pane] of panes){
+      el.style.removeProperty('--reflection');
+      pane.width=pane.height=0;
+      pane.remove();
+    }
+    panes.clear();
+    scratch.width=scratch.height=0;
+  }
+  function intersects(r,band){
+    return r.width>0&&r.height>0&&r.bottom>band.top&&r.top<band.bottom&&r.right>band.left&&r.left<band.right;
+  }
+  // Layout, not a second line-breaking algorithm, determines glyph positions.
+  // Skip pathological nodes instead of measuring unbounded transcripts.
+  function letters(node,style,band){
+    if(!node.length||node.length>4096||!node.data.trim())return;
+    const range=document.createRange();
+    range.selectNodeContents(node);
+    const lines=range.getClientRects();
+    if(!lines.length||lines.length>120)return;
+    ink.font=style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
+    ink.textBaseline='middle';
+    ink.fillStyle=style.color;
+    ink.globalAlpha*=.72;
+    let start=0;
+    for(const r of lines){
+      if(r.top>=band.bottom)break;
+      if(!r.width)continue;
+      let end=node.length;
+      if(lines.length>1){
+        let lo=start,hi=end;
+        while(lo<hi){
+          const m=(lo+hi)>>1;
+          range.setStart(node,m);range.setEnd(node,m+1);
+          const box=range.getBoundingClientRect();
+          if(box.top>=r.bottom-1)hi=m;
+          else lo=m+1;
+        }
+        end=lo;
+      }
+      if(intersects(r,band)){
+        const text=node.substringData(start,end-start).replace(/[\r\n]/g,'');
+        ink.fillText(text,r.x,r.y+r.height*.5,r.width);
+      }
+      start=end;
+    }
+  }
+  function layer(el,band,budget){
+    if(--budget.left<0)return;
+    const r=el.getBoundingClientRect();
+    if(!intersects(r,band))return;
+    const s=getComputedStyle(el);
+    if(s.visibility!=='visible'||s.opacity==='0')return;
+    ink.save();
+    ink.globalAlpha*=Number(s.opacity);
+    const portrait=el.classList.contains('portrait');
+    ink.beginPath();
+    ink.roundRect(r.x,r.y,r.width,r.height,portrait?r.width/2:
+      [s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].map(v=>parseFloat(v)||0));
+    if(portrait){
+      const h=Number(s.getPropertyValue('--h'));
+      const gradient=ink.createLinearGradient(r.left,r.top,r.left+r.width*.5,r.bottom);
+      gradient.addColorStop(0,'hsl('+h+' 82% 68%)');
+      gradient.addColorStop(1,'hsl('+(h+22)+' 74% 49%)');
+      ink.fillStyle=gradient;
+    }else ink.fillStyle=s.backgroundColor;
+    ink.fill();
+    if(portrait||s.overflow!=='visible'||el.tagName==='IMG')ink.clip();
+    if(el.tagName==='IMG'&&el.complete&&el.naturalWidth&&new URL(el.currentSrc).origin===location.origin){
+      const scale=Math.max(r.width/el.naturalWidth,r.height/el.naturalHeight);
+      const w=el.naturalWidth*scale,h=el.naturalHeight*scale;
+      ink.drawImage(el,r.x+(r.width-w)/2,r.y+(r.height-h)/2,w,h);
+    }else for(let n=el.firstChild;n&&budget.left>0;n=n.nextSibling){
+      if(n.nodeType===1)layer(n,band,budget);
+      else if(n.nodeType===3){budget.left--;ink.save();letters(n,s,band);ink.restore()}
+    }
+    ink.restore();
+  }
+  function strip(list,band,scale){
+    scratch.width=Math.ceil((band.right-band.left)*scale);
+    scratch.height=Math.ceil((band.bottom-band.top)*scale);
+    ink.setTransform(scale,0,0,scale,-band.left*scale,-band.top*scale);
+    ink.fillStyle=getComputedStyle(document.body).backgroundColor;
+    ink.fillRect(band.left,band.top,scratch.width/scale,scratch.height/scale);
+    const viewport=list.getBoundingClientRect();
+    ink.beginPath();ink.rect(viewport.x,viewport.y,viewport.width,viewport.height);ink.clip();
+    const budget={left:240};
+    // Both feeds are ordered vertical stacks. Seek the first intersecting
+    // row, not the first glyph: short bubbles need not cross the centre.
+    const rows=list.children;
+    let lo=0,hi=rows.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(rows[mid].getBoundingClientRect().bottom<band.top)lo=mid+1;
+      else hi=mid;
+    }
+    for(let i=lo;i<rows.length&&budget.left>0;i++){
+      if(rows[i].getBoundingClientRect().top>band.bottom)break;
+      layer(rows[i],band,budget);
+    }
+  }
+  // When the engine does not advertise transparency preferences, an
+  // opaque, low-resolution wash keeps unfiltered glyphs out of the label.
+  function wash(el,r,band,scale,pixels){
+    if(native.matches)return 'var(--wash)';
+    const action=el.id==='cmdBtn'||el.id==='sendBtn'&&!el.disabled;
+    const base=action?'#0051b4 76%':'var(--cap) 38%';
+    const stops=[];
+    for(let column=0;column<3;column++){
+      let red=0,green=0,blue=0,n=0;
+      for(let i=0;i<5;i++)for(let j=0;j<5;j++){
+        const x=Math.floor((r.x-band.left+r.width*(column*5+i+.5)/15)*scale);
+        const y=Math.floor((r.y-band.top+r.height*(j+.5)/5)*scale);
+        const offset=(y*scratch.width+x)*4;
+        if(pixels[offset+3]!==255)continue;
+        red+=pixels[offset];green+=pixels[offset+1];blue+=pixels[offset+2];n++;
+      }
+      const color=n?'rgb('+red/n+' '+green/n+' '+blue/n+')':'var(--bg)';
+      stops.push('color-mix(in srgb,'+base+','+color+')');
+    }
+    return 'linear-gradient(90deg,'+stops.join(',')+')';
+  }
+  function bend({el,r,radius},band,scale,pixels){
+    let pane=panes.get(el);
+    if(!pane){
+      pane=document.createElement('canvas');
+      pane.className='refraction';
+      pane.setAttribute('aria-hidden','true');
+      panes.set(el,pane);
+    }
+    const w=r.width,h=r.height;
+    const width=Math.ceil(w*scale),height=Math.ceil(h*scale);
+    if(pane.width!==width)pane.width=width;
+    if(pane.height!==height)pane.height=height;
+    const ctx=pane.getContext('2d');
+    // Cache geometry only. Along the straight sides the displacement is
+    // normal to the edge, continuously rotating through the corners.
+    const start=Math.round((r.top-band.top)*scale)*scratch.width+Math.round((r.left-band.left)*scale);
+    const key=[width,height,radius,scratch.width].join(':');
+    if(pane.profile?.key!==key){
+      const offsets=new Int32Array(width*height),alpha=new Uint8Array(width*height);
+      const R=Math.max(1,Math.min(radius*scale,width/2,height/2));
+      const depth=Math.min(11*scale,height*.27,width*.27,R);
+      for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+        const dx=x+.5-Math.min(width-R,Math.max(R,x+.5));
+        const dy=y+.5-Math.min(height-R,Math.max(R,y+.5));
+        const len=Math.hypot(dx,dy),d=R-len;
+        if(!len||d<0||d>=depth)continue;
+        // A ray entering at depth t samples depth 1-(1-t)^2.5.
+        // This is monotone and fixes both endpoints. Never fold the
+        // visible exterior back into the rim as a second line of type.
+        const t=d/depth,shift=(d-depth*(1-(1-t)**2.5))/len;
+        const i=y*width+x;
+        offsets[i]=Math.round(y+dy*shift)*scratch.width+Math.round(x+dx*shift);
+        alpha[i]=Math.round(210*(1-t)**1.25);
+      }
+      pane.profile={key,offsets,alpha};
+    }
+    const {offsets,alpha}=pane.profile;
+    const image=ctx.createImageData(width,height),to=image.data;
+    for(let i=0;i<alpha.length;i++){
+      if(!alpha[i])continue;
+      const a=(start+offsets[i])*4,b=i*4;
+      // Low-pass the reconstructed strip, not the DOM. Stay inside
+      // the contour at the first pixel instead of blurring across it.
+      const step=alpha[i]>183?0:4,row=step*scratch.width;
+      for(let c=0;c<3;c++){
+        const k=a+c;
+        to[b+c]=(pixels[k]*2+pixels[k-step]+pixels[k+step]+pixels[k-row]+pixels[k+row])/6;
+      }
+      to[b+3]=alpha[i]*pixels[a+3]/255;
+    }
+    ctx.putImageData(image,0,0);
+    to.fill(0);
+    const background=wash(el,r,band,scale,pixels);
+    if(el.style.getPropertyValue('--reflection')!==background)el.style.setProperty('--reflection',background);
+    if(pane.parentElement!==el)el.append(pane);
+  }
+  function paint(){
+    frame=0;
+    if(suspended||gateLocked()||document.hidden||!phoneLayout.matches||reduce.matches||
+       !document.body.dataset.access||document.documentElement.classList.contains('short'))return clear();
+    const chat=document.body.classList.contains('chatting');
+    const list=$(chat?'log':'peers'),scale=Math.min(1.5,devicePixelRatio);
+    const groups=[];
+    const visible=new Set();
+    for(const el of controls){
+      const r=el.getBoundingClientRect();
+      if(!r.width||!r.height||r.width>1024||r.height>240||!!el.closest('#chat')!==chat)continue;
+      const radius=Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius)||0,r.height/2,r.width/2);
+      visible.add(el);
+      let group=groups.find(g=>r.top<=g.bottom+16&&r.bottom>=g.top-16);
+      if(!group)groups.push(group={top:r.top,bottom:r.bottom,items:[]});
+      group.top=Math.min(group.top,r.top-12);group.bottom=Math.max(group.bottom,r.bottom+12);
+      group.items.push({el,r,radius});
+    }
+    for(const [el,pane] of panes)if(!visible.has(el)){
+      pane.width=pane.height=0;pane.remove();panes.delete(el);el.style.removeProperty('--reflection');
+    }
+    try{
+      for(const group of groups){
+        group.left=-12;group.right=list.clientWidth+12;
+        strip(list,group,scale);
+        const pixels=ink.getImageData(0,0,scratch.width,scratch.height).data;
+        try{for(const item of group.items)bend(item,group,scale,pixels)}
+        finally{pixels.fill(0)}
+      }
+    }catch{clear()}
+    finally{scratch.width=0}
+  }
+  function update(){if(!frame&&!suspended&&!document.hidden)frame=requestAnimationFrame(paint)}
+  const resize=new ResizeObserver(update);
+  const changes=new MutationObserver(update);
+  const replaced=new MutationObserver(records=>{
+    if(records.some(r=>panes.has(r.target)&&Array.from(r.removedNodes).includes(panes.get(r.target))))update();
+  });
+  for(const el of controls){
+    if(el.id==='latest')changes.observe(el,{attributes:true,attributeFilter:['hidden']});
+    else resize.observe(el);
+    replaced.observe(el,{childList:true});
+  }
+  for(const id of ['log','peers']){
+    const list=$(id);
+    list.addEventListener('scroll',update,{passive:true});
+    list.addEventListener('load',update,true);
+    changes.observe(list,{subtree:true,childList:true,characterData:true});
+  }
+  changes.observe(document.body,{attributes:true,attributeFilter:['class','data-access']});
+  changes.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class']});
+  for(const media of [native,reduce,phoneLayout,matchMedia('(prefers-color-scheme:dark)')])media.addEventListener('change',update);
+  window.addEventListener('gate-suspend',()=>{suspended=true;clear()});
+  window.addEventListener('gate-resume',()=>{suspended=false;update()});
+  window.addEventListener('pagehide',clear);
+  window.visualViewport?.addEventListener('resize',update);
+  window.addEventListener('pageshow',update);
+  document.addEventListener('visibilitychange',()=>document.hidden?clear():update());
+  update();
+}
+refractEdges();
 function placeSpinner(){
   const spinner=$('refreshSpinner');
   if(!spinner)return;
