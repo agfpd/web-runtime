@@ -12,8 +12,15 @@ browser one more runtime of the owner's single identity:
   `send_to_peer(<owner>, runtime="web")` lands on this process's stdin as an IAP
   envelope and is pushed live into the open browser page (SSE). Both directions carry
   attachments: uploads (button / drag&drop / paste) travel as `iapeer send
-  --attachment`; a peer's attachments render inline (images, audio, video) and
-  download via an allowlist endpoint. History is durable (JSONL, survives restarts).
+  --attachment`; downloads use allowlisted endpoints. History is durable (JSONL,
+  survives restarts). For visible incoming messages, a verified owner-file handle
+  can also return a PNG preview (`?preview=1`), never an original as fallback.
+  On macOS this uses local ImageIO via a fixed, non-interactive osascript program
+  with bytes on stdin. Single-frame JPEG/PNG only, up to 16 MiB and 32 MP input;
+  preview edge up to 2048 px with a shared 5 MP target per message. Other systems,
+  missing decoder, unsupported media and preview failures retain file downloads.
+  Open the image to download its original. Direct audio/video controls remain
+  available where supported.
 - **Slash commands.** `/new` `/compact` `/stop` (+ `/wake`, `/refresh`) go to the
   daemon's Fleet control endpoint — never as chat text; `/activity on|off|status` is a
   console-level per-peer toggle; the peer's own `/alias_*` expansions work exactly as

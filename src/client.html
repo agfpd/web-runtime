@@ -839,6 +839,8 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   }
 }
 .bound-file {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
+.incoming-files :is(.bound-file,.att)[hidden] {display:none}
+.incoming-files.with-album>.bound-file {margin-inline:10px;max-width:calc(100% - 20px)}
 #chips {padding-inline:4px;align-items:center}
 #chips .chip button {min-width:44px;min-height:44px;color:var(--label)}
 #chips .chip {background:var(--bg2);padding:0 1px 0 6px;gap:2px;min-height:44px}
@@ -1431,7 +1433,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 </dialog>
 <dialog id="viewer" aria-label="Photo">
   <img id="viewerPhoto" alt="Your photo">
-  <div class="tools"><button type="button" id="closePhoto">Закрыть</button><a id="savePhoto" hidden></a></div>
+  <div class="tools"><button type="button" id="closePhoto">Закрыть</button><a id="savePhoto" download hidden></a><button type="button" id="downloadPhoto" hidden>Скачать оригинал</button></div>
 </dialog>
 <script>
 'use strict';
@@ -2281,21 +2283,24 @@ function renderAttachment(m, idx, images) {
   const name = (m.attachmentNames || [])[idx] || String(path).split('/').pop() || 'file';
   const src = '/api/file/' + m.id + '/' + idx;
   const dl = src + '?download=1';
+  const start = '<span class="att" data-index="'+idx+'">';
+  // Keep WebKit in this document: an ordinary link can stall live SSE.
+  const download = '<a class="dl" download href="'+dl+'" title="download">⬇</a></span></span>';
   const ext = extOf(name) || extOf(String(path));
-  if (IMAGE_EXT.has(ext)) {
+  if (m.dir!=='in'&&IMAGE_EXT.has(ext)) {
     images.push({src,name,idx});
     return '';
   }
   if (AUDIO_EXT.has(ext)) {
-    return '<span class="att"><audio controls preload="none" src="' + src + '"></audio>' +
-      '<span class="att-card"><span class="fname">' + esc(name) + '</span><a class="dl" href="' + dl + '" title="download">⬇</a></span></span>';
+    return start+'<audio controls preload="none" src="' + src + '"></audio>' +
+      '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
   }
   if (VIDEO_EXT.has(ext)) {
-    return '<span class="att"><video controls preload="metadata" src="' + src + '"></video>' +
-      '<span class="att-card"><span class="fname">' + esc(name) + '</span><a class="dl" href="' + dl + '" title="download">⬇</a></span></span>';
+    return start+'<video controls preload="'+(m.dir==='in'?'none':'metadata')+'" src="' + src + '"></video>' +
+      '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
   }
-  return '<span class="att"><span class="att-card">' + ICON_FILE + '<span class="fname">' + esc(name) + '</span>' +
-    '<a class="dl" href="' + dl + '" title="download">⬇</a></span></span>';
+  return start+'<span class="att-card">' + ICON_FILE + '<span class="fname">' + esc(name) + '</span>' +
+    download;
 }
 
 function renderMessage(m, fresh) {
@@ -2311,9 +2316,10 @@ function renderMessage(m, fresh) {
   if (feature('tts') && m.dir === 'in' && m.text) metaBits.push('<button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>');
 
   const images=full?[]:photos(m);
-  const atts = !full ? boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m, i, images)).join('');
+  const atts = !full ? boundFiles(m) : (m.attachments || []).map((_, i) => renderAttachment(m,i,images)).join('');
   const stamp=images.length&&!atts&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
-  return '<div class="msg ' + esc(m.dir) + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '">' +
+  const incoming=m.dir==='in'&&feature('files')&&m.files?.length&&m.peer===state.selected;
+  return '<div class="msg ' + esc(m.dir) + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (fresh ? ' fresh' : '') + '" data-row="' + m.id + '">' +
     album(images)+'<span class="mtext md">'+renderMarkdown(m.text) + '</span>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span></div>';
 }
@@ -4405,6 +4411,7 @@ let downloadJob=null;
 function stopDownload(){
   downloadJob?.abort();
   downloadJob=null;
+  resetIncoming();
 }
 function fileMode(){return !full && feature('files')}
 function boundFiles(m){
@@ -4415,12 +4422,17 @@ function boundFiles(m){
     return '<button class="bound-file" data-mid="'+m.id+'" data-index="'+f.index+'">Download · '+esc(f.name)+'</button>';
   }).join('');
 }
-$('log').addEventListener('click',async e=>{
-  const button=e.target.closest('.bound-file');
+function originalPath(peer,mid,f){
+  return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
+}
+function fileHeaders(peer){
+  return full?ownerHeaders(peer):{'X-Session-Family':receiptScope,'X-Owner':'1'};
+}
+async function downloadOriginal(e,button,mid,index){
   const peer=state.selected,epoch=generation,family=receiptScope;
-  if(!button||!e.isTrusted||!fileMode()||!selected(peer,epoch)||gateLocked()||downloadJob)return;
-  const m=state.messages.find(x=>x.peer===peer&&x.id===Number(button.dataset.mid));
-  const f=m?.files?.find(x=>x.index===Number(button.dataset.index));
+  if(!button||!e.isTrusted||!feature('files')||!selected(peer,epoch)||gateLocked()||downloadJob)return;
+  const m=state.messages.find(x=>x.peer===peer&&x.id===mid);
+  const f=m?.files?.find(x=>x.index===index);
   if(!f||!/^[a-f0-9]{64}$/.test(f.token))return;
   const ctl=downloadJob=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),210000);
@@ -4429,8 +4441,8 @@ $('log').addEventListener('click',async e=>{
   button.disabled=true;button.textContent='Downloading…';
   const valid=()=>downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked();
   try{
-    const r=await fetch('/api/owner-file/'+encodeURIComponent(peer)+'/'+m.id+'/'+f.index+'/'+f.token,{
-      headers:{'X-Session-Family':family,'X-Owner':'1'},redirect:'error',cache:'no-store',signal:ctl.signal
+    const r=await fetch(originalPath(peer,mid,f),{
+      headers:fileHeaders(peer),redirect:'error',cache:'no-store',signal:ctl.signal
     });
     if(r.status===408||r.status===504)failure='Download timed out · no file saved';
     else if(r.status===429)failure='Download busy · try again later';
@@ -4450,6 +4462,10 @@ $('log').addEventListener('click',async e=>{
     setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }catch{if(valid())showSendError(ctl.signal.aborted?'Download timed out after 210 s · no file saved':failure)}
   finally{button.disabled=false;button.textContent=label;clearTimeout(timer);if(downloadJob===ctl)downloadJob=null}
+}
+$('log').addEventListener('click',e=>{
+  const button=e.target.closest('.bound-file');
+  if(button&&fileMode())downloadOriginal(e,button,Number(button.dataset.mid),Number(button.dataset.index));
 });
 function makePicker(){
   $('fileInput')?.remove();
@@ -4470,6 +4486,136 @@ $('attachBtn').onclick=()=>{
   $('input').blur();
   makePicker().click();
 };
+// Incoming previews use the same opaque grant as an explicit download.
+// No raw /file URL, path, token or original payload is placed in the album.
+const incomingCache=new Map(),visibleIncoming=new Set();
+let incomingJob=null,incomingTimer=0;
+const incomingRoot=$('log');
+const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    if(entry.isIntersecting&&entry.target.isConnected)visibleIncoming.add(entry.target);
+    else visibleIncoming.delete(entry.target);
+  }
+  queueIncoming();
+},{root:incomingRoot});
+if(incomingObserver)new MutationObserver(records=>{
+  for(const record of records){
+    for(const row of record.removedNodes)if(row.matches?.('.incoming-files')){
+      incomingObserver.unobserve(row);visibleIncoming.delete(row);
+    }
+    for(const row of record.addedNodes)if(row.matches?.('.incoming-files'))incomingObserver.observe(row);
+  }
+}).observe(incomingRoot,{childList:true});
+function resetIncoming(){
+  clearTimeout(incomingTimer);
+  incomingJob?.abort();incomingJob=null;
+  for(const row of incomingRoot.querySelectorAll('.incoming-files.with-album')){
+    restoreFiles(row);
+  }
+  for(const v of incomingCache.values())if(v.url)URL.revokeObjectURL(v.url);
+  incomingCache.clear();
+}
+function restoreFiles(row){
+  row.querySelector('.album')?.remove();row.classList.remove('with-album');
+  for(const el of row.querySelectorAll(':scope > .bound-file,:scope > .att'))el.hidden=false;
+}
+function queueIncoming(delay=100){
+  clearTimeout(incomingTimer);
+  incomingTimer=setTimeout(pumpIncoming,delay);
+}
+function paintIncoming(row,files){
+  const images=files.flatMap(f=>{
+    const item=incomingCache.get(f.token);
+    return item?.url?[{idx:f.index,name:f.name,src:item.url}]:[];
+  });
+  const old=row.querySelector('.album');
+  if(!images.length||old?.children.length===images.length)return;
+  syncReading();
+  // Keep the active tile connected when another index finishes loading.
+  if(!old)row.insertAdjacentHTML('afterbegin',album(images));
+  else{
+    const template=document.createElement('template');
+    template.innerHTML=album(images);
+    const tiles=template.content.firstElementChild;
+    for(const tile of [...tiles.children]){
+      const current=old.querySelector('[data-index="'+tile.dataset.index+'"]');
+      if(current)current.className=tile.className;
+      else old.insertBefore(tile,[...old.children].find(el=>+el.dataset.index>+tile.dataset.index)||null);
+    }
+  }
+  row.classList.add('with-album');
+  for(const el of row.querySelectorAll(':scope > .bound-file,:scope > .att')){
+    el.hidden=images.some(im=>im.idx===Number(el.dataset.index));
+  }
+  preserveReading();
+}
+function trimIncoming(reserve=0){
+  let bytes=0;
+  for(const v of incomingCache.values())bytes+=v.bytes||0;
+  for(const [token,v] of incomingCache){
+    if(bytes+reserve<=40*1024*1024&&incomingCache.size<100)break;
+    if(v.url&&$('viewerPhoto')?.getAttribute('src')===v.url)continue;
+    const row=incomingRoot.querySelector('.incoming-files[data-row="'+v.mid+'"]');
+    if(row&&visibleIncoming.has(row))continue;
+    if(v.url){
+      URL.revokeObjectURL(v.url);bytes-=v.bytes;
+      if(row){syncReading();restoreFiles(row);preserveReading()}
+    }
+    incomingCache.delete(token);
+  }
+  return bytes+reserve<=40*1024*1024;
+}
+function pumpIncoming(){
+  const peer=state.selected,epoch=generation,family=receiptScope;
+  if(!peer||!selected(peer,epoch)||!feature('files')||gateLocked()||document.hidden||incomingJob||!incomingRoot.isConnected)return;
+  if(downloadJob){queueIncoming(400);return}
+  for(const row of visibleIncoming){
+    if(!row.isConnected)continue;
+    const mid=Number(row.dataset.row);
+    const m=state.messages.find(x=>x.peer===peer&&x.id===mid&&x.dir==='in');
+    if(!Number.isSafeInteger(mid)||!Array.isArray(m?.files))continue;
+    const files=m.files.slice(0,20).filter(f=>Number.isInteger(f?.index)&&f.index>=0&&f.index<20&&
+      typeof f.name==='string'&&/^[a-f0-9]{64}$/.test(f.token));
+    paintIncoming(row,files);
+    const f=files.find(x=>!incomingCache.has(x.token));
+    if(f){fetchIncoming(peer,epoch,family,mid,f);return}
+  }
+}
+async function fetchIncoming(peer,epoch,family,mid,f){
+  const ctl=incomingJob=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),30000);
+  const current=()=>incomingJob===ctl&&incomingRoot.isConnected&&selected(peer,epoch)&&
+    family===receiptScope&&!gateLocked()&&!document.hidden;
+  let delay=0;
+  try{
+    const r=await fetch(originalPath(peer,mid,f)+'?preview=1',{
+      headers:fileHeaders(peer),
+      signal:ctl.signal,cache:'no-store',redirect:'error'
+    });
+    if(!current())return;
+    if(r.status===429){delay=1200;return}
+    const size=Number(r.headers.get('Content-Length'));
+    if(r.status!==200||r.headers.get('X-Photo-Preview')!=='png'||r.headers.get('Content-Type')!=='application/octet-stream'||
+       !/^attachment;/.test(r.headers.get('Content-Disposition'))||!Number.isSafeInteger(size)||size<33||size>20*1024*1024)throw Error();
+    const b=new Uint8Array(await r.arrayBuffer());
+    if(!current())return;
+    if(size!==b.length||![137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v))throw Error();
+    const header=new DataView(b.buffer);
+    const w=header.getUint32(16),h=header.getUint32(20);
+    const cost=Math.max(size,4*w*h);
+    if(!w||!h||w>2048||h>2048||!trimIncoming(cost))throw Error();
+    const url=URL.createObjectURL(new Blob([b],{type:'image/png'}));
+    incomingCache.set(f.token,{mid,url,bytes:cost});
+  }catch{
+    if(current()){trimIncoming();incomingCache.set(f.token,{mid})}
+  }finally{
+    clearTimeout(timer);
+    if(incomingJob===ctl){incomingJob=null;queueIncoming(delay)}
+  }
+}
+window.addEventListener('gate-resume',()=>queueIncoming());
+window.addEventListener('pageshow',()=>queueIncoming());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)queueIncoming()});
 function photos(m){
   if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return [];
   return m.photos.slice(0,20).flatMap((id,i)=>{
@@ -4487,7 +4633,15 @@ function album(images){
   ).join('')+'</div>';
 }
 $('log').addEventListener('error',e=>{
-  if(e.target.classList?.contains('photo'))e.target.alt='Photo unavailable · tap to retry';
+  const img=e.target;
+  if(!img.classList?.contains('photo'))return;
+  img.alt='Photo unavailable · tap to retry';
+  const row=img.closest('.incoming-files');
+  if(!row||!row.isConnected)return;
+  for(const v of incomingCache.values())if(v.url===img.src){
+    URL.revokeObjectURL(v.url);delete v.url;delete v.bytes;
+    restoreFiles(row);queueIncoming();break;
+  }
 },true);
 $('log').addEventListener('click',e=>{
   const el=e.target.closest('.open-photo');
@@ -4497,7 +4651,16 @@ $('log').addEventListener('click',e=>{
   // The lazy thumbnail may still be loading on the first tap.
   $('viewerPhoto').alt='Loading photo…';
   $('viewerPhoto').src=img.src;
-  if(full){
+  $('downloadPhoto').hidden=true;
+  $('downloadPhoto').onclick=null;
+  $('savePhoto').hidden=true;
+  $('savePhoto').removeAttribute('href');
+  const row=el.closest('.incoming-files');
+  if(row){
+    const button=$('downloadPhoto'),mid=Number(row.dataset.row),index=Number(el.dataset.index);
+    button.hidden=false;
+    button.onclick=e=>downloadOriginal(e,button,mid,index);
+  }else if(full){
     const save=$('savePhoto');
     save.href=img.src+'?download=1';save.textContent='⬇ '+img.alt;save.hidden=false;
   }
@@ -4509,6 +4672,8 @@ $('closePhoto').onclick=()=>$('viewer').close();
 $('viewer').onclose=e=>{
   if(e.target.open)return;
   $('viewerPhoto')?.removeAttribute('src');
+  const download=$('downloadPhoto');
+  if(download){download.hidden=true;download.onclick=null}
   const save=$('savePhoto');
   if(save){save.removeAttribute('href');save.hidden=true;save.textContent=''}
 };

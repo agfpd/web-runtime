@@ -6,6 +6,7 @@ import { ATTACHMENT_LIMIT, NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { inboxDir, sanitizeFilename } from './uploads.ts'
 import type { ConsoleMessage } from './server.ts'
+import { rasterHeader, rasterPreview } from './rasterPreview.ts'
 
 const sha = /^[a-f0-9]{64}$/
 const max = 50 * 1024 * 1024
@@ -18,6 +19,7 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
   const spool = join(resolveIapeerRoot(env),'state','iapeer','attachments',owner)
   const inbox = inboxDir(env)
   let active = 0
+  let previewing = false
   function resolve(m:ConsoleMessage,index:number) {
     const path = m.attachments?.[index]
     if (!path || typeof path !== 'string' || index >= ATTACHMENT_LIMIT || m.kind ||
@@ -51,13 +53,15 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
   }
   async function download(req:Request,url:URL) {
     const match=/^\/api\/owner-file\/([a-z][a-z0-9-]{0,31})\/([1-9]\d{0,15})\/(0|[1-9]\d?)\/([a-f0-9]{64})$/.exec(url.pathname)
-    if (!match || req.method!=='GET' || url.search || req.headers.has('range') ||
+    const preview=url.search==='?preview=1'
+    if (!match || req.method!=='GET' || (url.search&&!preview) || req.headers.has('range') ||
         match[1]!==req.headers.get('x-iapeer-peer') || !Number.isSafeInteger(Number(match[2]))) return miss()
     const m=lookup(Number(match[2]))
-    if (!m || m.peer!==match[1] || m.id!==Number(match[2])) return miss()
+    if (!m || m.peer!==match[1] || m.id!==Number(match[2]) || (preview&&m.dir!=='in')) return miss()
     const file=resolve(m,Number(match[3]))
     if (!file || file.handle.token!==match[4]) return miss()
-    if (active>=2) return new Response(null,{status:429})
+    if (active>=2 || (preview&&previewing)) return new Response(null,{status:429,headers:{'cache-control':'no-store'}})
+    if(preview)previewing=true
     active++
     try {
       if(await realpath(file.path)!==file.path)return miss()
@@ -66,6 +70,12 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
         const stat=await fh.stat()
         if(!stat.isFile() || stat.nlink!==1 || stat.size>max || stat.size<=0)return miss()
         // Only return the immutable verified snapshot, never reopen by path.
+        if(preview){
+          if(stat.size>16*1024*1024)return miss()
+          const prefix=Buffer.alloc(8)
+          if((await fh.read(prefix,0,8,0)).bytesRead!==8||!rasterHeader(prefix))return miss()
+          if(req.signal.aborted)return miss()
+        }
         const bytes=new Uint8Array(stat.size)
         let offset=0
         while(offset<bytes.length){
@@ -75,13 +85,22 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
           offset+=bytesRead
         }
         if(createHash('sha256').update(bytes).digest('hex')!==file.hash || lookup(m.id)!==m)return miss()
+        if(preview){
+          const image=await rasterPreview(Buffer.from(bytes.buffer),req.signal,m.attachments!.length)
+          if(!image||req.signal.aborted||lookup(m.id)!==m)return miss()
+          return new Response(new Uint8Array(image),{headers:{
+            'content-length':String(image.length),'content-type':'application/octet-stream','cache-control':'private, no-store',
+            'content-disposition':'attachment; filename="preview.png"','x-photo-preview':'png',
+            'content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff',
+          }})
+        }
         return new Response(bytes,{headers:{
           'content-length':String(bytes.byteLength),'content-type':'application/octet-stream','cache-control':'private, no-store',
           'content-disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.handle.name).replace(/['()*]/g,x=>'%'+x.charCodeAt(0).toString(16)),
           'content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff',
         }})
       } finally {await fh.close()}
-    } catch {return miss()} finally {active--}
+    } catch {return miss()} finally {active--;if(preview)previewing=false}
   }
   return {project,download}
 }
