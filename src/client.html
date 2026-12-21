@@ -2753,7 +2753,7 @@ async function submitAttempt(p,opts,originalFiles=false) {
         if(j){j.submitted=false;j.status='paused'}
       }
       savePending();renderPeers();paintPending(false);
-      recoverDraft(p.peer,p.text,p.originalFiles,'Вложение утрачено. Проверяем загрузку заново. Отправьте вручную после проверки.');
+      recoverDraft(p.peer,p.text,p.originalFiles,retrySendNotice);
       return;
     }
     if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)
@@ -3965,8 +3965,13 @@ function connectActivitySummary() {
   });
 }
 
-function showSendError(text,validation=false) { $('sendError').dataset.validation=validation?'yes':'no';
+const retrySendNotice='Не отправлено. Нажмите отправить ещё раз';
+function showSendError(text,validation=false) {
   const el = $('sendError');
+  // A ready attachment is not a delivery receipt. Background validation
+  // must neither clear this notice nor repeat its live announcement.
+  if(validation&&!text&&state.pendingFiles.length&&el.dataset.reason===retrySendNotice)return;
+  el.dataset.validation=validation?'yes':'no';
   el.dataset.reason = text || '';
   el.textContent = text || '';
   el.style.display = text ? 'block' : 'none';
