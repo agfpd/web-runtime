@@ -115,7 +115,7 @@ export type ActivityEvent =
    *  вижу что он тебе написал — должно быть всё видно в истории». */
   | { kind: 'inbound-step'; peer: string; ts: string; seq: number; turnId: string; at?: number; from: string; fromRuntime: string; fromIntelligence?: string; sentAt?: string; topic?: string; body: string; bodyTruncated?: boolean; attachments?: string[] }
   | (StoredToolStep & { kind: 'tool'; peer: string; ts: string; seq: number; turnId: string; callId?: string })
-  | { kind: 'tool-result'; peer: string; ts: string; seq: number; turnId: string; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
+  | { kind: 'tool-result'; resultHash?:string; peer: string; ts: string; seq: number; turnId: string; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; peer: string; ts: string; seq: number; turnId: string; chars?: number }
   | { kind: 'text'; peer: string; ts: string; seq: number; turnId: string; at?: number; text: string; textTruncated?: boolean }
   | { kind: 'tokens'; peer: string; ts: string; seq: number; turnId: string; tokens: number }
@@ -254,7 +254,7 @@ export function flattenResultContent(content: unknown): string {
 
 type RawEvent =
   | (StoredToolStep & { kind: 'tool'; callId?: string })
-  | { kind: 'tool-result'; at?: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
+  | { kind: 'tool-result'; resultHash?:string; at?: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; at?: number; chars?: number }
   | { kind: 'text'; at?: number; text: string; textTruncated?: boolean }
   | { kind: 'tokens'; at?: number; tokens: number }
@@ -614,6 +614,14 @@ function nativeCompletion(i: any): RawEvent | undefined {
     return { kind: 'tool', tool: 'Shell', label: commandLabel(cmd),
       outcome: failed ? 'failed' : i.status === 'completed' ? 'finished' : 'unknown',
       output: Number.isInteger(i.exit_code) ? 'Exit ' + i.exit_code : '', isError: failed }
+  }
+  // Nested MCP calls are native actions, not inferred children of the
+  // preceding script. Direct calls already have their response_item card.
+  if (i.type === 'McpToolCall' && i.id.startsWith('exec-') && typeof i.tool === 'string' &&
+      !(i.server === 'iapeer' && i.tool === 'send_to_peer')) {
+    const failed = i.status === 'failed' || i.result?.isError === true
+    return {kind:'tool',tool:'MCP',isError:failed,
+      outcome:failed?'failed':i.status==='completed'?'finished':'unknown'}
   }
   if (i.type !== 'McpToolCall' || i.server !== 'iapeer' || i.tool !== 'send_to_peer') return
   const a = i.arguments
@@ -1015,7 +1023,11 @@ function lastBoundaryIndex(parsed: unknown[], runtime: string): number {
 // A native row can contain several calls, so include the call identity too.
 export function bindSource(path: string, runtime: string, obj: unknown, events: RawEvent[]): RawEvent[] {
   for (const e of events) {
-    if (e.kind !== 'tool' || e.outbound) continue
+    if (e.kind === 'tool-result') {
+      e.resultHash = createHash('sha256').update(JSON.stringify([runtime,e.callId,obj])).digest('hex')
+      continue
+    }
+    if (e.kind !== 'tool') continue
     const origin = runtime === OPENCODE_RUNTIME ? runtime : basename(path)
     e.sourceHash = createHash('sha256').update(origin).digest('hex').slice(0,32) + createHash('sha256').update(JSON.stringify([runtime,origin,e.callId,e.tool,obj])).digest('hex')
   }
@@ -1695,6 +1707,7 @@ export class ActivityEngine {
       const step = watcher.turnByCall.get(raw.callId)
       if (step) {
         if (step.output !== undefined) step.ambiguousCall = true
+        if (raw.resultHash) step.resultHash = raw.resultHash
         step.output = raw.output ?? ''
         if (raw.outputTruncated) step.outputTruncated = true
         if (raw.isError) step.isError = true

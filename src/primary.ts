@@ -1,3 +1,4 @@
+import {actionInput,actionResult,nativeFields,type ActionFields} from './actionFields.ts'
 import {fields,restricted} from './visibility.ts'
 import {sessionMeta} from './sessionHead.ts'
 // On-demand replay only. No client-supplied locator, no network, no raw row
@@ -12,9 +13,9 @@ import {resolveIapeerRoot} from './manifest.ts'
 import type {StoredToolStep} from './history.ts'
 
 type Failure='ambiguous'|'missing'|'restricted'|'incomplete'|'limit'
-type Call={step:StoredToolStep; key:string; input?:string; output?:string; done?:boolean; error?:boolean; bad?:boolean}
-export type Target={step:StoredToolStep; runtime:string; sequence:StoredToolStep[]; slot:number}
-export type Result={source:string;inputUnavailable?:Failure;outputUnavailable?:Failure;input?:string;output?:string;isError?:boolean;outputTruncated?:boolean;inputTruncated?:boolean}|{unavailable:Failure}
+type Call={turn?:string;action?:ActionFields; step:StoredToolStep; key:string; input?:string; output?:string; done?:boolean; error?:boolean; bad?:boolean}
+export type Target={step:StoredToolStep; runtime:string; sequence:StoredToolStep[]; slot:number; owner?:boolean}
+export type Result={source:string;recipient?:string;completed?:boolean;inputUnavailable?:Failure;outputUnavailable?:Failure;input?:string;output?:string;isError?:boolean;outputTruncated?:boolean;inputTruncated?:boolean}|{unavailable:Failure}
 const unavailable=(unavailable:Failure)=>({unavailable})
 const permitted:Record<string,string[]>={
  codex:['Shell','exec_command','shell','write_stdin','Patch'],
@@ -54,7 +55,7 @@ export async function primary(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked
   if(active>=2)return unavailable('limit')
   active++
   try{return await replay(env,peer,t,blocked,signal)}catch(e){
-    return unavailable(e==='limit'?'limit':e==='incomplete'?'incomplete':'missing')
+    return unavailable(e==='limit'||e==='restricted'||e==='incomplete'?e:'missing')
   }finally{active--}
 }
 
@@ -71,7 +72,7 @@ async function* batches(fd:FileHandle,size:number,guard:()=>void){
    const text=partial+decoder.decode(buf.subarray(0,bytesRead),{stream:offset<size})
    const lines=text.split('\n')
    partial=lines.pop()!
-   if(partial.length>4*1024*1024)throw 'limit'
+   if(partial.length>16*1024*1024)throw 'limit'
    yield lines
  }
  if(partial)throw 'incomplete'
@@ -79,7 +80,9 @@ async function* batches(fd:FileHandle,size:number,guard:()=>void){
 
 async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|null,signal:AbortSignal):Promise<Result>{
   const {step,runtime}=t
-  if(!supported(runtime,step.tool))return unavailable('restricted')
+  const owner=t.owner===true
+  if(owner&&!step.sourceHash&&!step.outbound)return unavailable('missing')
+  if(owner?!Object.hasOwn(permitted,runtime):!supported(runtime,step.tool))return unavailable('restricted')
   const profileFile=join(resolveIapeerRoot(env),'peers-profiles.json')
   const profiles=await readFile(profileFile,'utf8')
   const rows=JSON.parse(profiles).peers
@@ -109,13 +112,16 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
   else await walk(join(home,'.claude','projects',claudeProjectDirName(cwd)),0)
   const reducer=newOpencodeReducer()
   const calls:Call[]=[], byId=new Map<string,Call>()
-  const probe=!step.sourceHash&&codex?t.sequence.find(s=>s.input&&s.output&&!s.inputTruncated&&!s.outputTruncated&&!s.outbound):undefined
+  const previous=owner&&!step.sourceHash&&step.outbound?t.sequence[t.slot-1]?.sourceHash:undefined
+  if(owner&&!step.sourceHash&&!previous)return unavailable('missing')
+  const prefix=step.sourceHash||previous
+  const probe=!prefix&&codex?t.sequence.find(s=>s.input&&s.output&&!s.inputTruncated&&!s.outputTruncated&&!s.outbound):undefined
   const wanted=probe?anchor(probe):undefined
   const sessions=new Set<string>()
   let parsed=0
   for(const path of files){
     guard()
-    if(step.sourceHash&&!oc&&!step.sourceHash.startsWith(sourcePrefix(path)))continue
+    if(prefix&&!oc&&!prefix.startsWith(sourcePrefix(path)))continue
     const actual=await realpath(path).catch(()=>null)
     if(!actual){if(oc&&path!==journal)continue;throw 'incomplete'}
     if(actual!==path)throw 'incomplete'
@@ -137,42 +143,80 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
       if(wanted&&index?.stamp===stamp&&!index.anchors.has(wanted))continue
       const first=calls.length
       budget-=st.size;guard()
+      let turn:string|undefined
       const parse=nativeParser(runtime,undefined,undefined,sid)
       for await(const lines of batches(fd,st.size,guard))for(const line of lines){
         if(!line)continue
         if(++parsed%200===0){await new Promise<void>(r=>setImmediate(r));guard()}
-        if(line.length>4*1024*1024)throw 'limit'
+        if(line.length>16*1024*1024)throw 'limit'
         const o=JSON.parse(line),p=o.payload
         if(oc){
           if(o.identity!=='opencode-'+peer)throw 'incomplete'
           sid=JSON.stringify([o.launchID,o.sessionID])
         }else if(codex){
           if(p?.thread_id&&p.thread_id!==sid)continue
+          if(o.type==='event_msg'&&p?.type==='task_started')turn=p.turn_id
         }else if(o.sessionId!==sid||o.cwd&&o.cwd!==cwd)continue
+        // Only reparse a matched row, preserving numeric tokens outside
+        // IEEE-754 precision in nested arguments and structured results.
+        const exact=()=>JSON.parse(line,(_key,value,ctx?:{source:string})=>
+          typeof value==='number'&&ctx&&JSON.stringify(value)!==ctx.source
+            ? (JSON as any).rawJSON(ctx.source):value)
         const raw=parse?parse(o):reducer.reduce(o) as ReturnType<NonNullable<ReturnType<typeof nativeParser>>>
-        const events=step.sourceHash?bindSource(path,runtime,o,raw):raw
+        if(owner&&codex&&o.type==='event_msg'&&p?.type==='item_completed'&&
+          ['CommandExecution','McpToolCall'].includes(p.item?.type)&&p.thread_id===sid&&turn&&p.turn_id===turn){
+          const direct=byId.get(JSON.stringify([sid,p.item.id]))
+          if(direct?.action&&direct.turn===turn&&!direct.action.terminal){
+            if(direct.action.output!==undefined)direct.bad=true
+            direct.action.output=nativeFields(exact().payload.item).output
+          }
+        }
+        const events=prefix?bindSource(path,runtime,o,raw):raw
         for(const e of events){
           if(e.kind!=='tool'&&e.kind!=='tool-result')continue
-          const native=codex&&p?.item?.type==='CommandExecution'?p.item:null
-          const patch=codex&&p?.item?.type==='FileChange'&&e.kind==='tool'&&e.tool==='Patch'?p.item:null
-          const id=patch?.id||native?.id||e.callId
+          const completion=codex&&o.type==='event_msg'&&p?.type==='item_completed'&&e.kind==='tool'?p.item:null
+          const native=completion?.type==='CommandExecution'?completion:null
+          const patch=completion?.type==='FileChange'?completion:null
+          const mcp=completion?.type==='McpToolCall'?completion:null
+          const standalone=codex&&o.type==='response_item'&&['local_shell_call','tool_search_call','image_generation_call'].includes(p?.type)
+          const id=patch?.id||native?.id||mcp?.id||e.callId||(standalone&&e.kind==='tool'?e.sourceHash:undefined)
           // Direct exec_command and its FileChange may share the provider ID.
-          const key=JSON.stringify(patch?[sid,id,'FileChange']:[sid,id])
+          const inlineError=oc&&(o.type==='session.error'||o.type==='message.updated')
+          const key=JSON.stringify(inlineError?[sid,id,o.seq]:
+            mcp&&e.kind==='tool'&&e.outbound?[sid,id,'receipt']:patch?[sid,id,'FileChange']:[sid,id])
           if(e.kind==='tool-result'){
             const call=byId.get(key)
             if(!call)continue
-            if(call.done||e.outputTruncated)call.bad=true
+            if(call.done||!owner&&e.outputTruncated)call.bad=true
+            if(call.action){
+              actionResult(call.action,runtime,exact(),id)
+            }
             call.done=true;call.output=e.output;call.error=e.isError
-            call.step.output=e.output;call.step.isError=e.isError
+            call.step.resultHash=e.resultHash;call.step.output=e.output;call.step.isError=e.isError
             continue
           }
-          const call:Call={step:{...e},key,input:e.input,bad:!id||!!e.inputTruncated}
+          const call:Call={turn,step:{...e},key,input:e.input,bad:!id||!owner&&!!e.inputTruncated}
           if(calls.length>=8192)throw 'limit'
           calls.push(call)
           if(!id)continue
           const dup=byId.get(key)
           if(dup){dup.bad=true;call.bad=true}
           byId.set(key,call)
+          if(owner){
+            // .50 did not commit outbound receipts. Require the exact prior
+            // commitment AND the entire visible receipt, never time alone.
+            const prior=calls.at(-2)
+            const match=step.sourceHash?step.sourceHash===e.sourceHash:
+              previous&&prior?.step.sourceHash===previous&&JSON.parse(prior.key)[0]===sid&&
+              e.outbound&&e.at===step.at&&e.input===step.input&&e.label===step.label&&e.outcome===step.outcome
+            if(match){
+              const item=native||patch||mcp
+              call.action=item?nativeFields(exact().payload.item):actionInput(runtime,exact(),id,e.tool)
+              if(item){call.error=e.isError;call.done=true}
+              if(!!e.outbound!==!!step.outbound||step.outcome!==e.outcome)call.bad=true
+            }
+            continue
+          }
           if(patch){
             if(step.tool==='Patch' && step.sourceHash && step.sourceHash===e.sourceHash){
               call.input=patchText(patch.changes)
@@ -201,14 +245,25 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
   }
   guard()
   if(profiles!==await readFile(profileFile,'utf8')||oc&&journal!==opencodeJournalPath(peer))return unavailable('restricted')
-  const selected=step.sourceHash?calls.filter(c=>c.step.sourceHash===step.sourceHash):legacy(calls,t)
+  const selected=owner?calls.filter(c=>c.action):step.sourceHash?calls.filter(c=>c.step.sourceHash===step.sourceHash):legacy(calls,t)
   if(selected.length!==1)return unavailable(selected.length?'ambiguous':'missing')
   const c=selected[0]!
-  if(c.bad||c.step.tool!==step.tool||!c.done||!c.input)return unavailable('incomplete')
+  if(c.bad||c.step.tool!==step.tool||!owner&&(!c.done||!c.input))return unavailable('incomplete')
   // A separate result row can change without changing the invocation hash.
   // Compare to the committed public-tool projection, never borrow another result.
+  if(owner&&step.resultHash&&c.step.resultHash!==step.resultHash)return unavailable('incomplete')
   if(step.output!==undefined&&(step.output!==c.step.output||!!step.isError!==!!c.step.isError))return unavailable('incomplete')
   if(step.input!==undefined&&step.input!==c.step.input)return unavailable('incomplete')
+  if(owner&&c.action){
+    const {input,output,recipient,terminal}=c.action
+    if(step.outbound&&(!recipient||!step.label?.startsWith(recipient+' · ')))return unavailable('ambiguous')
+    if(!step.outbound&&recipient)return unavailable('restricted')
+    if([input,output].some(x=>x&&blocked?.test(x)))return unavailable('restricted')
+    const data={source:runtime,input,output,recipient,completed:!!terminal,isError:c.error}
+    if(Buffer.byteLength(JSON.stringify(data))>16*1024*1024-1024)return unavailable('limit')
+    return {...data,...(input===undefined?{inputUnavailable:'incomplete' as const}:{}),
+      ...(output===undefined?{outputUnavailable:'incomplete' as const}:{})}
+  }
   if(blocked&&[c.input,c.output].some(x=>x&&blocked.test(x)))return unavailable('restricted')
   const safe=fields(c.input,c.output)
   const input=safe.input===undefined?undefined:capBody(safe.input),output=safe.output===undefined?undefined:capBody(safe.output)

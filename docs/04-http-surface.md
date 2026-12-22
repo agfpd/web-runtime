@@ -359,6 +359,43 @@ failed and unknown rows show attempted changes, not a claim about disk
 state. A script can fail before producing any FileChange. Shell writes,
 JavaScript source and command output are not evidence of an applied patch.
 
+### Optional owner action details
+
+Default: off. The rules above still apply to ordinary requests. A paired
+owner-only gateway can separately enable signed action disclosure. Configure
+`IAPEER_OWNER_ACTION_KEY_FILE` with an absolute canonical path to a private
+single-link regular file (0600, owner-only parent 0700, same UID). Provision
+32 random bytes as 64 lowercase hex characters without LF; never put the
+key in arguments, environment, logs or browser storage. This feature assumes
+a trusted host and gateway, not protection from processes running as that UID.
+Never enable on a shared or multi-user surface.
+
+Only POST /api/tool-detail with Detailed enabled and the current revision
+accepts an X-Owner-Action v1 proof. The gateway must enforce current session,
+peer allowlist, same origin and X-Action-View: 1 before signing, verify the
+response and recheck access before delivery. Request proof is dot-separated
+v1, Unix seconds, random 16-byte hex nonce and HMAC-SHA256 hex over those first
+three components and SHA256 hex of the exact body, joined with LF. Window ±15 s,
+one use per process. Response proof is v1, nonce and HMAC over response-v1,
+nonce, X-Owner-Recipient (empty unless an outgoing IAP receipt), and body hash,
+joined with LF. Require an allowed recipient for IAP. Never forward internal
+proof headers. An invalid proof is not downgraded to unsigned access.
+
+This route returns recorded tool arguments and results **including sensitive
+values**. It selects action fields, never surrounding prompts, reasoning,
+compaction summaries or files named by a tool. Arbitrary text already printed
+by a tool can itself contain private information; there is no semantic scrubber.
+Provider truncation cannot be undone. No match, ambiguous evidence, incomplete
+journals or resource limits are explicit. Limits include 16 MiB per journal
+line or response, two concurrent lookups and the journal budget above.
+New Detailed recordings commit separate result rows too. Earlier outbound
+receipts without a commitment require the preceding commitment and a matching
+receipt; unbound requests are unavailable. Script and native actions are
+distinct records, not an inferred call tree. Expanded cards expire individually
+after 30 minutes idle; mode loss, hiding, leaving the chat or access suspension
+clears the transient bodies earlier. Disable Detailed and the gateway option
+before removing the key or rolling back the paired client.
+
 ### Live runtime limits
 
 Windows are the last measurement of the current supervised session, not a

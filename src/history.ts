@@ -164,6 +164,8 @@ export class HistoryStore {
 export interface StoredToolStep {
   /** Private primary-event commitment. Never projected to either client. */
   sourceHash?: string
+  /** Full native result commitment even when the ledger only holds a prefix. */
+  resultHash?: string
   /** Multiple requests or results shared one call id. Never guess a pairing. */
   ambiguousCall?: true
   kind?: 'tool'

@@ -3606,8 +3606,11 @@ function turnInfo(t, block, isLast) {
   }
   // «Шаги» — это ДЕЙСТВИЯ: реплики агента и mid-turn конверты в счёт не идут,
   // иначе «2 steps» у хода без единого тула читалось бы как работа, которой не было.
-  const steps = block.steps.filter(x => !x.step.kind || x.step.kind === 'tool').length;
+  const tools=block.steps.filter(x => !x.step.kind || x.step.kind === 'tool');
+  const scripts=tools.some(x=>x.step.outcome)?tools.filter(x=>scriptDetail(x.step)).length:0;
+  const steps=tools.length-scripts;
   if (!(t.live && isLast) && steps) bits.push(steps + (steps === 1 ? ' step' : ' steps'));
+  if (!(t.live && isLast) && scripts) bits.push(scripts+(scripts===1?' script':' scripts'));
   if (isLast && t.tokens) bits.push(fmtTokens(t.tokens) + ' tokens');
   return bits.length ? ' · ' + bits.join(' · ') : '';
 }
@@ -3677,11 +3680,11 @@ function renderStepHtml(s, i, tkey) {
     body += '<pre class="io"><span class="iolabel">result' + (s.outputTruncated ? ' (truncated)' : '') +
       '</span>' + esc(s.output) + '</pre>';
   }
-  return '<div class="' + cls + (s.outbound?' flat open':s.input||s.output?'':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
-    '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!(s.open||s.outbound)+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
+  return '<div class="' + cls + (s.outbound?s.detailId?' private':' flat open':s.input||s.output?'':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
+    '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!(s.open||s.outbound&&!s.detailId)+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
     '<span class="tname">' + esc(name) + '</span>' +
     (label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
-    '<div class="tbody">' + body + '</div></div>';
+    (s.outbound&&s.detailId?body+'<div class="tbody"></div>':'<div class="tbody">' + body + '</div>')+'</div>';
 }
 
 // Карточка входящего IAP-конверта. Дизайн ЗАФИКСИРОВАН владельцем (17.07:
@@ -3838,7 +3841,7 @@ function handleActivity(e) {
       // Действительно новый ход. Другой ход пира, зависший живым (пропущенный
       // turn-end: разрыв SSE, рестарт сервера посреди хода), — запечатать: двух
       // живых ходов у пира не бывает, его durable-истина догонит при загрузке.
-      for (const t of arr) if (t.live) { t.live = false; t.thinking = false; t.collapsed = disclosure?.t!==t; }
+      for (const t of arr) if (t.live) { t.live = false; t.thinking = false; t.collapsed = !hasDisclosure(t); }
       arr.push(fresh);
     }
     if (peer === state.selected) renderLog(!followTail);
@@ -3893,6 +3896,8 @@ function handleActivity(e) {
     if (e.input !== undefined) { s.input = e.input; s.inputTruncated = !!e.inputTruncated; }
     if (e.outbound && e.callId && t.byCall[e.callId]) {
       const request = t.byCall[e.callId];
+      const prior=disclosures.get(request);
+      if(prior)dropDetail(prior);
       Object.assign(request, s, { at: request.at, open: request.open });
       patchTurn(t, 'result', request);
       return;
@@ -3906,7 +3911,7 @@ function handleActivity(e) {
   if (e.kind === 'tool-result') {
     const s = e.callId ? t.byCall[e.callId] : null;
     if (!s) return;
-    const showing=disclosure?.s===s&&disclosure.card.isConnected;
+    const showing=disclosures.get(s)?.card.isConnected;
     s.completed=true;s.scriptCompleted=e.scriptCompleted;
     s.output = e.output;
     s.outputTruncated = !!e.outputTruncated;
@@ -3925,7 +3930,7 @@ function handleActivity(e) {
     t.thinking = false;
     t.durationMs = e.durationMs;
     if (e.tokens) t.tokens = e.tokens;
-    t.collapsed = disclosure?.t!==t && !t.scriptBlocks?.size && !(peer===state.selected && !followTail && readingAnchor?.attr==='block' && blocksForTurn(t).some(b=>b.ref===readingAnchor.id));
+    t.collapsed = !hasDisclosure(t) && !t.scriptBlocks?.size && !(peer===state.selected && !followTail && readingAnchor?.attr==='block' && blocksForTurn(t).some(b=>b.ref===readingAnchor.id));
     patchTurn(t);
     return;
   }
@@ -3948,27 +3953,50 @@ setInterval(() => {
 // Never put tool bodies in the ledger, browser storage or render caches.
 // One visible card at a time. Rebuild/removal invalidates the DOM target.
 let detailMode=null, modeVersion=0, detailLease=0, leaseTimer, renewTimer;
+// Bodies live only in these DOM nodes. One scroll pin, independent lifetimes.
+const disclosures=new Map();
 let disclosure=null;
-function clearDisclosure(){
-  const active=disclosure;
-  disclosure=null;
-  active?.controller.abort();
-  if(active?.card.isConnected){
-    syncReading();
-    active.card.querySelector('.tbody').replaceChildren();
-    active.card.classList.remove('open');
-    active.card.querySelector('.thdr').setAttribute('aria-expanded','false');
-    preserveReading();
-  }
+function hasDisclosure(t){return [...disclosures.values()].some(d=>d.t===t)}
+function dropDetail(d){
+  if(disclosures.get(d.s)!==d)return;
+  disclosures.delete(d.s);
+  if(disclosure===d)disclosure=null;
+  clearTimeout(d.timer);
+  d.controller.abort();
+  d.card.querySelector('.tbody').replaceChildren();
+  d.card.classList.remove('open');
+  d.card.querySelector('.thdr').setAttribute('aria-expanded','false');
 }
+function clearDisclosure(t){
+  if(!disclosures.size)return;
+  syncReading();
+  for(const d of disclosures.values())if(!t||d.t===t)dropDetail(d);
+  preserveReading();
+}
+const DETAIL_IDLE=30*60*1000;
+function armDetail(d){
+  clearTimeout(d.timer);
+  const remaining=Math.min(d.expires-Date.now(),d.mono-performance.now());
+  if(remaining>0)d.timer=setTimeout(()=>armDetail(d),remaining);
+  else {syncReading();dropDetail(d);preserveReading()}
+}
+for(const event of ['pointerdown','wheel','keydown','touchmove','focusin'])document.addEventListener(event,e=>{
+  if(!e.isTrusted)return;
+  const card=e.target.closest?.('.tcard.private.open');
+  if(!card)return;
+  for(const d of disclosures.values())if(d.card===card){
+    if(Date.now()<d.expires&&performance.now()<d.mono){d.expires=Date.now()+DETAIL_IDLE;d.mono=performance.now()+DETAIL_IDLE}
+    armDetail(d);break;
+  }
+},{capture:true,passive:true});
 function modeVisible(){
-  return !!state.meta?.toolDetails && !gateLocked() && !document.hidden && !!$('detailBtn') && navigator.onLine!==false;
+  return !!state.meta?.toolDetails && !localOnly() && !gateLocked() && !document.hidden && !!$('detailBtn') && navigator.onLine!==false;
 }
 function applyMode(value){
   if(!modeVisible()||typeof value?.enabled!=='boolean'||!/^[a-f0-9]{32}$/.test(value?.revision))value=null;
   modeVersion++;
   clearTimeout(leaseTimer);clearTimeout(renewTimer);
-  if(!value?.enabled||value.revision!==detailMode?.revision){clearDisclosure();clearLabels()}
+  if(!value?.enabled||value.revision!==detailMode?.revision||detailLease<=Date.now()){clearDisclosure();clearLabels()}
   if(!value||value.revision!==detailMode?.revision)$('detailDialog')?.close();
   const entering=value?.enabled&&value.revision!==detailMode?.revision;
   detailMode=value;
@@ -3986,6 +4014,7 @@ function applyMode(value){
 }
 async function detailRequest(path,payload,controller,diagnostic){
   const headers={'Content-Type':'application/json','X-Owner':'1'};
+  if(path==='/api/tool-detail')headers['X-Action-View']='1';
   if(!full)headers['X-Session-Family']=receiptScope;
   else if(payload?.peer)headers['X-Iapeer-Peer']=payload.peer;
   const abort=controller||new AbortController();
@@ -4021,7 +4050,7 @@ $('detailConfirm').onclick=e=>{
 // Present only complete, losslessly round-trippable command records.
 // One JSON layer only: no shell parsing, quoting, substitution or markdown.
 function showCommand(line,label,tool,value){
-  if(!['Shell','shell','exec_command','Bash','bash'].includes(tool)||typeof value!=='string')return false;
+  if(typeof value!=='string'||!/^\s*[\[{]/.test(value))return false;
   let record;
   try{
     record=JSON.parse(value);
@@ -4029,16 +4058,18 @@ function showCommand(line,label,tool,value){
     if(JSON.stringify(record)!==value.replace(/"(?:[^"\\]|\\.)*"|\s+/g,m=>m[0]==='"'?m:''))return false;
   }catch{return false}
   const array=Array.isArray(record);
-  if(array?(!record.length||!record.every(v=>typeof v==='string')):
-    (!record||typeof record!=='object'||!['cmd','command'].some(k=>typeof record[k]==='string')))return false;
+  const shell=label.textContent==='input'&&['Shell','shell','exec_command','Bash','bash'].includes(tool);
+  const argv=shell&&array&&record.every(v=>typeof v==='string');
+  const command=argv||shell&&['cmd','command'].some(k=>typeof record[k]==='string');
+  if(!Object.keys(record).length)return false;
   const args=Object.entries(record);
   if(args.length>256||args.some(([key,v])=>!/^[-a-zA-Z0-9_]{1,64}$/.test(key)||
       typeof v==='string'&&/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(v)))return false;
   const list=document.createElement('span');
   list.className='argv';
-  const simple=array&&record.length===3&&/^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh|dash)$/.test(record[0])&&
+  const simple=argv&&record.length===3&&/^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh|dash)$/.test(record[0])&&
     ['-c','-lc'].includes(record[1])&&record[2]!=='';
-  label.textContent='Command';
+  if(command)label.textContent='Command';
   if(simple){
     const command=document.createElement('span');
     command.className='shell-line';list.append(command);
@@ -4047,15 +4078,37 @@ function showCommand(line,label,tool,value){
   for(const [key,v] of args){
     const arg=document.createElement('span'),name=document.createElement('span');
     name.className='arg-name';
-    name.textContent=(array?'argv['+key+']':key)+(v===''?' · empty string':typeof v==='string'?'':' · JSON');
+    name.textContent=(argv?'argv['+key+']':array?'['+key+']':key)+(v===''?' · empty string':typeof v==='string'?'':' · JSON');
     arg.className='arg-value';
-    arg.textContent=typeof v==='string'?v:JSON.stringify(v);
+    arg.textContent=typeof v==='string'?v:JSON.stringify(v,null,2);
     if(!simple)list.append(name,arg);
     else if(key==='2')list.append(arg);
     else list.firstChild.append(...(key==='1'?[' ',arg]:[arg]));
   }
   line.append(list);
   return true;
+}
+// Keep native diff coloring without dropping secondary paths, deleted
+// content, move targets or unfamiliar fields from the recorded change.
+function patchRows(value){
+  if(value.startsWith('{')){
+    try{
+      const files=JSON.parse(value);
+      if(JSON.stringify(files,null,2)===value){
+        const rows=[];
+        for(const [path,change] of Object.entries(files)){
+          if(!change||typeof change!=='object'||Array.isArray(change))break;
+          rows.push('*** '+JSON.stringify(path));
+          for(const [k,v] of Object.entries(change)){
+            rows.push('*** '+JSON.stringify(k));
+            rows.push(...(typeof v==='string'?v:JSON.stringify(v,null,2)).split('\n'));
+          }
+        }
+        if(rows.length&&Object.values(files).every(c=>c&&typeof c==='object'&&!Array.isArray(c)))return rows;
+      }
+    }catch{}
+  }
+  return value.split('\n');
 }
 function patchStatus(s){
   return s.isError||s.outcome==='failed'?'Failed · attempted changes':
@@ -4065,16 +4118,22 @@ function usableDetail(){
   return modeVisible() && detailMode?.enabled && Date.now()<detailLease;
 }
 async function disclose(card,s,t,refresh=false){
-  const previous=disclosure?.card;
+  const prior=disclosures.get(s);
   if(refresh){
-    if(previous!==card||!usableDetail())return;
-    disclosure.controller.abort();
+    if(prior?.card!==card||!usableDetail())return;
+    clearTimeout(prior.timer);
+    prior.controller.abort();
   }else{
-    clearDisclosure();
-    if(previous===card||!usableDetail())return;
+    if(prior){syncReading();dropDetail(prior);preserveReading();return}
+    if(!usableDetail())return;
+    if(disclosure)disclosure.pin=false;
   }
   const revision=detailMode.revision,peer=t.peer,turnId=t.key,detailId=s.detailId;
-  const job=disclosure={card,s,t,controller:new AbortController(),pin:refresh?disclosure.pin:true};
+  const job={card,s,t,controller:new AbortController(),pin:prior?prior.pin:true,expires:prior?.expires??Date.now()+DETAIL_IDLE,mono:prior?.mono??performance.now()+DETAIL_IDLE};
+  disclosures.set(s,job);
+  if(!prior||disclosure===prior)disclosure=job;
+  armDetail(job);
+  if(disclosures.get(s)!==job)return;
   notePosition();
   const body=card.querySelector('.tbody');
   const show=text=>{
@@ -4086,9 +4145,10 @@ async function disclose(card,s,t,refresh=false){
   if(!detailId){show('Details unavailable for this source or restricted step.');return}
   if(!refresh)show('Loading details…');
   const result=await detailRequest('/api/tool-detail',{peer,turnId,detailId,revision},job.controller,job);
-  if(disclosure!==job||!card.isConnected||!usableDetail()||detailMode.revision!==revision||
+  if(disclosures.get(s)!==job||Date.now()>=job.expires||!card.isConnected||!usableDetail()||detailMode.revision!==revision||
     state.selected!==peer||!allowed(peer)||turnById(peer,turnId)!==t||t.steps[Number(card.dataset.step)]!==s)return;
   if(!result||result.peer!==peer||result.turnId!==turnId||result.detailId!==detailId||result.tool!==s.tool||result.revision!==revision){
+    if([401,403,409].includes(job.status)){applyMode(null);readMode();return}
     show(({404:'Exact invocation no longer available. Reload history.',403:'Access denied.',409:'Mode or session changed.',200:'Detail response did not match this step.'})[job.status]||'Could not load details. Close and reopen to retry.');
     readMode();return;
   }
@@ -4112,14 +4172,15 @@ async function disclose(card,s,t,refresh=false){
     line.append(label);
     if(s.tool==='Patch'&&key==='input'&&!reason&&typeof value==='string'){
       label.textContent=(result.source==='codex'?'Changes':'Files · diff not recorded')+(truncated?' (truncated)':'');
-      const rows=value.split('\n');
-      for(let i=0;i<rows.length;i++){
+      const rows=value.length<500000?patchRows(value):null;
+      if(!rows||rows.length>10000)line.append(document.createTextNode(value));
+      else for(let i=0;i<rows.length;i++){
         const row=rows[i],span=document.createElement('span');
         span.className=row.startsWith('+')?'diff-add':row.startsWith('-')?'diff-del':row.startsWith('*** ')?'diff-file':'';
         span.textContent=row+(i<rows.length-1?'\n':'');
         line.append(span);
       }
-    }else if(key!=='input'||truncated||reason||!showCommand(line,label,s.tool,value))
+    }else if(key==='label'||truncated||reason||!showCommand(line,label,s.tool,value))
       line.append(document.createTextNode(reason?'Unavailable: '+reason:typeof value==='string'?value:'Unavailable'));
     body.append(line);
   }
@@ -4131,7 +4192,7 @@ async function disclose(card,s,t,refresh=false){
 window.addEventListener('offline',()=>applyMode(null));
 window.addEventListener('online',()=>readMode());
 window.addEventListener('pageshow',e=>{if(e.persisted)readMode()});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)readMode()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)applyMode(null);else readMode()});
 
 function resetPanel(){
   state.activitySummary=Object.create(null);
@@ -6477,7 +6538,7 @@ $('log').addEventListener('click', e => {
   if (turnHead) {
     const block = turnHead.parentElement;
     const t = (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
-    if (t) { if(disclosure?.t===t)clearDisclosure(); t.collapsed = !t.collapsed; patchTurn(t); }
+    if (t) { clearDisclosure(t); t.collapsed = !t.collapsed; patchTurn(t); }
   }
 });
 // Автодогрузка старших страниц при скролле к верху — только когда владелец УЖЕ
@@ -6683,8 +6744,8 @@ function notePosition(){
   readingAnchor=followTail?null:readPosition();
 }
 function syncReading(){
-  const d=disclosure;
-  if(d?.card.isConnected){
+  for(const d of disclosures.values()){
+    if(!d.card.isConnected)continue;
     const r=d.card.getBoundingClientRect();
     d.top=d.pin && r.bottom>$('chatHeader').getBoundingClientRect().bottom && r.top<$('composerWrap').getBoundingClientRect().top?r.top:null;
     d.scrolls=new Map([...d.card.querySelectorAll('pre.io')].map(n=>[n.dataset.field,n.scrollTop]));
@@ -6705,16 +6766,19 @@ chatLog.addEventListener('scroll',()=>{
 },{passive:true});
 // Restore only the same invocation, in the same authorized DOM update.
 function retainDisclosure(){
-  const d=disclosure;
-  if(!d)return false;
+  let restored=false;
+  for(const d of disclosures.values())restored=retainCard(d)||restored;
+  return restored;
+}
+function retainCard(d){
   const {card,t,s}=d;
-  if(!usableDetail()||t.peer!==state.selected||!allowed(t.peer)||turnById(t.peer,t.key)!==t){
-    clearDisclosure();return false;
+  if(Date.now()>=d.expires||!usableDetail()||t.peer!==state.selected||!allowed(t.peer)||turnById(t.peer,t.key)!==t){
+    dropDetail(d);return false;
   }
   if(!card.isConnected){
     const index=t.steps.indexOf(s);
     const next=chatLog.querySelector('.tcard.private[data-turn="'+CSS.escape(t.key)+'"][data-step="'+index+'"]');
-    if(!next||index<0){clearDisclosure();return false}
+    if(!next||index<0){dropDetail(d);return false}
     card.className=next.className+' open';
     card.querySelector('.thdr').replaceWith(next.querySelector('.thdr'));
     card.querySelector('.thdr').setAttribute('aria-expanded','true');

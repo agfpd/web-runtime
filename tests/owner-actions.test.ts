@@ -1,0 +1,101 @@
+import {test,expect} from 'bun:test'
+import {createHash,createHmac,randomBytes} from 'node:crypto'
+import {mkdtempSync,realpathSync,writeFileSync,mkdirSync,rmSync,chmodSync,symlinkSync,linkSync,unlinkSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {OwnerActions} from '../src/ownerAction.ts'
+import {ToolDetails} from '../src/toolDetails.ts'
+import {ActivityEngine,newOpencodeReducer,bindSource,nativeParser,claudeProjectDirName} from '../src/activity.ts'
+import {noteFleetSnapshot} from '../src/opencode.ts'
+
+const key=randomBytes(32)
+const mac=(body:string)=>createHmac('sha256',key).update(body).digest('hex')
+const hash=(body:string)=>createHash('sha256').update(body).digest('hex')
+function sign(body:string,ts=Math.floor(Date.now()/1000)){
+  const n=randomBytes(16).toString('hex')
+  return ['v1',ts,n,mac(['v1',ts,n,hash(body)].join('\n'))].join('.')
+}
+const temporary=()=>realpathSync(mkdtempSync(join(tmpdir(),'owner-actions-')))
+test('private installation key, signed exact bytes, deadline, one use and revocation',()=>{
+  const root=temporary(),file=root+'/key',action=new OwnerActions(file)
+  try{
+    const proof=sign('body')
+    expect(action.verify(proof,'body')).toBeUndefined()
+    writeFileSync(file,key.toString('hex'),{mode:0o600})
+    symlinkSync(file,root+'/alias')
+    expect(new OwnerActions(root+'/alias').enabled).toBeFalse()
+    chmodSync(root,0o755);expect(action.enabled).toBeFalse();chmodSync(root,0o700)
+    chmodSync(file,0o640);expect(action.enabled).toBeFalse();chmodSync(file,0o600)
+    linkSync(file,root+'/link');expect(action.enabled).toBeFalse();unlinkSync(root+'/link')
+    expect(action.verify(sign('body',1_700_000_000),'body')).toBeUndefined()
+    expect(action.verify(proof,'body ')).toBeUndefined()
+    const reply=action.verify(proof,'body')!
+    expect(action.verify(proof,'body')).toBeUndefined()
+    unlinkSync(file)
+    expect(reply({}).status).toBe(403)
+  }finally{rmSync(root,{recursive:true,force:true})}
+})
+
+for(const runtime of ['codex','claude','opencode'])test('signed '+runtime+' nested tool: exact input and long error, no adjacent blocks',async()=>{
+ const home=temporary(),root=home+'/.iapeer',peer='example',cwd=home+'/work'
+ try{
+  const oc=runtime==='opencode',codex=runtime==='codex'
+  const sid='01000000-0000-4000-8000-000000000051',id='c1'
+  const dir=home+(oc?'/oc':codex?'/.codex/sessions':'/.claude/projects/'+claudeProjectDirName(cwd))
+  const file=join(dir,oc?'events.jsonl':(codex?'rollout-':'')+sid+'.jsonl')
+  const secret='password=MARKER',name='external future',error='x'.repeat(90000)+'TAIL_51'
+  const input={command:'cat .env',nested:[{secret}]}
+  const ts=1800000000000,timestamp=new Date(ts).toISOString()
+  const meta={timestamp,cwd,sessionId:sid}
+  const rows=codex?[
+    {type:'session_meta',payload:{id:sid,cwd,instructions:'HIDDEN'}},
+    {type:'event_msg',payload:{type:'task_started',turn_id:'demo'}},
+    {type:'response_item',payload:{type:'reasoning',summary:'HIDDEN'}},
+    {type:'response_item',payload:{type:'function_call',namespace:'mcp__demo',name,arguments:JSON.stringify(input),call_id:id}},
+    {type:'response_item',payload:{type:'function_call_output',call_id:id,output:[{type:'input_text',text:error}]}}
+  ]:oc?['running','error'].map((status,i)=>({schema:1,seq:i+1,time:ts+i,identity:'opencode-'+peer,launchID:'lch_run',sessionID:sid,
+    type:'message.part.updated',properties:{sessionID:sid,ignored:'HIDDEN',part:{id:'p1',messageID:'m1',sessionID:sid,type:'tool',
+    callID:id,tool:name,state:{status,input,...(i?{error,metadata:{more:'DATA'}}:{})}}}})):[
+    {...meta,type:'assistant',message:{content:[{type:'thinking',thinking:'HIDDEN'},{type:'tool_use',name,id,input}]}},
+    {...meta,type:'user',message:{content:[{type:'tool_result',tool_use_id:id,content:[{type:'text',text:error}],is_error:true},{type:'text',text:'HIDDEN'}]}}
+  ]
+  mkdirSync(dir,{recursive:true});mkdirSync(root)
+  writeFileSync(root+'/peers-profiles.json',JSON.stringify({peers:[{personality:peer,cwd}]}))
+  if(oc)noteFleetSnapshot({peers:[{personality:peer,runtimes:[{runtime,private_dir:dir}]}]})
+  const text=rows.map(r=>JSON.stringify(r)+'\n').join('')
+  writeFileSync(file,text)
+  const env={HOME:home,IAPEER_ROOT:root,IAPEER_OWNER_ACTION_KEY_FILE:home+'/key'}
+  writeFileSync(home+'/key',key.toString('hex'),{mode:0o600})
+  mkdirSync(root+'/runtimes/web/history',{recursive:true})
+  writeFileSync(root+'/runtimes/web/history/tool-mode','detailed\n')
+  const parse=nativeParser(runtime,undefined,undefined,sid),reduce=newOpencodeReducer()
+  const watcher={turnSteps:[],steps:0,turnByCall:new Map()}
+  for(const o of rows)for(const e of bindSource(file,runtime,o,parse?parse(o):reduce.reduce(o) as any))
+    (ActivityEngine.prototype as any).absorbStep(watcher,e)
+  const turn:any={id:peer+':42',peer,runtime,steps:watcher.turnSteps}
+  const details=new ToolDetails(env),opts:any={turns:{getTurn:()=>turn}}
+  const history:any=details.history(turn)
+  expect(history.steps).toHaveLength(1)
+  expect(history.steps[0].tool).toBe('Tool')
+  expect(JSON.stringify(history)).not.toMatch(/MARKER|TAIL_51|HIDDEN|sourceHash|resultHash/)
+  const {revision}=await (await details.handle(new Request('http://localhost/api/detail-mode'),opts,true)).json() as any
+  const body=JSON.stringify({revision,peer,turnId:turn.id,detailId:history.steps[0].detailId})
+  const post=(proof?:string)=>details.handle(new Request('http://localhost/api/tool-detail',{method:'POST',body,
+    headers:{'Content-Type':'application/json','X-Owner':'1','sec-fetch-site':'same-origin',origin:'http://localhost',host:'localhost',
+      'X-Iapeer-Peer':peer,'content-length':String(body.length),...(proof?{'X-Owner-Action':proof}:{})}}),opts,false)
+  expect((await post()).status).toBe(404)
+  expect((await post(sign(body+' '))).status).toBe(403)
+  const proof=sign(body),response=await post(proof),data=await response.text(),nonce=proof.split('.')[2]!
+  expect(response.headers.get('x-owner-action')).toBe('v1.'+nonce+'.'+mac(['response-v1',nonce,'',hash(data)].join('\n')))
+  expect(response.headers.get('cache-control')).toContain('no-store')
+  expect(data).not.toContain('HIDDEN')
+  const decoded=JSON.parse(data)
+  expect(decoded.input).toContain(name)
+  expect(decoded.input).toContain(secret)
+  expect(decoded.output).toContain(error)
+  if(!codex)expect(decoded.isError).toBeTrue()
+  expect((await post(proof)).status).toBe(403)
+  writeFileSync(file,text.replace('TAIL_51','REPLACED'))
+  expect(await (await post(sign(body))).json()).toHaveProperty('unavailable')
+ }finally{rmSync(home,{recursive:true,force:true})}
+})

@@ -1,3 +1,4 @@
+import {OwnerActions} from './ownerAction.ts'
 import {fields,restricted,publicText,correspondence} from './visibility.ts'
 import {createHmac, randomBytes} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
@@ -37,7 +38,9 @@ export class ToolDetails{
   private readonly key=randomBytes(32)
   private revision=nonce()
   private listeners=new Set<(mode:Mode)=>void>()
+  readonly owner:OwnerActions
   constructor(private env:NodeJS.ProcessEnv){
+    this.owner=new OwnerActions(env.IAPEER_OWNER_ACTION_KEY_FILE)
     this.file=join(dirname(historyFilePath(env)),'tool-mode')
   }
   private current():Mode{
@@ -55,6 +58,10 @@ export class ToolDetails{
     const key=live?[peer,turn,'invocation',live,s.tool,s.sourceHash]:[peer,turn,index,s]
     return createHmac('sha256',this.key).update(JSON.stringify(key)).digest('hex').slice(0,32)
   }
+  // Provider identifiers can themselves embed error bodies (OpenCode).
+  private publicCall(peer:string,turn:string,id:string){
+    return createHmac('sha256',this.key).update(JSON.stringify([peer,turn,id])).digest('hex').slice(0,32)
+  }
   private project(s:StoredToolStep,peer:string,turn:string,index:string){
     const {input,output,label}=s
     // Project by allowlist: additions to the source format are never public by default.
@@ -62,11 +69,12 @@ export class ToolDetails{
     for(const key of ['peer','ts','seq','turnId','callId','kind','at','tool','outbound','inputTruncated','outputTruncated','isError']){
       if(Object.hasOwn(s,key))row[key]=(s as unknown as Record<string,unknown>)[key]
     }
+    if(typeof row.callId==='string')row.callId=this.publicCall(peer,turn,row.callId)
     if(status(s.outcome))row.outcome=s.outcome
-    if(s.outbound && s.tool==='IAP')return {...row,input:correspondence(input??''),label:label&&/^[a-z][a-z0-9-]{0,31} · ([a-z][a-z0-9-]{0,31}( [(]requested[)])?|channel unknown)$/.test(label)?label:undefined}
+    if(s.outbound && s.tool==='IAP')return {...row,...(this.owner.enabled?{detailId:this.id(peer,turn,index,s)}:{}),input:correspondence(input??''),label:label&&/^[a-z][a-z0-9-]{0,31} · ([a-z][a-z0-9-]{0,31}( [(]requested[)])?|channel unknown)$/.test(label)?label:undefined}
     if(!eligible(s))row.tool='Tool'
     return {...row,completed:output!==undefined,scriptCompleted:output?.startsWith('Script completed\n'),
-      ...(eligible(s)?{detailId:this.id(peer,turn,index,s)}:{})}
+      ...(eligible(s)||this.owner.enabled?{detailId:this.id(peer,turn,index,s)}:{})}
   }
   history(t:StoredTurn){
     return {...pick(t,['id','peer','runtime','startedAt','endedAt','durationMs','tokens','afterId','bodiesTrimmed']),inbound:t.inbound&&inbound(t.inbound),steps:t.steps.map((s,i)=>s.kind==='text'?comment(s):s.kind==='inbound'?inbound(s):this.project(s,t.peer,t.id,'h'+i))}
@@ -75,7 +83,7 @@ export class ToolDetails{
     if(e.kind==='tool')return this.project(e,e.peer,e.turnId,'l'+e.seq+':'+(e.callId||''))
     if(e.kind==='tool-result'){
       const {output,peer,ts,seq,turnId,callId,kind,outputTruncated,isError}=e
-      const r={peer,ts,seq,turnId,callId,kind,outputTruncated,isError}
+      const r={peer,ts,seq,turnId,callId:callId&&this.publicCall(peer,turnId,callId),kind,outputTruncated,isError}
       return {...r,completed:true,scriptCompleted:output?.startsWith('Script completed\n')}
     }
     if(e.kind==='text')return comment(e)
@@ -101,16 +109,18 @@ export class ToolDetails{
     if(!step)return
     const runtime=ring.find(e=>e.kind==='turn-start')?.runtime||row?.runtime||''
     const target={step:step as StoredToolStep,sequence:calls as StoredToolStep[],slot:calls.indexOf(step),runtime}
-    if(!step.callId)return target
+    if(!step.callId||step.outbound)return target
     if(calls.filter(e=>e.callId===step.callId).length!==1)return
     const results=ring.filter((e):e is Extract<ActivityEvent,{kind:'tool-result'}>=>e.kind==='tool-result'&&e.callId===step.callId&&e.seq>step.seq)
     if(!results.length)return target
     if(results.length!==1)return
-    const {output,isError,outputTruncated}=results[0]!
-    return {...target,step:{...step,output,isError,outputTruncated}}
+    const {output,isError,outputTruncated,resultHash}=results[0]!
+    return {...target,step:{...step,output,isError,outputTruncated,resultHash}}
   }
   async handle(req:Request,opts:ConsoleServerOptions,mode:boolean){
     const panel=new URL(req.url).pathname==='/api/current-tool'
+    const signature=req.headers.get('x-owner-action')
+    if(signature!==null&&(mode||panel||new URL(req.url).pathname!=='/api/tool-detail'))return reply(403)
     if(mode&&req.method==='GET')return reply(200,this.current())
     if(req.method!=='POST'||req.headers.get('x-owner')!=='1'||req.headers.get('sec-fetch-site')!=='same-origin'||
       req.headers.get('content-type')!=='application/json'||!req.headers.get('origin'))return reply(403)
@@ -119,6 +129,9 @@ export class ToolDetails{
       const n=Number(req.headers.get('content-length'))
       if(!n||n>1024)return reply(400)
       const raw=await req.text()
+      if(signature!==null&&Buffer.byteLength(raw)!==n)return reply(400)
+      const signed=signature!==null?this.owner.verify(signature,raw):undefined
+      if(signature!==null&&!signed)return reply(403)
       const parsed=JSON.parse(raw)
       if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||
          Object.keys(parsed).length!==(mode||panel?2:4)|| (raw.match(/"\s*:/g)?.length??0)!==(mode||panel?2:4))return reply(400)
@@ -144,8 +157,33 @@ export class ToolDetails{
       if(!this.current().enabled||typeof peer!=='string'||!NAME_RE.test(peer)||req.headers.get('x-iapeer-peer')!==peer||
         typeof turnId!=='string'||!turnId.startsWith(peer+':')||typeof detailId!=='string'||!/^[a-f0-9]{32}$/.test(detailId))return reply(403)
       const target=this.find(opts,peer,turnId,detailId)
-      if(!target||!eligible(target.step))return reply(404)
+      if(!target||!signed&&!eligible(target.step))return reply(404)
+      if(signed){
+        const {step}=target
+        const receipt=step.outbound&&step.tool==='IAP'
+        const dest=receipt?step.label?.split(' · ')[0]:''
+        if(peer==='iapeer-system'||receipt&&(!dest||!NAME_RE.test(dest)))return reply(403)
+        const tool=receipt?'IAP':eligible(step)?step.tool:'Tool'
+        const base={peer,turnId,detailId,revision,tool}
+        const result=step.ambiguousCall?{unavailable:'ambiguous'}:
+          await primary(this.env,peer,{...target,owner:true},null,req.signal)
+        if(!this.current().enabled||revision!==this.revision||req.signal.aborted)return reply(409)
+        const fresh=this.find(opts,peer,turnId,detailId)
+        if(!fresh||fresh.runtime!==target.runtime||fresh.step.sourceHash!==step.sourceHash||
+          fresh.step.ambiguousCall&&!step.ambiguousCall)return reply(404)
+        if(!('source' in result))return signed({...base,...result},dest)
+        const {recipient,...payload}=result
+        if((recipient||'')!==dest)return reply(403)
+        if(tool!==step.tool){
+          payload.input=JSON.stringify({tool:step.tool,input:payload.input},null,2)
+          delete payload.inputUnavailable
+        }
+        return signed({...base,...payload,outcome:status(step.outcome)},recipient)
+      }
       const {step}=target
+      // An OpenCode compaction is internal context, not a tool result.
+      if(target.runtime==='opencode'&&step.label==='context compacted'&&step.tool==='compact')
+        return reply(200,{peer,turnId,detailId,revision,tool:step.tool,unavailable:'restricted'})
       if(step.ambiguousCall)return reply(200,{peer,turnId,detailId,revision,tool:step.tool,unavailable:'ambiguous'})
       const lower=['bash','read','edit','write','grep','glob'].includes(step.tool)
       // A filename-only record cannot bind a diff. Preserve the existing

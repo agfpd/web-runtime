@@ -562,7 +562,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           owner: opts.owner,
           runtime: RUNTIME,
           version: VERSION,
-          chatPreviews: 1, toolDetails: 1, boundTts: 1, boundFiles: 1, photoStage: 1, videoStage: 1,
+          chatPreviews: 1, toolDetails: 1, ...(details.owner.enabled?{ownerActions:1}:{}), boundTts: 1, boundFiles: 1, photoStage: 1, videoStage: 1,
           recoverPage: 40,
           messagePage: 40,
           turnPage: 12,
