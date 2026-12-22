@@ -510,3 +510,30 @@ updates continue. Reopening the selected activity stream reconciles missed
 completed turns using the existing session page then older pages up to the
 known boundary (limited to retained history). The message stream has a
 separate cursor. Neither reconciliation runs on an ordinary tab switch.
+
+### Prepared first screens (0.22.57)
+
+Only a visible, online paired client with a verified session, the 40/12
+page contract and no data-saver request speculates. It reads the existing
+scoped turns then messages, one low-priority request at a time, for up to
+four other agents. Hover, unread state and activity during the last hour
+determine priority. Selection cancels background work. No per-agent push
+subscriptions, detail requests, attachment fetches or acknowledgements are
+made by the queue. A prepared page has a five-minute reuse window and a
+750,000 UTF-16 unit JSON admission limit per response. Speculation does not
+populate offline scopes, unread counts or replay cursors.
+
+After a real selection, normal history and offline rules apply. A separate
+pool retains ordinary detached nodes for up to three visited screens,
+favoring frequent visits (60 nodes per screen; one million markup units
+per screen for both pools). Media, pending rows and private disclosures
+are not parked. The ledger of already visited chats is separate. The
+pools are tab-only and cleared on access suspension, offline and pagehide.
+
+The initial scoped turns page with limit 12 and the subscribed activity
+stream (event turn-head) may carry the same 32 lowercase hex head. Two
+opaque, process-local equality hints cover the session boundaries and the
+peer's turn revision including out-of-order completions. They authorize
+nothing. Compare only on the current subscription. A mismatch or absent
+event uses normal turn recovery; a changed boundary also reconciles the
+scoped messages. Unchanged projections need no new turns request.

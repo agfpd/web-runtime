@@ -326,6 +326,10 @@ export interface TurnQuery {
 
 export class TurnStore {
   private turns: StoredTurn[] = []
+  // Opaque process-local revision, not a fingerprint of any turn body.
+  private changes = new Map<string,number>()
+  private revision=0
+  version(peer:string){return this.changes.get(peer)??0}
 
   constructor(
     private file: string,
@@ -352,13 +356,22 @@ export class TurnStore {
     }
     chunks.sort((a, b) => a.startedAt - b.startedAt)
     this.turns = chunks.slice(-this.memoryMax)
+    this.changes.clear()
+    for(const t of this.turns)this.changes.set(t.peer,++this.revision)
     return this.turns.length
   }
 
   append(turn: StoredTurn): void {
     const bounded = trimTurnBodies(turn)
     this.turns.push(bounded)
-    if (this.turns.length > this.memoryMax) this.turns.splice(0, this.turns.length - this.memoryMax)
+    this.changes.set(turn.peer,++this.revision)
+    if(this.turns.length>this.memoryMax){
+      const removed=this.turns.splice(0,this.turns.length-this.memoryMax)
+      for(const row of removed){
+        if(this.turns.some(t=>t.peer===row.peer))this.changes.set(row.peer,++this.revision)
+        else this.changes.delete(row.peer)
+      }
+    }
     try {
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
       if (existsSync(this.file) && statSync(this.file).size >= this.rotateBytes) {

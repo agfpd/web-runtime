@@ -121,7 +121,7 @@ function client(fetchJson: (url: string) => Promise<any>) {
   } as any
   const log = { scrollHeight: 100, scrollTop: 20 }
   const renderPeers: string[] = []
-  const functions = ['mergeMessages', 'loadRecent', 'loadPeerHistory', 'loadPeerTurns', 'hasOlderHistory', 'loadOlder'].map(extract).join('\n')
+  const functions = ['mergeMessages', 'loadRecent', 'loadPeerHistory', 'restoreTurn', 'loadPeerTurns', 'hasOlderHistory', 'loadOlder'].map(extract).join('\n')
   const api = new Function('state', 'fetchJson', '$', 'renderLog', 'liveTurn', functions + '\nreturn { loadRecent, loadPeerHistory, loadOlder, hasOlderHistory };')(
     state, fetchJson, () => log, () => renderPeers.push(state.selected), () => null,
   )
@@ -274,7 +274,7 @@ test('turn catch-up commits all pages or none, retaining disclosures and older c
   const fetchJson=async(url:string)=>url.includes('&before=3&beforeId=boris%3A3')?
     {status:200,body:{turns:[turn(1),turn(2)],hasOlder:false}}:
     {status:200,body:{turns:[{...turn(3),steps}],hasOlder:true}}
-  const read=new Function('state','fetchJson','disclosures','liveTurn',extract('loadPeerTurns')+';return loadPeerTurns')(state,fetchJson,disclosures,()=>pending)
+  const read=new Function('state','fetchJson','disclosures','liveTurn',extract('restoreTurn')+extract('loadPeerTurns')+';return loadPeerTurns')(state,fetchJson,disclosures,()=>pending)
   const gap={valid:()=>true,floor:1,stop:'boris:1',pages:[]}
   expect(await read('boris',false,gap)).toBe(true)
   expect(state.turns.boris).toEqual([prior,pending])
@@ -284,4 +284,72 @@ test('turn catch-up commits all pages or none, retaining disclosures and older c
   expect(state.turns.boris[2].live).toBe(false)
   expect(disclosures.get(state.turns.boris[2].steps[0])?.t).toBe(state.turns.boris[2])
   expect(state.olderTurnsBefore.boris).toBe(1)
+})
+
+test('turn head matches subscription and changes with sessions or a late completion, not a different peer',async()=>{
+  const turns=new TurnStore(join(tmp,'heads'))
+  turns.append(turn(20))
+  let starts=[10]
+  const srv=startConsoleServer({port:0,owner:'arthur',hub:new MessageHub(),turns,
+    activity:{subscribe:()=>()=>{}} as any,sessionStarts:()=>starts,send:async()=>({ok:true}),
+    env:{IAPEER_ROOT:tmp,IAPEER_TEST_SANDBOX:'1'}})
+  const get=(path:string)=>fetch('http://127.0.0.1:'+srv.port+'/api/'+path)
+  const head=async()=>((await (await get('turns?peer=boris&scope=sessions&limit=12')).json()) as any).head
+  try{
+    const first=await head()
+    expect(first).toMatch(/^[a-f0-9]{32}$/)
+    const stream=await get('activity?peer=boris')
+    const reader=stream.body!.getReader()
+    let text=''
+    while(!text.includes('event: turn-head'))text+=new TextDecoder().decode((await reader.read()).value)
+    await reader.cancel()
+    expect(text).toContain('data: '+JSON.stringify({head:first}))
+    turns.append({...turn(30),peer:'other',id:'other:30'})
+    expect(await head()).toBe(first)
+    turns.append(turn(15))
+    const second=await head()
+    expect(second).not.toBe(first)
+    expect(second.slice(0,16)).toBe(first.slice(0,16))
+    starts=[18,12]
+    expect((await head()).slice(0,16)).not.toBe(second.slice(0,16))
+  }finally{srv.stop(true)}
+})
+
+test('client script compiles as one realm; speculation is isolated and revocable',async()=>{
+  expect(()=>new Function(script)).not.toThrow()
+  const now=Date.now(),peers=['current','cold','hot','one','two','three','four','five']
+  const state:any={selected:'current',historyLoading:{},historyLoaded:{},historyLoadError:{},
+    peers:peers.map((personality,i)=>({personality,last_active_ms:i===1?1:now-i*1000})),
+    streamEpoch:1,unread:{five:3},previews:new Map(),meta:{turnPage:12,messagePage:40}}
+  const paths:string[]=[]
+  const fetchJson=async(path:string)=>{
+    paths.push(path)
+    return {status:200,body:path.includes('messages')?{messages:[],sessionStarts:[]}:{turns:[]}}
+  }
+  const api=new Function('state','fetchJson',`
+    const window={addEventListener(){}},document={hidden:false,addEventListener(){},createElement(){return {}}};
+    const navigator={},receiptScope='family',allowed=()=>true,continuousTab=()=>true,$=()=>window,
+      isHumanPeer=()=>false,isSystemPeer=()=>false,peerActivityKey=p=>p.last_active_ms,
+      ledgerOrder=()=>[],setTimeout=()=>0;
+    ${extract('restoreTurn')}
+    ${script.slice(script.indexOf('const warmPages='),script.indexOf('const paintedRows ='))}
+    return {pumpWarm,forgetWarm,warmPages,rankWarm,hover:()=>{hoverPeer='cold'}};
+  `)(state,fetchJson)
+  expect(api.rankWarm()[0].peer).toBe('five')
+  for(let i=0;i<5;i++)await api.pumpWarm()
+  expect(paths.length).toBe(8)
+  expect(paths.every(p=>/^\/api\/(messages|turns)\?peer=\w+&scope=sessions&limit=(40|12)$/.test(p))).toBe(true)
+  expect(paths.some(p=>p.includes('current'))).toBe(false)
+  expect(api.warmPages.size).toBe(4)
+  api.hover();await api.pumpWarm()
+  expect(api.warmPages.has('cold')).toBe(true)
+  expect(api.warmPages.size).toBe(4)
+  expect(state.unread.five).toBe(3)
+  expect(state.historyLoaded).toEqual({})
+  api.forgetWarm()
+  const pending=api.pumpWarm()
+  const count=paths.length
+  api.forgetWarm();await pending
+  expect(paths.length).toBe(count)
+  expect(api.warmPages.size).toBe(0)
 })

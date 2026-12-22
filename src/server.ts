@@ -667,9 +667,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const before = Number.isFinite(beforeRaw) && beforeRaw > 0 ? beforeRaw : undefined
         const beforeId = url.searchParams.get('beforeId') ?? undefined
         const limit = Number(url.searchParams.get('limit') ?? '') || 200
+        let head:string|undefined
         let since: number | undefined
         if (scope === 'sessions' && before === undefined) {
           const starts = (opts.sessionStarts ?? recentSessionStarts)(peer, 2, env)
+          if(limit===12)head=details.turnHead(peer,starts,opts.turns.version(peer))
           if (starts.length) since = starts[starts.length - 1]
         }
         // Ходы, записанные ДО подавления своего конверта (0.15.0–0.15.2), несут на
@@ -683,7 +685,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const hasOlder = (turns.length > 0 || since !== undefined) && opts.turns.query({ peer, limit: 1,
           ...(olderBefore !== undefined ? { before: olderBefore, beforeId: turns[0]?.id ?? beforeId } : {}) }).length > 0
         const names=await historicalNames(env,peer,turns,req.signal)
-        return json(200, { turns: turns.map(t=>details.history(t,names)), hasOlder })
+        return json(200, { turns: turns.map(t=>details.history(t,names)), head, hasOlder })
       }
 
       // ── activity: per-peer live stream + panel summary (веха 2) ─────────────
@@ -693,7 +695,14 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const peer = url.searchParams.get('peer')?.trim().toLowerCase() ?? ''
         if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
         const engine = opts.activity
-        return sseResponse(send => engine.subscribe(peer, e => send('activity', JSON.stringify(details.event(e)))))
+        return sseResponse(send=>{
+          const stop=engine.subscribe(peer,e=>send('activity',JSON.stringify(details.event(e))))
+          if(opts.turns){
+            const starts=(opts.sessionStarts??recentSessionStarts)(peer,2,env)
+            send('turn-head',JSON.stringify({head:details.turnHead(peer,starts,opts.turns.version(peer))}))
+          }
+          return stop
+        })
       }
 
       if (path === '/api/activity/summary') {

@@ -51,6 +51,11 @@ export class ToolDetails{
     try{enabled=readFileSync(this.file,'utf8')==='detailed\n'}catch{}
     return {enabled,revision:this.revision}
   }
+  turnHead(peer:string,starts:number[],version:number){
+    // Opaque equality hints only; never evidence of authority.
+    const hint=(fields:unknown[])=>createHmac('sha256',this.key).update(JSON.stringify(fields)).digest('hex').slice(0,16)
+    return hint(['sessions-v1',peer,starts])+hint(['turns-v1',peer,version,this.revision,this.owner.enabled])
+  }
   pulse(){return {...this.current(),at:Date.now()}}
   listen(fn:(mode:Mode)=>void){
     this.listeners.add(fn)

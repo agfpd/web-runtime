@@ -1646,7 +1646,7 @@ const state = {
   pendingFiles: [],             // File[] queued in the composer
   commands: { control: [], aliases: [] }, // for the selected peer
   historyLoaded: Object.create(null),     // peer -> true once fetched
-  streamEpoch:0, recovery:new Map(), localScopes:new Map(),
+  heads:new Map(), streamEpoch:0, recovery:new Map(), localScopes:new Map(),
   historyLoading: Object.create(null),
   historyLoadError: Object.create(null),
   noOlder: Object.create(null),           // peer -> true when history exhausted
@@ -1869,6 +1869,10 @@ async function fetchJson(path, opts) {
   let res, text;
   try {
     if(phase==='photo')window.gateHealth(phase,'started',0);
+    if(read&&opts?.signal){
+      if(opts.signal.aborted)return {status:0,body:{}};
+      opts.signal.addEventListener('abort',()=>controller.abort(),{once:true});
+    }
     res = await fetch(path, read ? { ...opts, signal: controller.signal } : opts);
     text = await res.text();
   } catch (e) {
@@ -2017,6 +2021,8 @@ async function loadSnapshot() {
   if(state.selected && !allowed(state.selected)) $('back').click();
   for(const peer of state.previews.keys())if(!allowed(peer))state.previews.delete(peer);
   if(!previewStarted)requestPreviews();
+  if(warmJob&&!allowed(warmJob.peer))cancelWarm();
+  for(const pool of [warmPages,parked])for(const key of pool.keys())if(!allowed(key))pool.delete(key);
   if (body.version) $('daemonLabel').textContent = `daemon ${body.version}`;
   renderPeers();
   renderChatHeader();
@@ -2369,6 +2375,7 @@ function renderPeers() {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPeer(el.dataset.peer); }
     });
   }
+  scheduleWarm(state.selected?350:1200);
   renderSysInd();
   renderLegend();
   renderRuntimeRows();
@@ -2471,6 +2478,7 @@ async function loadPeerHistory(peer) {
     state.historyLoadError[peer] = true;
   } finally {
     state.historyLoading[peer] = false;
+    if(typeof scheduleWarm==='function')scheduleWarm();
     if(state.selected===peer)state.refreshChat?.(false);
     if (state.selected === peer) renderLog();
   }
@@ -2479,12 +2487,25 @@ async function loadPeerHistory(peer) {
 // История ХОДОВ (правка владельца): завершённые блоки работы приходят с сервера —
 // он их собирает и хранит, поэтому лента с блоками восстанавливается после Cmd+R,
 // а не живёт только в пределах вкладки.
+function restoreTurn(t){
+  return {
+    key: t.id, seq: 0, peer: t.peer, runtime: t.runtime || '',
+    startedAt: t.startedAt, afterId: t.afterId, awaitingOwnMsg: false,
+    inbound: t.inbound || null, inboundOpen: false,
+    steps: (t.steps || []).map(s => ({ ...s, open: false })),
+    byCall: Object.create(null), thinking: false, tokens: t.tokens,
+    live: false, durationMs: t.durationMs, collapsed: true, bodiesTrimmed: !!t.bodiesTrimmed,
+  };
+}
 async function loadPeerTurns(peer, older, gap) {
   const before = gap ? gap.before : state.olderTurnsBefore[peer];
   const query = older ? '&limit=200' + (before === undefined ? '' : '&before=' + before +
     '&beforeId=' + encodeURIComponent(gap?.beforeId || state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(state.meta?.turnPage===12?'&limit=12':'');
   const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + query);
   if (status !== 200 || !Array.isArray(body?.turns)) return false;
+  if(!older&&/^[a-f0-9]{32}$/.test(body.head)){
+    if(gap)gap.head=body.head;else state.heads?.set(peer,body.head);
+  }
   if(gap){
     if(!gap.valid()||body.turns.some(t=>t.peer!==peer||!Number.isFinite(t.startedAt)||!t.id))return false;
     // Never use a reconnect to move the user's older-history cursor.
@@ -2497,6 +2518,25 @@ async function loadPeerTurns(peer, older, gap) {
     // advance the next retry's high-water mark.
     gap.pages.unshift(body.turns);
     if(gap.more)return true;
+    const priorHead=state.heads?.get(peer);
+    if(priorHead&&gap.head&&priorHead.slice(0,16)!==gap.head.slice(0,16)){
+      const response=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&scope=sessions&limit=40');
+      const {messages,sessionStarts,cutoff,hasOlder}=response.body||{};
+      if(!gap.valid()||response.status!==200||!Array.isArray(messages)||messages.length>40||
+        !messages.every(m=>m?.peer===peer&&Number.isSafeInteger(m.id))||
+        !Array.isArray(sessionStarts)||!sessionStarts.every(Number.isFinite)||
+        !(sessionStarts.length?sessionStarts.at(-1)===cutoff:cutoff==null))return false;
+      state.cutoff[peer]=cutoff??null;state.sessionStarts[peer]=sessionStarts;
+      if(!state.showAll[peer]){
+        state.noOlder[peer]=hasOlder===false;
+        state.olderBefore[peer]=messages[0]?.id;
+        state.noOlderTurns[peer]=body.hasOlder===false;
+        state.olderTurnsBefore[peer]=first?.startedAt;
+        state.olderTurnsBeforeId[peer]=first?.id;
+      }
+      mergeMessages(messages);
+      gap.changed=true;
+    }
   }else{
     state.noOlderTurns[peer] = body.hasOlder === false || (older && !body.turns.length);
     if (body.turns.length) {
@@ -2505,14 +2545,7 @@ async function loadPeerTurns(peer, older, gap) {
     }
   }
   const live = liveTurn(peer);
-  const restored = (gap?gap.pages.flat():body.turns).map(t => ({
-    key: t.id, seq: 0, peer: t.peer, runtime: t.runtime || '',
-    startedAt: t.startedAt, afterId: t.afterId, awaitingOwnMsg: false,
-    inbound: t.inbound || null, inboundOpen: false,
-    steps: (t.steps || []).map(s => ({ ...s, open: false })),
-    byCall: Object.create(null), thinking: false, tokens: t.tokens,
-    live: false, durationMs: t.durationMs, collapsed: true, bodiesTrimmed: !!t.bodiesTrimmed,
-  }));
+  const restored = (gap?gap.pages.flat():body.turns).map(restoreTurn);
   // Живой ход (из SSE-replay) не трогаем — он ещё не записан на диск. Ключи живого
   // и durable — ОДНО пространство id (turnId = id записи): ход, успевший кончиться
   // и записаться, приходит в restored под тем же ключом — durable-истина побеждает.
@@ -2643,13 +2676,13 @@ function pendingMedia(p,images){
   }
   return cards;
 }
-function renderMessage(m, fresh, attempt) {
+function renderMessage(m, fresh, attempt, recipient=state.selected) {
   if (m.kind === 'system') {
     return '<div class="sysnote" data-row="' + m.id + '" data-execution="' + esc(m.execution||'unknown') + '">' + esc(m.text) + ' · ' + esc(fmtTs(m.ts)) + '</div>';
   }
   const metaBits = [];
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
-  const confirmed=attempt?attempt.status==='delivered':m.dir==='out' && m.peer===state.selected && m.chatId && Number.isSafeInteger(m.id);
+  const confirmed=attempt?attempt.status==='delivered':m.dir==='out' && m.peer===recipient && m.chatId && Number.isSafeInteger(m.id);
   const compact=!attempt?.files&&!m.topic&&!m.files?.length&&!m.photos?.length&&!m.attachments?.length;
   const source=m.dir==='in'&&m.runtime&&m.runtime!=='web';
   const speak=feature('tts') && m.dir==='in' && !!m.text;
@@ -2663,7 +2696,7 @@ function renderMessage(m, fresh, attempt) {
   const images=full?[]:photos(m);
   const atts = attempt?pendingMedia(attempt,images):!full ? boundFiles(m,images) : (m.attachments || []).map((_, i) => renderAttachment(m,i,images)).join('');
   const stamp=images.length&&!atts&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
-  const incoming=m.dir==='in'&&feature('files')&&m.files?.length&&m.peer===state.selected;
+  const incoming=m.dir==='in'&&feature('files')&&m.files?.length&&m.peer===recipient;
   return '<div class="msg ' + esc(m.dir) + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
     (attempt?' pending optimistic '+attempt.status+'" data-chat-id="'+esc(attempt.chatId)+'">':'" data-row="'+m.id+'">') +
     album(images,photoSizes.get(attempt||m))+'<span class="mtext md">'+renderMarkdown(m.text) + '</span>' + atts +
@@ -3193,8 +3226,152 @@ function atLedgerEnd(m){
   const last=ledgerOrder(rows,state.turns[peer]||[]).at(-1);
   return last?.kind==='msg' && last.ref===m.id;
 }
+// Speculation owns no receipt cursor, unread state or offline privileges.
+// Nothing enters the regular chat ledger until an authorized selection.
+const warmPages=new Map(), parked=new Map(), visits=new Map(), misses=new Map();
+const paintedBlocks=new WeakMap(),rowSource=new WeakMap();
+let warmJob=null,warmTimer=0,hoverPeer=null;
+function warmAllowed(){
+  return !document.hidden&&continuousTab()&&state.meta.messagePage===40&&state.meta.turnPage===12&&
+    !navigator.connection?.saveData;
+}
+function chatPrepared(peer){
+  const page=warmPages.get(peer);
+  return !!page&&page.family===receiptScope&&allowed(peer)&&warmAllowed()&&
+    Date.now()-page.at<300000;
+}
+window.chatPrepared=chatPrepared;
+function cancelWarm(){
+  clearTimeout(warmTimer);warmTimer=0;
+  warmJob?.controller.abort();
+}
+function forgetWarm(){
+  cancelWarm();warmPages.clear();parked.clear();visits.clear();misses.clear();hoverPeer=null;
+}
+for(const event of ['gate-suspend','gate-forget-previews','pagehide','offline'])
+  window.addEventListener(event,forgetWarm);
+document.addEventListener('visibilitychange',()=>document.hidden?cancelWarm():scheduleWarm());
+function scheduleWarm(delay=350){
+  if(!warmTimer&&!warmJob&&warmAllowed())warmTimer=setTimeout(pumpWarm,delay);
+}
+function rankWarm(){
+  const now=Date.now();
+  for(const pool of [warmPages,parked,visits,misses])
+    for(const peer of pool.keys())if(!allowed(peer))pool.delete(peer);
+  for(const [peer,page] of warmPages)if(now-page.at>=300000)warmPages.delete(peer);
+  return state.peers.flatMap(p=>{
+    const peer=p.personality;
+    if(peer===state.selected||isHumanPeer(p)||isSystemPeer(p)||state.historyLoaded[peer]||
+       state.historyLoading[peer]||state.historyLoadError[peer]||misses.get(peer)>now)return [];
+    const last=Math.max(peerActivityKey(p),Date.parse(state.previews.get(peer)?.ts)||0);
+    const score=peer===hoverPeer?4:state.unread[peer]?3:visits.has(peer)?2:last>now-3600000?1:0;
+    return score?[{peer,score,last}]:[];
+  }).sort((a,b)=>b.score-a.score||b.last-a.last).slice(0,4);
+}
+$('peers').addEventListener('pointerover',e=>{
+  const peer=e.target.closest('.peer')?.dataset.peer;
+  if(!peer||e.pointerType!=='mouse'||peer===hoverPeer||peer===state.selected||!allowed(peer))return;
+  hoverPeer=peer;
+  clearTimeout(warmTimer);warmTimer=0;scheduleWarm(100);
+});
+function plainRow(m){return !m.files?.length&&!m.photos?.length&&!m.attachments?.length}
+async function buildPage(peer,messages,history,valid){
+  const {messages:rows,sessionStarts:starts,cutoff}=messages;
+  if(!Array.isArray(rows)||rows.length>40||!Array.isArray(starts)||!starts.every(Number.isFinite)||
+    !(starts.length?cutoff===starts.at(-1):cutoff==null)||
+    !rows.every((m,i)=>m?.peer===peer&&Number.isSafeInteger(m.id)&&(!i||m.id>rows[i-1].id))||
+    !Array.isArray(history.turns)||history.turns.length>12||
+    !history.turns.every(t=>t.peer===peer&&t.id?.startsWith(peer+':')&&Number.isFinite(t.startedAt)))return;
+  const turns=history.turns.map(restoreTurn);
+  const nodes=new Map(),byId=new Map(rows.map(m=>[m.id,m]));
+  const fragment=document.createElement('template');
+  let size=0,n=0;
+  for(const item of ledgerOrder(rows,turns)){
+    if(!valid())return;
+    const m=item.kind==='msg'?byId.get(item.ref):null;
+    if(m&&!plainRow(m))continue;
+    if(m?.text?.length>65536)continue;
+    const html=m?renderMessage(m,false,null,peer):renderTurnHtml(item);
+    if((size+=html.length)>1000000)break;
+    fragment.innerHTML=html;
+    const node=fragment.content.firstElementChild;
+    if(!node)continue;
+    (m?paintedRows:paintedBlocks).set(node,html);
+    if(m)rowSource.set(node,m);
+    nodes.set(m?m.id:item.ref,node);
+    // Yield to pending input instead of building a large page in one task.
+    if(++n%6===0)await new Promise(done=>setTimeout(done,0));
+  }
+  return {peer,family:receiptScope,at:Date.now(),messages,turns,head:history.head,hasOlder:history.hasOlder,nodes};
+}
+async function pumpWarm(){
+  warmTimer=0;
+  if(!warmAllowed()||warmJob||state.historyLoading[state.selected])return;
+  const top=rankWarm(),peer=top.find(x=>!warmPages.has(x.peer))?.peer;
+  if(!peer)return;
+  const job=warmJob={peer,controller:new AbortController()},family=receiptScope,epoch=state.streamEpoch;
+  const valid=()=>warmJob===job&&!job.controller.signal.aborted&&warmAllowed()&&family===receiptScope&&
+    allowed(peer)&&peer!==state.selected&&!state.historyLoaded[peer]&&!state.historyLoading[peer];
+  const read=async(path,limit)=>{
+    const result=await fetchJson('/api/'+path+'?peer='+encodeURIComponent(peer)+'&scope=sessions&limit='+limit,
+      {signal:job.controller.signal,cache:'no-store',priority:'low'});
+    if(!valid()||result.status!==200||!result.body||JSON.stringify(result.body).length>750000)throw Error();
+    return result.body;
+  };
+  try{
+    // Read the boundary marker first. A rollover between the two
+    // reads is then detected on subscription, not hidden by the cache.
+    const history=await read('turns',12);
+    const messages=await read('messages',40);
+    const page=await buildPage(peer,messages,history,valid);
+    if(!page)throw Error();
+    if(valid()){
+      for(const key of warmPages.keys())if(!top.some(x=>x.peer===key))warmPages.delete(key);
+      page.epoch=epoch;warmPages.set(peer,page);
+    }
+  }catch{if(valid())misses.set(peer,Date.now()+60000)}
+  finally{warmJob=null;scheduleWarm()}
+}
+function adoptPage(peer){
+  if(!chatPrepared(peer)||state.historyLoaded[peer]||state.historyLoading[peer])return;
+  const page=warmPages.get(peer),m=page.messages;
+  warmPages.delete(peer);
+  state.cutoff[peer]=m.cutoff??null;state.sessionStarts[peer]=m.sessionStarts;
+  state.noOlder[peer]=m.hasOlder===false;state.olderBefore[peer]=m.messages[0]?.id;
+  state.noOlderTurns[peer]=page.hasOlder===false;
+  state.olderTurnsBefore[peer]=page.turns[0]?.startedAt;
+  state.olderTurnsBeforeId[peer]=page.turns[0]?.key;
+  state.turns[peer]=page.turns;
+  if(/^[a-f0-9]{32}$/.test(page.head))state.heads.set(peer,page.head);
+  activitySeen.add(peer);
+  mergeMessages(m.messages);
+  if(state.meta.recoverPage===40)state.recovery.set(peer,{epoch:page.epoch,id:m.messages.at(-1)?.id||0});
+  state.localScopes.set(peer,receiptScope);
+  state.historyLoaded[peer]=true;
+  return page.nodes;
+}
+function parkChat(){
+  const peer=state.selected;
+  if(!peer||!warmAllowed()||!allowed(peer)||!state.historyLoaded[peer]||chatLog.dataset.peer!==peer)return;
+  const nodes=new Map();
+  let total=0;
+  for(const node of chatLog.children){
+    const html=paintedRows.get(node)||paintedBlocks.get(node);
+    if(!html||node.matches('.live,.pending,.turn:not(.collapsed)')||
+      node.querySelector('img,video,audio,.att,.tcard.private.open,[data-iap-id]'))continue;
+    if(nodes.size>=60||(total+=html.length)>1000000)break;
+    node.classList.remove('fresh');
+    nodes.set(node.dataset.block||Number(node.dataset.row),node);
+  }
+  parked.delete(peer);parked.set(peer,nodes);
+  if(parked.size>3){
+    const evict=[...parked.keys()].filter(key=>key!==peer).sort((a,b)=>(visits.get(a)||0)-(visits.get(b)||0))[0];
+    parked.delete(evict);
+  }
+}
+
 const paintedRows = new WeakMap();
-function renderLog(keepScroll) {
+function renderLog(keepScroll,reuse) {
   const same=chatLog.dataset.peer===state.selected;
   if(same)syncReading();
   else {refreshing('catchup',false);chatLog.dataset.peer=state.selected||'';readingAnchor=null;followTail=true;$('latest').hidden=true}
@@ -3225,7 +3402,7 @@ function renderLog(keepScroll) {
   // и остаётся там навсегда; завершённые ходы не исчезают и не срываются вниз.
   const starts = (state.sessionStarts[sel] || []).slice().sort((a, b) => a - b);
   const marked = new Set();
-  const msgHtml = new Map(), dividers=new Map();
+  const msgHtml = new Map(), dividers=new Map(),byId=new Map();
   for (const m of rows) {
     let divider = '';
     const at = Date.parse(m.ts);
@@ -3236,7 +3413,9 @@ function renderLog(keepScroll) {
       }
     }
     if(divider)dividers.set(m.id,divider);
-    msgHtml.set(m.id, renderMessage(m, false));
+    if(plainRow(m))byId.set(m.id,m);
+    const saved=reuse?.get(m.id);
+    msgHtml.set(m.id,saved&&rowSource.get(saved)===m?paintedRows.get(saved):renderMessage(m,false));
   }
   const turnsShown = (state.turns[sel] || []).filter(
     t => !(typeof cutoff === 'number' && t.startedAt < cutoff), // сессионный вид
@@ -3246,10 +3425,13 @@ function renderLog(keepScroll) {
   // Message order is stable even when turns arrive late. Keep exact matches
   // connected throughout: removing and reinserting an image loses the click
   // and restarts lazy layout. Never keep pending rows or private turn DOM.
-  const stable=new Map();
+  const stable=new Map(),blockMarkup=new Map();
+  for(const item of items)if(item.kind!=='msg')blockMarkup.set(item.ref,renderTurnHtml(item));
   if(same)for(const row of log.children){
     const id=Number(row.dataset.row);
     if(msgHtml.has(id) && paintedRows.get(row)===msgHtml.get(id))stable.set(id,row);
+    const ref=row.dataset.block;
+    if(ref&&row.classList.contains('collapsed')&&blockMarkup.has(ref)&&paintedBlocks.get(row)===blockMarkup.get(ref))stable.set(ref,row);
   }
   let cursor=log.firstElementChild, gap=older;
   function spliceUntil(stop){
@@ -3265,21 +3447,28 @@ function renderLog(keepScroll) {
     cursor=stop?.nextElementSibling;
   }
   for(const item of items){
-    if(item.kind!=='msg'){gap+=renderTurnHtml(item);continue}
-    const row=stable.get(item.ref);
-    if(row?.parentElement===log){
-      gap+=dividers.get(item.ref)||'';
-      spliceUntil(row);
-    }else gap+=(dividers.get(item.ref)||'')+msgHtml.get(item.ref);
+    const msg=item.kind==='msg',html=(msg?msgHtml:blockMarkup).get(item.ref);
+    const row=stable.get(item.ref),saved=reuse?.get(item.ref);
+    if(msg)gap+=dividers.get(item.ref)||'';
+    if(row?.parentElement===log)spliceUntil(row);
+    else if(saved&&(msg?paintedRows:paintedBlocks).get(saved)===html){
+      spliceUntil(null);
+      log.append(saved);
+    }else gap+=html;
   }
   if(!items.length && !pend.length)gap+='<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>';
   gap+=pend.map(renderPending).join('');
   spliceUntil(null);
+  for(const row of log.querySelectorAll(':scope > .turn.collapsed')){
+    const html=blockMarkup.get(row.dataset.block);
+    if(html)paintedBlocks.set(row,html);
+  }
   attachLocalPhotos();
   for(const row of log.querySelectorAll(':scope > [data-row],:scope > .pending')) {
     groupRow(row);
     const id=Number(row.dataset.row);
     if(!paintedRows.has(row) && msgHtml.has(id))paintedRows.set(row,msgHtml.get(id));
+    if(byId.has(id))rowSource.set(row,byId.get(id));
   }
 
   if(state.recovery.get(sel)?.failed){
@@ -3451,15 +3640,20 @@ function selectPeer(name,restoring=false) {
     composerWrap.classList.remove('returned-chat');
   }
   if(!restoring && name!==state.selected)enterScreen({peer:name});
+  cancelWarm();hoverPeer=null;
   resetComposer();
   rememberComposer();
+  if(name!==state.selected)parkChat();
   state.selected = name; $('input').dataset.recipient = name;
   if(localOnly())clearLimits();else loadLimits();
   delete state.unread[name];
   document.body.classList.add('chatting');
   placeSpinner();
   restoreComposer(name);
-  renderPeers(); renderChatHeader(); renderLog();
+  const reuse=adoptPage(name)||parked.get(name);
+  parked.delete(name);
+  visits.set(name,(visits.get(name)||0)+1);
+  renderPeers(); renderChatHeader(); renderLog(false,reuse);
   const saved = drafts.get(name);
   if (saved?.tail === false) { followTail = false; readingAnchor=saved.anchor; $('log').scrollTop = saved.top; preserveReading(); }
   if(localOnly()){
@@ -3468,6 +3662,7 @@ function selectPeer(name,restoring=false) {
   }
   if (!state.historyLoaded[name]||state.historyLoadError[name]) loadPeerHistory(name);
   else recoverChat(name,true);
+  scheduleWarm();
   makePicker();loadCommands(name);
   connectActivity(name);
   checkPending();
@@ -3658,7 +3853,7 @@ async function recoverTurns(peer,source,run){
   }catch{}
   if(!valid())return;
   if(gap.changed)renderLog(true);
-  if(ok)recovered('turn-gap');
+  if(ok){if(gap.head)state.heads.set(peer,gap.head);recovered('turn-gap')}
   else retryRead('turn-gap',()=>{if(valid())recoverTurns(peer,source,run)});
 }
 function connectActivity(peer) {
@@ -3674,7 +3869,15 @@ function connectActivity(peer) {
     if(source!==act.es||gateLocked())return;
     if(activitySeen.has(peer)&&state.meta?.turnPage===12){
       const run=source.recoveryRun={};
-      recoverTurns(peer,source,run);
+      const reconcile=head=>{
+        if(source!==act.es||source.recoveryRun!==run||run.done)return;
+        run.done=true;
+        if(!head||state.heads.get(peer)!==head)recoverTurns(peer,source,run);
+      };
+      source.addEventListener('turn-head',event=>{
+        try{reconcile(JSON.parse(event.data).head)}catch{reconcile(null)}
+      },{once:true});
+      setTimeout(()=>reconcile(null),650);
     }
     activitySeen.add(peer);
   });
@@ -6723,7 +6926,7 @@ function leaveChat(){
   composerWrap.classList.remove('returned-chat');
   endMobileEditing();
   clearLimits();
-  resetComposer();rememberComposer();
+  resetComposer();rememberComposer();parkChat();
   document.body.classList.remove('chatting');
   placeSpinner();
   state.selected=null;
