@@ -44,9 +44,10 @@ type Harness = {
 function freshClient(locked = false): Harness {
   const harness = [
     'const state = { turns: {}, pending: [], messages: [], selected: null };',
-    'let turnSeq = 0, disclosure = null;',
+    'let turnSeq = 0; const disclosures = new Map();',
     'const patchTurn = () => {}; const renderLog = () => {};',
     'const gateLocked = () => locked;',
+    extract('hasDisclosure'),
     extract('turnsFor'),
     extract('liveTurn'),
     extract('maxMsgIdFor'),
