@@ -47,8 +47,24 @@ export function app(item:any):Extra{
 export function safeTitle(x:unknown):string|undefined{
   if(typeof x==='string'&&x.trim()&&x.length<=512&&!/[\x00-\x1f\u202a-\u202e\u2066-\u2069{};`]|=>|\b(?:await|eval|function|console\.|tools\.)/i.test(x))return x
 }
+// Only the signed caption uses this projection. Full disclosure reads
+// the unmodified action (including the original URL) from the journal.
+function site(value:unknown){
+  if(typeof value!=='string')return ''
+  try{
+    const url=new URL(value)
+    if(!['http:','https:'].includes(url.protocol))return ''
+    const host=url.hostname
+    return host.length>32?host.slice(0,8)+'…'+host.slice(-23):host
+  }catch{return ''}
+}
+function hint(value:unknown){
+  if(typeof value!=='string')return ''
+  return value.replace(/https?:\/\/[^\s]+/gi,site).replace(/\s+/g,' ').trim()
+}
 export function webTitle(i:any){
   const a=i?.action
-  const parts=[a?.url,a?.pattern,a?.query,...(Array.isArray(a?.queries)?a.queries:[])].filter(x=>typeof x==='string'&&x.trim())
-  return parts.join(' · ')||(typeof i.query==='string'?i.query:undefined)
+  const parts=[site(a?.url),hint(a?.pattern),hint(a?.query)]
+  if(Array.isArray(a?.queries))for(const q of a.queries)parts.push(hint(q))
+  return parts.filter(Boolean).join(' · ')||hint(i.query)||undefined
 }

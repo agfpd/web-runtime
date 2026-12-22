@@ -457,8 +457,8 @@ Public fields are optional filtered identifiers (actionName, appName), fixed
 actionKinds from parsed command/change types, and webAction from the native
 action (search, openPage, findInPage, other). Only the opt-in gateway may
 forward webTitleId. This separate handle uses the signed detail POST and
-returns only the recorded query/URL/pattern or explicit Computer Use title
-as input. The client loads these on open Detailed turns, clears them like
+returns only the compact query/hostname/pattern or explicit Computer Use title
+as input. Web captions use at most three lines. Exact URLs and full search text remain in the expanded action. The client loads these on open Detailed turns, clears them like
 IAP bodies, and never treats them as HTML or links. Full action fields still
 require a separate disclosure. Unknown fields outside the recognized action
 schema are not automatically exposed. Arbitrary newly invented protocols

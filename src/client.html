@@ -573,6 +573,10 @@
   .tcard.done .thdr .tglyph { color: var(--live); }
   .tcard .thdr .tname { font-weight: 590; color: var(--label); flex: none; }
   .tcard .thdr .web-caption { display:block; white-space:pre-wrap; font-weight:400; color:var(--secondary-label); overflow-wrap:anywhere; }
+  .tcard .thdr .web-title .web-caption:not(:empty) {
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
+    overflow:hidden; white-space:normal; text-overflow:ellipsis;
+  }
   .tcard .thdr .mcp-title,.tcard .thdr .web-title,.tcard .thdr .action-title { min-width:0; overflow-wrap:anywhere; font-weight:590; color:var(--label); }
   .tcard .thdr .tlabel { color: var(--secondary-label); overflow-wrap: anywhere; min-width: 0; }
   .tcard.outbound { background: var(--chip-bg); border-right: 3px solid var(--tint); border-radius: 7px; padding: 3px 8px; margin: 4px 0; }

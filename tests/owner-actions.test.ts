@@ -155,7 +155,7 @@ test('legacy native action gaps: only source-bound additions, signed titles != d
   const file=dir+'/rollout-'+sid+'.jsonl'
   const item=(id:string,type:string,data:object={})=>({type:'event_msg',payload:{type:'item_completed',thread_id:sid,turn_id:'t',item:{type,id,...data}}})
   const direct=(call_id:string,name='exec')=>({type:'response_item',payload:{type:'custom_tool_call',name,input:'UNSEEN web.search()',call_id}})
-  const web=item('exec-w','Extension',{kind:'web.search',query:'UNSEEN',action:{type:'findInPage',url:'https://example.org/q',pattern:'UNSEEN'},results:[{snippet:'RESULT'}],instructions:'HIDDEN'})
+  const web=item('exec-w','Extension',{kind:'web.search',query:'UNSEEN',action:{type:'findInPage',url:'https://example.org/q?token=URL_MARK#x',pattern:'UNSEEN'},results:[{snippet:'RESULT'}],instructions:'HIDDEN'})
   const rows=[{type:'session_meta',payload:{id:sid,cwd}},{type:'event_msg',payload:{type:'task_started',turn_id:'t'}},
    direct('a'),web,web,item('exec-x','ImageView',{path:'/UNSEEN'}),
    item('exec-y','NewOperation',{input:'UNSEEN',output:'RESULT',status:'failed',metadata:{instructions:'HIDDEN'}}),
@@ -193,7 +193,9 @@ test('legacy native action gaps: only source-bound additions, signed titles != d
   for(const id of [saved[1].detailId,saved[1].webTitleId])expect((await post(id,false)).status).toBe(404)
   expect(saved[1].detailId).not.toBe(saved[1].webTitleId)
   const title=await (await post(saved[1].webTitleId)).json() as any
-  expect(title.input).toBe('https://example.org/q · UNSEEN')
+  expect(title.input).toBe('example.org · UNSEEN')
+  const full=await (await post(saved[1].detailId)).json() as any
+  expect(JSON.parse(full.input).action).toEqual({type:'findInPage',url:'https://example.org/q?token=URL_MARK#x',pattern:'UNSEEN'})
   expect(title.output).toBeUndefined()
   expect((await (await post(saved[5].webTitleId)).json() as any).input).toBe('TITLE')
   for(const [i,marker] of [[1,'RESULT'],[2,'/UNSEEN'],[3,'RESULT'],[4,'RESULT'],[6,'durationMs']] as const){
@@ -224,4 +226,17 @@ test('future action envelopes, not protocol, are visible across runtimes',()=>{
  for(const type of ['future_call','reasoning_call','protocol_call']){
   expect(parse({type:'response_item',payload:{type,call_id:'a'}})).toHaveLength(type==='future_call'?1:0)
  }
+})
+
+import {webTitle} from '../src/external.ts'
+test('Web caption: bound the site, retain the search, never fall back to raw URL',()=>{
+ const url='https://user:pw@'+'sub.'.repeat(40)+'example.org/a?q=UNSEEN#hidden'
+ const pattern='찾기 '.repeat(300)+'END'
+ const title=webTitle({action:{type:'findInPage',url,pattern}})!
+ expect(title.split(' · ')[0]!.length).toBeLessThanOrEqual(32)
+ expect(title).toContain('…')
+ expect(title.endsWith(pattern)).toBe(true)
+ expect(title).not.toMatch(/pw|UNSEEN|hidden/)
+ expect(webTitle({query:'https://example.org/a?q=UNSEEN'})).toBe('example.org')
+ expect(webTitle({action:{type:'search',queries:['first','second']}})).toBe('first · second')
 })
