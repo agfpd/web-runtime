@@ -224,6 +224,7 @@ const SSE_HEARTBEAT_MS = 25_000
  *  reconnects, which drives the replay below). `setup` returns the teardown. */
 function sseResponse(
   setup: (send: (event: string | undefined, data: string, id?: string) => void) => () => void,
+  pulse?: () => string,
 ): Response {
   let teardown: (() => void) | undefined
   let heartbeat: ReturnType<typeof setInterval> | undefined
@@ -242,7 +243,7 @@ function sseResponse(
       raw(`retry: 3000\n\n`)
       const send = (event: string | undefined, data: string, id?: string) =>
         raw(`${id !== undefined ? `id: ${id}\n` : ''}${event ? `event: ${event}\n` : ''}data: ${data}\n\n`)
-      heartbeat = setInterval(() => send('hb', '1'), SSE_HEARTBEAT_MS)
+      heartbeat = setInterval(() => pulse ? send('detail-pulse',pulse()) : send('hb', '1'), SSE_HEARTBEAT_MS)
       teardown = setup(send)
     },
     cancel() {
@@ -700,7 +701,11 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         if (!opts.activity) return json(503, { error: 'activity engine is not running' })
         const engine = opts.activity
         return sseResponse(send => {
-          const stopMode=details.listen(mode=>send('detail-mode',JSON.stringify(mode)))
+          // Use the existing authenticated stream, not a client keepalive.
+          const stopMode=details.listen(mode=>{
+            send('detail-mode',JSON.stringify(mode))
+            send('detail-pulse',JSON.stringify({...mode,at:Date.now()}))
+          })
           const push = () => send('summary', JSON.stringify({ peers: engine.summarySnapshot().map(({peer,busy,runtime,since,tokens,tool})=>({peer,busy,runtime,since,tokens,tool:tool==='Computer Use'||identifier(tool)?tool:undefined})) }))
           push()
           // Coalesce notification bursts to at most ~2 frames/s.
@@ -717,7 +722,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             if (pending) clearTimeout(pending)
             unsub()
           }
-        })
+        },()=>JSON.stringify(details.pulse()))
       }
 
       // ── chat: attachments download (allowlist: recorded messages only) ──────

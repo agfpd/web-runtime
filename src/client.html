@@ -2479,19 +2479,33 @@ async function loadPeerHistory(peer) {
 // История ХОДОВ (правка владельца): завершённые блоки работы приходят с сервера —
 // он их собирает и хранит, поэтому лента с блоками восстанавливается после Cmd+R,
 // а не живёт только в пределах вкладки.
-async function loadPeerTurns(peer, older) {
-  const before = state.olderTurnsBefore[peer];
+async function loadPeerTurns(peer, older, gap) {
+  const before = gap ? gap.before : state.olderTurnsBefore[peer];
   const query = older ? '&limit=200' + (before === undefined ? '' : '&before=' + before +
-    '&beforeId=' + encodeURIComponent(state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(state.meta?.turnPage===12?'&limit=12':'');
+    '&beforeId=' + encodeURIComponent(gap?.beforeId || state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(state.meta?.turnPage===12?'&limit=12':'');
   const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + query);
-  if (status !== 200 || !Array.isArray(body.turns)) return false;
-  state.noOlderTurns[peer] = body.hasOlder === false || (older && !body.turns.length);
-  if (body.turns.length) {
-    state.olderTurnsBefore[peer] = body.turns[0].startedAt;
-    state.olderTurnsBeforeId[peer] = body.turns[0].id;
+  if (status !== 200 || !Array.isArray(body?.turns)) return false;
+  if(gap){
+    if(!gap.valid()||body.turns.some(t=>t.peer!==peer||!Number.isFinite(t.startedAt)||!t.id))return false;
+    // Never use a reconnect to move the user's older-history cursor.
+    const first=body.turns[0];
+    gap.more=!!first&&body.hasOlder===true&&first.startedAt>=gap.floor&&
+      !body.turns.some(t=>t.id===gap.stop);
+    if(gap.more&&first.id===gap.beforeId)return false;
+    gap.before=first?.startedAt;gap.beforeId=first?.id;
+    // Publish the whole delta atomically. A failed older page must not
+    // advance the next retry's high-water mark.
+    gap.pages.unshift(body.turns);
+    if(gap.more)return true;
+  }else{
+    state.noOlderTurns[peer] = body.hasOlder === false || (older && !body.turns.length);
+    if (body.turns.length) {
+      state.olderTurnsBefore[peer] = body.turns[0].startedAt;
+      state.olderTurnsBeforeId[peer] = body.turns[0].id;
+    }
   }
   const live = liveTurn(peer);
-  const restored = body.turns.map(t => ({
+  const restored = (gap?gap.pages.flat():body.turns).map(t => ({
     key: t.id, seq: 0, peer: t.peer, runtime: t.runtime || '',
     startedAt: t.startedAt, afterId: t.afterId, awaitingOwnMsg: false,
     inbound: t.inbound || null, inboundOpen: false,
@@ -2505,6 +2519,24 @@ async function loadPeerTurns(peer, older) {
   const merged = new Map((state.turns[peer] || []).map(t => [t.key, t]));
   for (const t of restored) {
     const prior=merged.get(t.key);
+    if(gap){
+      // Sealed turns are immutable. Keep the actual objects: open DOM
+      // disclosures, selection and timers are bound to object identity.
+      if(prior&&!prior.live&&!prior.incomplete)continue;
+      gap.changed=true;
+      if(prior){
+        t.collapsed=prior.collapsed;t.inboundOpen=prior.inboundOpen;
+        t.scriptBlocks=prior.scriptBlocks;
+        for(const d of disclosures.values())if(d.t===prior){
+          const step=t.steps.find(s=>s.detailId&&s.detailId===d.s.detailId);
+          if(step){
+            disclosures.delete(d.s);
+            d.t=t;d.s=step;
+            disclosures.set(step,d);
+          }
+        }
+      }
+    }
     if(prior){
       t.pauseIap=prior.pauseIap;t.expiredIap=prior.expiredIap;
       if(prior.keepIap){t.keepIap=true;t.collapsed=false}
@@ -3410,7 +3442,7 @@ async function loadLimits(force=true){
 }
 window.addEventListener('gate-suspend',clearLimits);
 document.addEventListener('visibilitychange',()=>{if(pausedTab())clearLimits()});
-setInterval(()=>{if(state.selected&&!pausedTab())loadLimits()},60000);
+setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
 
 function selectPeer(name,restoring=false) {
   if(!allowed(name)||navigationLocked()||(localOnly()&&!cachedPeer(name)))return;
@@ -3605,6 +3637,30 @@ function disconnectActivity() {
   if (act.es) { act.es.close(); act.es = null; act.esPeer = null; }
 }
 
+// The live ring only replays an in-progress turn. On re-open, catch up
+// sealed turns out of band, without replacing the visible chat or its
+// pagination state. A healthy open stream never causes this read.
+const activitySeen=new Set();
+async function recoverTurns(peer,source,run){
+  const scope=receiptScope;
+  const valid=()=>source===act.es&&source.recoveryRun===run&&state.selected===peer&&
+    receiptScope===scope&&!gateLocked()&&allowed(peer);
+  const known=state.turns[peer]||[];
+  const sealed=known.filter(t=>!t.live&&!t.incomplete).at(-1);
+  const floor=known.reduce((at,t)=>t.live||t.incomplete?Math.min(at,t.startedAt):at,sealed?.startedAt??state.cutoff[peer]??0);
+  const gap={valid,floor,pages:[],stop:floor===sealed?.startedAt?sealed.key:null};
+  let ok=false;
+  try{
+    for(let page=0;valid()&&page<11;page++){
+      if(!await loadPeerTurns(peer,page>0,gap))break;
+      if(!gap.more){ok=true;break}
+    }
+  }catch{}
+  if(!valid())return;
+  if(gap.changed)renderLog(true);
+  if(ok)recovered('turn-gap');
+  else retryRead('turn-gap',()=>{if(valid())recoverTurns(peer,source,run)});
+}
 function connectActivity(peer) {
   if (gateLocked()) return;
   disconnectActivity();
@@ -3614,10 +3670,19 @@ function connectActivity(peer) {
   act.es = new EventSource('/api/activity?peer=' + encodeURIComponent(peer));
   act.esPeer = peer;
   const source=act.es;
+  source.addEventListener('open',()=>{
+    if(source!==act.es||gateLocked())return;
+    if(activitySeen.has(peer)&&state.meta?.turnPage===12){
+      const run=source.recoveryRun={};
+      recoverTurns(peer,source,run);
+    }
+    activitySeen.add(peer);
+  });
   watchSource('activity',source,()=>act.es===source,()=>connectActivity(peer));
   act.lastEventAt = Date.now();
   act.es.addEventListener('hb', () => { act.lastEventAt = Date.now(); });
   act.es.addEventListener('activity', ev => {
+    if(source!==act.es||gateLocked())return;
     act.lastEventAt = Date.now();
     let e; try { e = JSON.parse(ev.data); } catch { return; }
     handleActivity(e);
@@ -3853,8 +3918,14 @@ function handleActivity(e) {
   const peer = e.peer;
   const arr = turnsFor(peer);
   const known = e.turnId ? turnById(peer, e.turnId) : null;
+  // A watcher sends the same sequence on reconnect (possibly a suffix
+  // without turn-start). An actual rebind has a different start event.
+  const ordered=Number.isSafeInteger(e.seq)&&e.seq>0;
+  if(ordered&&known?.live&&e.seq<=known.lastSeq&&
+    (e.kind!=='turn-start'||(e.seq===known.startSeq&&e.ts===known.startTime)))return;
   if (e.kind === 'turn-start') {
     const fresh = {
+      startSeq:e.seq,startTime:e.ts,lastSeq:e.seq,
       key: e.turnId || 't' + (turnSeq + 1), seq: ++turnSeq, peer, runtime: e.runtime || '',
       startedAt: Date.parse(e.ts) || Date.now(),
       // Место хода в хронологии: сразу за последним сообщением пира. Если своё
@@ -3890,7 +3961,7 @@ function handleActivity(e) {
       // Действительно новый ход. Другой ход пира, зависший живым (пропущенный
       // turn-end: разрыв SSE, рестарт сервера посреди хода), — запечатать: двух
       // живых ходов у пира не бывает, его durable-истина догонит при загрузке.
-      for (const t of arr) if (t.live) { t.live = false; t.thinking = false; t.collapsed = !t.keepIap && !hasDisclosure(t); }
+      for (const t of arr) if (t.live) { t.live = false; t.incomplete = true; t.thinking = false; t.collapsed = !t.keepIap && !hasDisclosure(t); }
       arr.push(fresh);
     }
     if (peer === state.selected) renderLog(!followTail);
@@ -3904,6 +3975,7 @@ function handleActivity(e) {
     t = e.turnId ? turnById(peer,e.turnId) : liveTurn(peer);
     if (!t || !t.live) return;
   }
+  if(ordered)t.lastSeq=e.seq;
   if (e.kind === 'inbound') {
     // Конверт-причина хода: кто дёрнул пира и о чём. Кладём на ход целиком —
     // рендерится шапкой-причиной (◂ from) + разворачиваемой карточкой конверта.
@@ -4220,7 +4292,8 @@ for(const event of ['pointerdown','wheel','keydown','touchmove','focusin'])docum
 function modeVisible(){
   return !!state.meta?.toolDetails && !localOnly() && !gateLocked() && !pausedTab() && !!$('detailBtn') && navigator.onLine!==false;
 }
-function applyMode(value){
+const PULSE_LIMIT=600000;
+function applyMode(value,age=null){
   if(!modeVisible()||typeof value?.enabled!=='boolean'||!/^[a-f0-9]{32}$/.test(value?.revision))value=null;
   modeVersion++;
   clearTimeout(leaseTimer);clearTimeout(renewTimer);
@@ -4228,7 +4301,8 @@ function applyMode(value){
   if(!value||value.revision!==detailMode?.revision)$('detailDialog')?.close();
   const entering=value?.enabled&&value.revision!==detailMode?.revision;
   detailMode=value;
-  detailLease=value?.enabled?Date.now()+15000:0;
+  const ttl=age===null?15000:PULSE_LIMIT-age;
+  detailLease=value?.enabled?Date.now()+ttl:0;
   const btn=$('detailBtn');
   if(!btn)return;
   btn.hidden=!state.meta?.toolDetails;
@@ -4236,8 +4310,8 @@ function applyMode(value){
   document.body.classList.toggle('detailed',!!value?.enabled);
   if(value?.enabled){
     if(entering){Object.values(state.activitySummary).forEach(currentLabel);reconcileIap()}
-    leaseTimer=setTimeout(()=>applyMode(null),15000);
-    renewTimer=setTimeout(()=>readMode(),10000);
+    leaseTimer=setTimeout(()=>applyMode(null),ttl);
+    if(age===null)renewTimer=setTimeout(()=>readMode(),10000);
   }
 }
 async function detailRequest(path,payload,controller,diagnostic){
@@ -4474,10 +4548,23 @@ function connectActivitySummary() {
       if(es!==summaryStream||!modeVisible())return;
       try{applyMode(JSON.parse(ev.data))}catch{applyMode(null)}
     });
-    es.addEventListener('error',()=>{if(es===summaryStream)applyMode(null)});
+    es.addEventListener('detail-pulse',ev=>{
+      if(es!==summaryStream||!continuousTab()||typeof window.gatePulse!=='function')return;
+      try{
+        const data=JSON.parse(ev.data);
+        if(typeof data?.enabled!=='boolean'||!/^[a-f0-9]{32}$/.test(data?.revision)||!Number.isSafeInteger(data.at))return;
+        if(window.gatePulse(es,data)!==true||!Number.isFinite(data.age)||data.age<0||Math.ceil(data.age)>=PULSE_LIMIT)return;
+        if(modeVisible())applyMode({enabled:data.enabled,revision:data.revision},Math.ceil(data.age));
+      }catch{} // Invalid frames cannot extend either deadline.
+    });
+    es.addEventListener('error',()=>{
+      if(es!==summaryStream)return;
+      if(!continuousTab()||typeof window.gatePulse!=='function')applyMode(null);
+      else window.gatePulseLost?.(es);
+    });
     readMode();
   }
-  es.addEventListener('error',()=>{if(es===summaryStream)resetPanel()});
+  es.addEventListener('error',()=>{if(es===summaryStream&&!continuousTab())resetPanel()});
   es.addEventListener('summary', ev => {
     if(es!==summaryStream||gateLocked())return;
     try {
@@ -7914,11 +8001,13 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pageshow', e => { if (e.persisted) { backgroundAt = 1; resumeConsole(); } });
 window.addEventListener('online', () => { backgroundAt = 1; resumeConsole(); });
-setInterval(()=>{if(!pausedTab()&&!gateLocked()&&Object.keys(state.activitySummary).length)scheduleSnapshotRefetch()},15000);
+setInterval(()=>{if(!document.hidden&&!gateLocked()&&Object.keys(state.activitySummary).length)scheduleSnapshotRefetch()},15000);
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
 // Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —
 // он ждёт живого человека и сгорит по таймауту брокера через 300с.
-setInterval(() => { if (!pausedTab()) { loadApprovals(); loadNotices(); } }, 20_000);
+setInterval(() => { if (!document.hidden) { loadApprovals(); loadNotices(); } }, 20_000);
+// Keep a low-rate backstop even if a daemon misses a notification.
+setInterval(()=>{if(document.hidden&&continuousTab()){loadApprovals();loadNotices();loadLimits()}},120_000);
 // An installation-specific gate may keep only the currently rendered surface.
 // This capability grants no network access. Local mode is never inferred by Web.
 function localOnly(){return window.gateReady===true&&window.gateLocal===true}
@@ -8022,6 +8111,7 @@ window.addEventListener('gate-resume',()=>{
   refreshing('local',false);updateSendState();
 },true);
 window.gateContinuitySupported=true;
+window.gatePulseSupported=true;
 window.gateLocalSupported=true;
 window.gateSessionsSupported=true;
 </script>

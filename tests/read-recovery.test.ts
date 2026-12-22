@@ -46,3 +46,28 @@ test('hidden reads require a live matching family and opt-in; local and legacy p
   gate.gateContinuity=false;expect(paused()).toBe(true);gate.gateContinuity=true
   browser.onLine=false;expect(paused()).toBe(true)
 })
+
+test('only fresh accepted pulses replace the short detail timer; mode changes still clear',()=>{
+  let cleared=0
+  const timers=new Map<number,number>()
+  let seq=0
+  const source=html.slice(html.indexOf('const PULSE_LIMIT='),html.indexOf('async function detailRequest('))
+  const mode=new Function('setTimeout','clearTimeout','clearDisclosure',`
+    let detailMode=null, modeVersion=0, detailLease=0, leaseTimer, renewTimer;
+    const modeVisible=()=>true, clearLabels=()=>{}, currentLabel=()=>{}, reconcileIap=()=>{};
+    const state={activitySummary:{}}, $=()=>({close(){}}), document={body:{classList:{toggle(){}}}};
+    ${source}
+    return applyMode
+  `)((_:unknown,ms:number)=>{timers.set(++seq,ms);return seq},(id:number)=>timers.delete(id),()=>cleared++)
+  const value={revision:'a'.repeat(32),enabled:true}
+  mode(value)
+  expect([...timers.values()]).toEqual([15000,10000])
+  mode(value,1750)
+  expect([...timers.values()]).toEqual([598250])
+  const count=cleared
+  mode(value,420)
+  expect(cleared).toBe(count)
+  mode({...value,enabled:false})
+  expect(cleared).toBe(count+1)
+  expect(timers.size).toBe(0)
+})

@@ -482,10 +482,31 @@ open streams (with a peer selected), draft, reading position, disclosure
 state and normal checks. Private DOM content can remain present in a hidden
 tab, including while switching applications or minimizing a standalone app.
 The microphone is stopped and no additional browser storage is used.
-Return rechecks the 15-second detail lease and individual deadlines, not
+Return rechecks the detail lease and individual deadlines, not
 a fresh 30-minute grace period. The gateway must not renew a session based
 on background traffic. On lock, real freeze, pagehide, or an overdue access
 check it must suspend the surface and verify access before recovery.
 Operating systems may delay or suspend background work; no delivery while
 the process is frozen and no preservation of in-memory drafts on discard
 are promised.
+
+### Summary heartbeat and history recovery (0.22.56)
+
+On the existing activity summary stream, the initial mode and changes also
+carry a detail-pulse event; this event replaces the 25-second hb there.
+Its JSON contains only enabled, revision and at (server Unix milliseconds).
+The gateway validates the session on delivery, binds the frame to its
+family and checks its age against an authenticated time sample. Only a
+positive gatePulse decision on the current stream may replace the legacy
+15-second detail lease and its HTTP refresh with a 600-second maximum,
+minus frame age. It cannot extend idle, absolute or card expiry. A summary
+error signals gatePulseLost for immediate verification. Revocation,
+offline, logout and real suspension remain independent of the heartbeat.
+With no supporting overlay the original short lease still applies.
+
+Background safety polls: fleet snapshot every minute, limits, approvals
+and notices every two minutes, subject to browser scheduling. Event-driven
+updates continue. Reopening the selected activity stream reconciles missed
+completed turns using the existing session page then older pages up to the
+known boundary (limited to retained history). The message stream has a
+separate cursor. Neither reconciliation runs on an ordinary tab switch.

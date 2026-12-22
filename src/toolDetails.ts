@@ -51,6 +51,7 @@ export class ToolDetails{
     try{enabled=readFileSync(this.file,'utf8')==='detailed\n'}catch{}
     return {enabled,revision:this.revision}
   }
+  pulse(){return {...this.current(),at:Date.now()}}
   listen(fn:(mode:Mode)=>void){
     this.listeners.add(fn)
     fn(this.current())

@@ -177,3 +177,17 @@ test('a late same-time durable turn stays last without owning the live stream', 
   c.handleActivity({...end(ID,T0+2),turnId:undefined})
   expect(rows[0].live).toBe(false)
 })
+
+test('same watcher replay preserves live card identity, including a replayed suffix',()=>{
+  const c=freshClient()
+  const ring=[start(ID,T0),tool(ID,'Read',T0+500)]
+  for(const e of ring)c.handleActivity(e)
+  const current=c.state.turns.boris[0]
+  const card=current.steps[0]
+  for(const e of [...ring,ring[1]])c.handleActivity(e!)
+  expect(c.state.turns.boris[0]).toBe(current)
+  expect(current.steps).toHaveLength(1)
+  expect(current.steps[0]).toBe(card)
+  c.handleActivity(tool(ID,'Edit',T0+800))
+  expect(current.steps).toHaveLength(2)
+})

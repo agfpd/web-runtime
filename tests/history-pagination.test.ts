@@ -263,3 +263,25 @@ describe('client history pagination', () => {
     expect(c.state.noOlder.boris).toBe(true)
   })
 })
+
+test('turn catch-up commits all pages or none, retaining disclosures and older cursor', async()=>{
+  const prior={key:'boris:1',startedAt:1,collapsed:false}
+  const open={detailId:'same'}
+  const pending={key:'boris:3',live:true,startedAt:3,steps:[open]}
+  const disclosures=new Map([[open,{s:open,t:pending}]])
+  const state:any={turns:{boris:[prior,pending]},meta:{turnPage:12},olderTurnsBefore:{boris:1},olderTurnsBeforeId:{boris:'boris:1'}}
+  const steps=[{tool:'Read',detailId:'same'}]
+  const fetchJson=async(url:string)=>url.includes('&before=3&beforeId=boris%3A3')?
+    {status:200,body:{turns:[turn(1),turn(2)],hasOlder:false}}:
+    {status:200,body:{turns:[{...turn(3),steps}],hasOlder:true}}
+  const read=new Function('state','fetchJson','disclosures','liveTurn',extract('loadPeerTurns')+';return loadPeerTurns')(state,fetchJson,disclosures,()=>pending)
+  const gap={valid:()=>true,floor:1,stop:'boris:1',pages:[]}
+  expect(await read('boris',false,gap)).toBe(true)
+  expect(state.turns.boris).toEqual([prior,pending])
+  expect(await read('boris',true,gap)).toBe(true)
+  expect(state.turns.boris.map((t:any)=>t.key)).toEqual(['boris:1','boris:2','boris:3'])
+  expect(state.turns.boris[0]).toBe(prior)
+  expect(state.turns.boris[2].live).toBe(false)
+  expect(disclosures.get(state.turns.boris[2].steps[0])?.t).toBe(state.turns.boris[2])
+  expect(state.olderTurnsBefore.boris).toBe(1)
+})
