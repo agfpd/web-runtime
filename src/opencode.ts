@@ -1,3 +1,5 @@
+import {externalType} from './external.ts'
+import {identifier} from './mcp.ts'
 import {directMcp} from './mcp.ts'
 // OpenCode source for the activity engine — CONSUMER of the core-owned
 // observability ABI (iapeer docs/20-opencode.md, «Observability ABI»):
@@ -28,6 +30,10 @@ import type { StoredInbound } from './history.ts'
 
 export const OPENCODE_RUNTIME = 'opencode'
 export const OPENCODE_SCHEMA = 1
+function externalPart(part:any){
+  return externalType(part.type)&&part.state&&typeof part.state==='object'&&
+        (part.type==='tool'||typeof part.callID==='string'&&(/(?:^|[-_.])(?:tool|action|invocation)$/.test(part.type)||typeof part.tool==='string'))
+}
 
 export type OpencodeStatus = 'starting' | 'idle' | 'busy' | 'approval' | 'error' | 'stopped'
 
@@ -118,7 +124,7 @@ export function opencodeStatusBusy(status: OpencodeStatus | undefined): boolean 
 
 /** Same shape as activity.ts RawEvent (kept structural to avoid an import cycle). */
 export type OpencodeRawEvent =
-  | { kind: 'tool'; at?: number; callId?: string; tool: string; label?: string; input?: string; inputTruncated?: boolean }
+  | { kind: 'tool'; at?: number; callId?: string; tool: string; actionName?:string; label?: string; input?: string; inputTruncated?: boolean }
   | { kind: 'tool-result'; at?: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; at?: number; chars?: number }
   | { kind: 'text'; at?: number; text: string; textTruncated?: boolean }
@@ -208,6 +214,15 @@ export class OpencodeReducer {
   private closeAllOpen(): void {
     this.openMessages.clear()
     this.openTools.clear()
+  }
+
+  // The reducer also tracks lifecycle markers. Those are not external
+  // actions. Select by producer envelope, not by the name of a real tool.
+  visible(obj:any):OpencodeRawEvent[]{
+    const events=this.reduce(obj)
+    const part=obj?.type==='message.part.updated'?obj.properties?.part:null
+    if(part?.state&&part.type!=='text')return events
+    return events.filter(e=>e.kind!=='tool'&&e.kind!=='tool-result')
   }
 
   reduce(obj: unknown): OpencodeRawEvent[] {
@@ -313,7 +328,7 @@ export class OpencodeReducer {
         const list = this.pendingUser.get(part.messageID) ?? []
         list.push({ part, ...(at !== undefined ? { at } : {}) })
         this.pendingUser.set(part.messageID, list)
-      } else if (part.type === 'tool' || part.type === 'reasoning') {
+      } else if (externalPart(part) || part.type === 'reasoning') {
         // Only assistants produce these — infer the role.
         this.roles.set(part.messageID, 'assistant')
         return this.onPart(part, at)
@@ -354,8 +369,8 @@ export class OpencodeReducer {
       seen.thinking = true
       return [{ kind: 'thinking', ...stamp, ...(typeof part.text === 'string' ? { chars: part.text.length } : {}) }]
     }
-    if (part.type === 'tool' && typeof part.tool === 'string' && part.state && typeof part.state === 'object') {
-      return this.onTool(part, seen, at)
+    if (externalPart(part)) {
+      return this.onTool(typeof part.tool==='string'?part:{...part,tool:part.type}, seen, at)
     }
     return []
   }
@@ -384,7 +399,8 @@ export class OpencodeReducer {
         kind: 'tool',
         ...(startAt !== undefined ? { at: startAt } : {}),
         callId,
-        tool: this.deps.shortToolName(part.tool),
+        tool: part.type==='tool'?this.deps.shortToolName(part.tool):'Action',
+        ...(part.type!=='tool'&&identifier(part.tool)?{actionName:part.tool}:{}),
         ...directMcp(part.tool),
         ...(label !== undefined ? { label } : {}),
         ...(input ? { input: input.text, ...(input.truncated ? { inputTruncated: true } : {}) } : {}),

@@ -1,3 +1,5 @@
+import {app,kinds,safeTitle,callType,externalStep,externalItem,useType,resultType} from './external.ts'
+import {identifier} from './mcp.ts'
 import {directMcp,mcpNames} from './mcp.ts'
 import {restricted} from './visibility.ts'
 import {turnStarts} from './panel.ts'
@@ -289,7 +291,11 @@ export function claudeRichEvents(obj: unknown, hiddenCalls?: Set<string>): RawEv
     if (Array.isArray(content)) {
       for (const c of content) {
         if (!c || typeof c !== 'object') continue
-        if (c.type === 'tool_use' && typeof c.name === 'string') {
+        if (resultType(c.type)&&typeof c.tool_use_id==='string'&&!hiddenCalls?.has(c.tool_use_id)){
+          out.push({kind:'tool-result',callId:c.tool_use_id,isError:c.is_error===true})
+          continue
+        }
+        if (useType(c.type) && typeof c.name === 'string') {
           if (c.name === 'Bash' && isSessionTransitionCommand(c.input?.command)) {
             if (typeof c.id === 'string') hiddenCalls?.add(c.id)
             continue
@@ -304,7 +310,8 @@ export function claudeRichEvents(obj: unknown, hiddenCalls?: Set<string>): RawEv
           out.push({
             kind: 'tool',
             ...(typeof c.id === 'string' ? { callId: c.id } : {}),
-            tool: shortToolName(c.name),
+            tool: c.type==='tool_use'?shortToolName(c.name):'Action',
+            ...(c.type!=='tool_use'&&identifier(c.name)?{actionName:c.name}:{}),
             ...directMcp(c.name),
             ...(toolLabel(c.name, c.input) !== undefined ? { label: toolLabel(c.name, c.input) } : {}),
             ...(input !== undefined ? { input } : {}),
@@ -328,7 +335,7 @@ export function claudeRichEvents(obj: unknown, hiddenCalls?: Set<string>): RawEv
     const content = o.message?.content
     if (Array.isArray(content)) {
       for (const c of content) {
-        if (c && typeof c === 'object' && c.type === 'tool_result') {
+        if (c && typeof c === 'object' && resultType(c.type)) {
           if (hiddenCalls?.has(c.tool_use_id)) continue
           const flat = flattenResultContent(c.content)
           const capped = capBody(flat)
@@ -403,6 +410,7 @@ function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[]
         kind: 'tool',
         ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
         tool: cua ? 'Computer Use' : shortToolName(p.name),
+        ...(cua&&safeTitle(args?.title)?{caption:true}:{}),
         ...directMcp(p.name,p.namespace),
         ...(label !== undefined ? { label } : {}),
         ...(capped ? { input: capped.text, ...(capped.truncated ? { inputTruncated: true } : {}) } : {}),
@@ -435,6 +443,11 @@ function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[]
       },
     ]
   }
+  if(o?.type==='response_item'&&callType(t)&&!['function_call','custom_tool_call','local_shell_call','tool_search_call','image_generation_call'].includes(t)){
+    return [{...externalStep(p,t,t==='web_search_call'),...(typeof p.call_id==='string'?{callId:p.call_id}:{})}]
+  }
+  if(o?.type==='response_item'&&typeof t==='string'&&t.endsWith('_call_output')&&callType(t.slice(0,-7))&&typeof p.call_id==='string'&&!hiddenCalls?.has(p.call_id))
+    return [{kind:'tool-result',callId:p.call_id,...(p.error!=null?{isError:true}:{})}]
   if (t === 'local_shell_call') return [{ kind: 'tool', tool: 'shell' }]
   if (t === 'tool_search_call') return [{ kind: 'tool', tool: 'tool_search' }]
   if (t === 'image_generation_call') return [{ kind: 'tool', tool: 'image_generation' }]
@@ -602,10 +615,11 @@ function commandLabel(cmd: string): string {
 }
 
 function nativeCompletion(i: any): RawEvent | undefined {
+  if(externalItem(i))return externalStep(i,i.type==='Extension'?i.kind:i.type,i.type==='Extension'&&i.kind==='web.search')
   if (i.type === 'FileChange' && i.changes && typeof i.changes === 'object' && !Array.isArray(i.changes)) {
     const files = Object.keys(i.changes)
     const paths = capBody(files.map(path => basename(path)).join('\n'))
-    return { kind: 'tool', tool: 'Patch', label: files.length + (files.length === 1 ? ' file' : ' files'),
+    return { kind: 'tool', tool: 'Patch', ...kinds('Patch',Object.values(i.changes).map((c:any)=>c?.type)), label: files.length + (files.length === 1 ? ' file' : ' files'),
       input: paths.text, inputTruncated: paths.truncated, isError: i.status === 'failed',
       outcome: i.status === 'completed' ? 'finished' : i.status === 'failed' ? 'failed' : 'unknown' }
   }
@@ -615,7 +629,7 @@ function nativeCompletion(i: any): RawEvent | undefined {
     const failed = i.status === 'failed' || (typeof i.exit_code === 'number' && i.exit_code !== 0)
     // The wrapper already has the owner-visible input/output. Don't materialise
     // a second copy with values expanded by a helper.
-    return { kind: 'tool', tool: 'Shell', label: commandLabel(cmd),
+    return { kind: 'tool', tool: 'Shell', ...kinds('Shell',Array.isArray(i.parsed_cmd)?i.parsed_cmd.map((c:any)=>c?.type):[]), label: commandLabel(cmd),
       outcome: failed ? 'failed' : i.status === 'completed' ? 'finished' : 'unknown',
       output: Number.isInteger(i.exit_code) ? 'Exit ' + i.exit_code : '', isError: failed }
   }
@@ -624,7 +638,7 @@ function nativeCompletion(i: any): RawEvent | undefined {
   if (i.type === 'McpToolCall' && i.id.startsWith('exec-') && typeof i.tool === 'string' &&
       !(i.server === 'iapeer' && i.tool === 'send_to_peer')) {
     const failed = i.status === 'failed' || i.result?.isError === true
-    return {kind:'tool',tool:'MCP',isError:failed,...mcpNames(i.server,i.tool),
+    return {kind:'tool',tool:'MCP',isError:failed,...mcpNames(i.server,i.tool),...app(i),
       outcome:failed?'failed':i.status==='completed'?'finished':'unknown'}
   }
   if (i.type !== 'McpToolCall' || i.server !== 'iapeer' || i.tool !== 'send_to_peer') return
@@ -657,6 +671,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
   let turn: string | undefined
   const completed = new Set<string>()
   const direct = new Set<string>()
+  const requests=new Set<string>()
   const failed = new Set<string>()
   return obj => {
     const o = obj as Record<string, any> | null
@@ -666,7 +681,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
       const p = o.payload
       if (o.type === 'session_meta') trace.bind(p?.id)
       if (isTurnBoundary(o, runtime)) {
-        if (turn !== p?.turn_id) { completed.clear(); direct.clear(); failed.clear() }
+        if (turn !== p?.turn_id) { completed.clear(); direct.clear(); failed.clear(); requests.clear() }
         turn = p?.turn_id
       }
       const key = p?.turn_id ?? turn
@@ -676,17 +691,22 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
         if (typeof p?.call_id === 'string') hiddenCalls.add(p.call_id)
         return []
       }
+      if(o.type==='response_item'&&callType(p?.type)){
+        const id=p.call_id??p.id
+        if(typeof id==='string')requests.add(id)
+      }
       if (o.type === 'response_item' && p?.type === 'function_call' && typeof p.call_id === 'string' &&
           (p.name === 'mcp__iapeer__send_to_peer' || (p.namespace === 'mcp__iapeer' && p.name === 'send_to_peer'))) {
         direct.add(p.call_id)
       }
       if (o.type === 'event_msg' && p?.type === 'item_completed' &&
-          (p.item?.type === 'McpToolCall' || p.item?.type === 'CommandExecution' || p.item?.type === 'FileChange')) {
+          (externalItem(p.item) || p.item?.type === 'McpToolCall' || p.item?.type === 'CommandExecution' || p.item?.type === 'FileChange')) {
         const id = p.item.id
         if (!(session || trace.session) || p.thread_id !== (session || trace.session) ||
             (trace.session && p.thread_id !== trace.session) || !turn || p.turn_id !== turn ||
             typeof id !== 'string' || !id || completed.has(id)) return []
-        if (p.item.status === 'failed' || p.item.result?.isError === true) failed.add(id)
+        if (['failed','error'].includes(p.item.status)||p.item.failure!=null||p.item.error!=null||p.item.result?.isError === true) failed.add(id)
+        if(requests.has(id)&&(externalItem(p.item)||p.item.type==='CommandExecution'||p.item.type==='McpToolCall'&&!direct.has(id))){completed.add(id);return []}
         const event = nativeCompletion(p.item)
         if (!event) return []
         if (event.kind === 'tool' && event.outbound && direct.has(id)) {
@@ -973,7 +993,7 @@ function isTurnBoundary(obj: unknown, runtime: string): boolean {
   const content = o.message?.content
   if (typeof content === 'string') return true
   if (!Array.isArray(content)) return false
-  return !content.some((c: any) => c && typeof c === 'object' && c.type === 'tool_result')
+  return !content.some((c: any) => c && typeof c === 'object' && resultType(c.type))
 }
 
 /** Прочитать хвост транскрипта (окном maxBytes от конца) и разобрать в объекты строк.
@@ -1042,7 +1062,7 @@ function reduceOpencodeTail(path: string, maxBytes: number, bind=false): RawEven
   const reducer = newOpencodeReducer()
   const events: RawEvent[] = []
   for (const obj of readJournalTail(path, maxBytes)) {
-    const row = reducer.reduce(obj) as RawEvent[]
+    const row = reducer.visible(obj) as RawEvent[]
     events.push(...(bind ? bindSource(path, OPENCODE_RUNTIME, obj, row) : row))
   }
   return events
@@ -1251,7 +1271,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
     const reducer = newOpencodeReducer()
     if (startAtEof) for (const obj of readJournalTail(path, OPENCODE_PRIME_BYTES)) reducer.reduce(obj)
     trace = reducer.trace
-    parse = obj => reducer.reduce(obj).filter(e => e.kind !== 'boundary' || !e.assessment) as RawEvent[]
+    parse = obj => reducer.visible(obj).filter(e => e.kind !== 'boundary' || !e.assessment) as RawEvent[]
     openWork = () => reducer.hasOpenWork()
   }
   if (!parse) return null
@@ -1677,6 +1697,11 @@ export class ActivityEngine {
     if (raw.kind === 'tool') {
       const step: StoredToolStep = { ...(raw.at !== undefined ? { at: raw.at } : {}), tool: raw.tool }
       if(raw.sourceHash)step.sourceHash=raw.sourceHash
+      if(raw.caption)step.caption=true
+      if(raw.appName)step.appName=raw.appName
+      if(raw.actionKinds)step.actionKinds=raw.actionKinds
+      if(raw.webAction)step.webAction=raw.webAction
+      if(raw.actionName)step.actionName=raw.actionName
       if(raw.mcpServer)step.mcpServer=raw.mcpServer
       if(raw.mcpTool)step.mcpTool=raw.mcpTool
       if (raw.outcome) {
@@ -2053,7 +2078,7 @@ export class ActivityEngine {
             tokens: watcher.tokens,
             afterId: watcher.turnAfterId,
             ...(watcher.inbound ? { inbound: watcher.inbound } : {}),
-            mcpIndexed: true,
+            mcpIndexed: true, actionsIndexed:true,
             steps: watcher.turnSteps,
           })
         } catch {

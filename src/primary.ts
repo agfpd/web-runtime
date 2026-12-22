@@ -10,12 +10,13 @@ import {homedir} from 'node:os'
 import {bindSource,capBody,claudeProjectDirName,nativeParser,newOpencodeReducer} from './activity.ts'
 import {opencodeJournalPath} from './opencode.ts'
 import {resolveIapeerRoot} from './manifest.ts'
-import type {McpNames} from './mcp.ts'
+import {Timeline,type NameIndex} from './actionIndex.ts'
+import {callType,externalItem} from './external.ts'
 import type {StoredTurn,StoredToolStep} from './history.ts'
 
 type Failure='ambiguous'|'missing'|'restricted'|'incomplete'|'limit'
 type Call={turn?:string;action?:ActionFields; step:StoredToolStep; key:string; input?:string; output?:string; done?:boolean; error?:boolean; bad?:boolean}
-export type Target={step:StoredToolStep; runtime:string; sequence:StoredToolStep[]; slot:number; owner?:boolean}
+export type Target={step:StoredToolStep; runtime:string; sequence:StoredToolStep[]; slot:number; owner?:boolean; titleOnly?:boolean}
 export type Result={source:string;recipient?:string;completed?:boolean;inputUnavailable?:Failure;outputUnavailable?:Failure;input?:string;output?:string;isError?:boolean;outputTruncated?:boolean;inputTruncated?:boolean}|{unavailable:Failure}
 const unavailable=(unavailable:Failure)=>({unavailable})
 const permitted:Record<string,string[]>={
@@ -82,7 +83,6 @@ async function* batches(fd:FileHandle,size:number,guard:()=>void){
 // Legacy .52 has commitments but no names. Share replay's profile, file,
 // session and parser checks. One pass per journal for the whole page; never
 // produce action fields, retain tool bodies, or mutate the signed ledger.
-type NameIndex=Map<string,McpNames>
 type HeadingScan={runtime:string;prefixes:Set<string>}
 const headings=new Map<string,{stamp:string;names:NameIndex}>()
 let scanning=0
@@ -93,8 +93,8 @@ export async function historicalNames(env:NodeJS.ProcessEnv,peer:string,turns:St
   try{
     for(const runtime of ['codex','claude','opencode']){
       const prefixes=new Set<string>()
-      for(const t of turns)if(!t.mcpIndexed&&t.runtime===runtime&&t.peer===peer)for(const s of t.steps){
-        if(s.kind==='text'||s.kind==='inbound'||s.outbound||s.mcpServer||s.mcpTool||!s.sourceHash)continue
+      for(const t of turns)if(!t.actionsIndexed&&t.runtime===runtime&&t.peer===peer)for(const s of t.steps){
+        if(s.kind==='text'||s.kind==='inbound'||!s.sourceHash)continue
         prefixes.add(s.sourceHash.slice(0,32))
       }
       if(!prefixes.size)continue
@@ -176,6 +176,7 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
       }
       const stamp=[st.dev,st.ino,st.size,st.ctimeMs,st.mtimeMs].join(':')
       const titles:NameIndex=new Map()
+      const timeline=new Timeline(titles)
       const cached=scan&&!oc?headings.get(path):undefined
       if(cached?.stamp===stamp&&scan){
         for(const [hash,v] of cached.names)names.set(hash,v)
@@ -204,20 +205,28 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
         const exact=()=>JSON.parse(line,(_key,value,ctx?:{source:string})=>
           typeof value==='number'&&ctx&&JSON.stringify(value)!==ctx.source
             ? (JSON as any).rawJSON(ctx.source):value)
-        const raw=parse?parse(o):reducer.reduce(o) as ReturnType<NonNullable<ReturnType<typeof nativeParser>>>
+        const raw=parse?parse(o):reducer.visible(o) as ReturnType<NonNullable<ReturnType<typeof nativeParser>>>
         if(owner&&codex&&o.type==='event_msg'&&p?.type==='item_completed'&&
-          ['CommandExecution','McpToolCall'].includes(p.item?.type)&&p.thread_id===sid&&turn&&p.turn_id===turn){
+          (['CommandExecution','McpToolCall'].includes(p.item?.type)||externalItem(p.item))&&p.thread_id===sid&&turn&&p.turn_id===turn){
           const direct=byId.get(JSON.stringify([sid,p.item.id]))
           if(direct?.action&&direct.turn===turn&&!direct.action.terminal){
             if(direct.action.output!==undefined)direct.bad=true
-            direct.action.output=nativeFields(exact().payload.item).output
+            const native=nativeFields(exact().payload.item)
+            // A direct call and its terminal item share an invocation ID.
+            // Do not lose the completion-only fields (e.g. durationMs).
+            direct.action.output=externalItem(p.item)
+              ? JSON.stringify({input:native.input,output:native.output},null,2):native.output
+            direct.action.caption??=native.caption
           }
         }
         if(!step){
-          for(const e of raw){
-            if(e.kind!=='tool'||e.outbound||(!e.mcpServer&&!e.mcpTool))continue
-            bindSource(path,runtime,o,[e])
-            if(e.sourceHash)titles.set(e.sourceHash,{mcpServer:e.mcpServer,mcpTool:e.mcpTool})
+          if(runtime==='claude'&&o.type==='user'&&!o.isMeta&&!o.isCompactSummary&&
+            (typeof o.message?.content==='string'||Array.isArray(o.message?.content)&&!o.message.content.some((c:any)=>c?.tool_use_id)))turn=o.uuid
+          const scope=oc?o.properties?.part?.messageID:turn??(runtime==='claude'?o.uuid:undefined)
+          const group=typeof scope==='string'&&scope?JSON.stringify([sid,scope]):undefined
+          for(const e of bindSource(path,runtime,o,raw)){
+            if(e.kind==='tool'&&e.sourceHash)timeline.record(group,e)
+            if(e.kind==='tool-result'&&e.callId)timeline.result(e.callId,e.resultHash,e.isError)
           }
           continue
         }
@@ -228,8 +237,9 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
           const native=completion?.type==='CommandExecution'?completion:null
           const patch=completion?.type==='FileChange'?completion:null
           const mcp=completion?.type==='McpToolCall'?completion:null
-          const standalone=codex&&o.type==='response_item'&&['local_shell_call','tool_search_call','image_generation_call'].includes(p?.type)
-          const id=patch?.id||native?.id||mcp?.id||e.callId||(standalone&&e.kind==='tool'?e.sourceHash:undefined)
+          const other=externalItem(completion)?completion:null
+          const standalone=codex&&o.type==='response_item'&&callType(p?.type)
+          const id=other?.id||patch?.id||native?.id||mcp?.id||e.callId||(standalone&&e.kind==='tool'?e.sourceHash:undefined)
           // Direct exec_command and its FileChange may share the provider ID.
           const inlineError=oc&&(o.type==='session.error'||o.type==='message.updated')
           const key=JSON.stringify(inlineError?[sid,id,o.seq]:
@@ -242,7 +252,7 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
               actionResult(call.action,runtime,exact(),id)
             }
             call.done=true;call.output=e.output;call.error=e.isError
-            call.step.resultHash=e.resultHash;call.step.output=e.output;call.step.isError=e.isError
+            call.step.resultHash=e.resultHash;call.step.output=e.output??'';call.step.isError=e.isError
             continue
           }
           const call:Call={turn,step:{...e},key,input:e.input,bad:!id||!owner&&!!e.inputTruncated}
@@ -260,7 +270,7 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
               previous&&prior?.step.sourceHash===previous&&JSON.parse(prior.key)[0]===sid&&
               e.outbound&&e.at===step.at&&e.input===step.input&&e.label===step.label&&e.outcome===step.outcome
             if(match){
-              const item=native||patch||mcp
+              const item=native||patch||mcp||other
               call.action=item?nativeFields(exact().payload.item):actionInput(runtime,exact(),id,e.tool)
               if(item){call.error=e.isError;call.done=true}
               if(!!e.outbound!==!!step.outbound||step.outcome!==e.outcome)call.bad=true
@@ -317,6 +327,10 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
   if(step.output!==undefined&&(step.output!==c.step.output||!!step.isError!==!!c.step.isError))return unavailable('incomplete')
   if(step.input!==undefined&&step.input!==c.step.input)return unavailable('incomplete')
   if(owner&&c.action){
+    if('titleOnly' in t&&t.titleOnly){
+      if(!c.action.caption||!['Web','MCP','Computer Use'].includes(step.tool))return unavailable('missing')
+      return {source:runtime,input:c.action.caption}
+    }
     const {input,output,recipient,terminal}=c.action
     if(step.outbound&&(!recipient||!step.label?.startsWith(recipient+' · ')))return unavailable('ambiguous')
     if(!step.outbound&&recipient)return unavailable('restricted')

@@ -437,3 +437,34 @@ Older turns can recover names from a bounded, page-wide local replay matching
 exact commitments. Missing sources, limits and unsupported names fall back to
 the available fields; no name is inferred from a script, timestamp or output.
 No browser detail request is needed to render headings.
+
+### External actions and private titles
+
+The Web and Action cards are projections, not raw provider events.
+Codex uses response calls and completed items from the matching thread and
+turn. An Extension, ImageView, typed operation or an execution envelope with
+action fields can stand on its own. A completion paired by ID with a request
+does not imply another call. User and agent messages, reasoning, protocol,
+assessment, compaction and subagent lifecycle records are not new operations.
+Claude uses tool-use blocks and matching result blocks. OpenCode uses tool
+parts and operation-shaped parts with a call ID and state, not session errors,
+permissions or compaction. No action is inferred from script text or output.
+To check for unclassified Codex items run
+`bun scripts/check-actions.ts /path/to/rollout-*.jsonl` in the source tree.
+Only counters are printed. An unclassified or unreadable record fails the check.
+
+Public fields are optional filtered identifiers (actionName, appName), fixed
+actionKinds from parsed command/change types, and webAction from the native
+action (search, openPage, findInPage, other). Only the opt-in gateway may
+forward webTitleId. This separate handle uses the signed detail POST and
+returns only the recorded query/URL/pattern or explicit Computer Use title
+as input. The client loads these on open Detailed turns, clears them like
+IAP bodies, and never treats them as HTML or links. Full action fields still
+require a separate disclosure. Unknown fields outside the recognized action
+schema are not automatically exposed. Arbitrary newly invented protocols
+cannot be classified on type strings alone.
+
+Legacy enrichment is read-only and bounded. The old tool commitments from
+one native scope must match ledger steps in order. The browser receives no
+locator. No reconstruction across missing anchors, unverifiable sources,
+absent ledger turns, or mismatched scopes. The stored ledger is not rewritten.

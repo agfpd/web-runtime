@@ -572,7 +572,8 @@
   .tcard.err .thdr .tglyph { color: var(--stopped); }
   .tcard.done .thdr .tglyph { color: var(--live); }
   .tcard .thdr .tname { font-weight: 590; color: var(--label); flex: none; }
-  .tcard .thdr .mcp-title { min-width:0; overflow-wrap:anywhere; font-weight:590; color:var(--label); }
+  .tcard .thdr .web-caption { display:block; white-space:pre-wrap; font-weight:400; color:var(--secondary-label); overflow-wrap:anywhere; }
+  .tcard .thdr .mcp-title,.tcard .thdr .web-title,.tcard .thdr .action-title { min-width:0; overflow-wrap:anywhere; font-weight:590; color:var(--label); }
   .tcard .thdr .tlabel { color: var(--secondary-label); overflow-wrap: anywhere; min-width: 0; }
   .tcard.outbound { background: var(--chip-bg); border-right: 3px solid var(--tint); border-radius: 7px; padding: 3px 8px; margin: 4px 0; }
   .tcard.outbound .thdr .tname { color: var(--tint); }
@@ -3705,10 +3706,15 @@ function renderStepHtml(s, i, tkey) {
       '</span>' + esc(s.output) + '</pre>';
   }
   if(s.outbound&&s.messageId)body=iapSlot(s,body);
+  const caption=/^[a-f0-9]{32}$/.test(s.webTitleId)&&['MCP','Computer Use','Web'].includes(s.tool)
+    ? '<span class="web-caption" data-caption="'+esc(s.tool)+'" data-iap-id="'+s.webTitleId+'"></span>':'';
+  const category=s.webAction?'web-title':mcp?'mcp-title':s.actionName||s.actionKinds?'action-title':'';
+  const title=mcp?'MCP'+(s.mcpServer?' · '+s.mcpServer:'')+(s.mcpTool?' → '+s.mcpTool:'')+
+    (s.appName&&s.appName!==s.mcpServer?' · '+s.appName:'')+(s.actionName&&s.actionName!==s.mcpTool?' · '+s.actionName:''):
+    name+(s.webAction?' · '+s.webAction:s.actionName?' · '+s.actionName:s.actionKinds?' · '+s.actionKinds.join(' · '):'');
   return '<div class="' + cls + (s.outbound?s.detailId?' private':' flat open':s.input||s.output?'':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
     '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!(s.open||s.outbound&&!s.detailId)+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
-    (mcp ? '<span class="mcp-title">MCP' + (s.mcpServer?' · '+esc(s.mcpServer):'') +
-      (s.mcpTool?' → '+esc(s.mcpTool):'') + '</span>' : '<span class="tname">' + esc(name) + '</span>') +
+    '<span class="'+(category||'tname')+'">'+esc(title)+caption+'</span>' +
     (!mcp && label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
     (s.outbound&&s.detailId?body+'<div class="tbody"></div>':'<div class="tbody">' + body + '</div>')+'</div>';
 }
@@ -3917,6 +3923,7 @@ function handleActivity(e) {
   }
   if (e.kind === 'tool') {
     const s = { tool: e.tool, at: e.at, open: false, mcpServer:e.mcpServer, mcpTool:e.mcpTool };
+    for(const k of ['webAction','webTitleId','actionName','appName','actionKinds'])if(e[k])s[k]=e[k];
     if(e.detailId)s.detailId=e.detailId;
     if(e.messageId)s.messageId=e.messageId;
     s.completed=e.completed;s.scriptCompleted=e.scriptCompleted;
@@ -4047,7 +4054,7 @@ function dropIap(d,expired=false){
   if(expired){
     (d.t.expiredIap??=new Set()).add(d.id);
     const btn=document.createElement('button');
-    btn.type='button';btn.className='iap-read';btn.textContent='Message expired · read again';
+    btn.type='button';btn.className='iap-read';btn.textContent=d.caption?'Show title':'Message expired · read again';
     d.slot.replaceChildren(btn);
     const card=d.slot.closest('.tcard');
     if(card)for(const job of disclosures.values())if(job.card===card)dropDetail(job);
@@ -4068,12 +4075,18 @@ function armIap(d){
   else dropIap(d,true);
 }
 function keepIapPosition(slot,change){
-  const before=slot.getBoundingClientRect(),top=$('chatHeader').getBoundingClientRect().bottom;
-  const y=chatLog.scrollTop,tail=followTail;
+  const caption=slot.dataset.caption;
+  if(caption)slot=slot.closest('.thdr');
+  const before=slot.getBoundingClientRect();
+  const top=Math.max(chatLog.getBoundingClientRect().top,$('chatHeader').getBoundingClientRect().bottom);
+  // A clipped sliver above the first readable row must not become the
+  // anchor when a delayed multi-line caption expands it.
+  const above=before.bottom<=top+(caption?Math.min(20,before.height/2):0);
+  const y=chatLog.scrollTop,tail=followTail&&Math.abs(y-lastTop)<=1;
   change();
   if(alignMessage())return;
   if(tail)jumpLatest();
-  else if(before.bottom<=top)chatLog.scrollTop=y+Math.round(slot.getBoundingClientRect().height-before.height);
+  else if(above)chatLog.scrollTop=y+Math.round(slot.getBoundingClientRect().height-before.height);
   notePosition();
 }
 async function fetchIap(d){
@@ -4083,6 +4096,12 @@ async function fetchIap(d){
   if(!iapActive(d))return;
   if(Date.now()>=d.expires||performance.now()>=d.mono){armIap(d);return}
   if([401,403,409].includes(d.status)){applyMode(null);return}
+  if(d.caption){
+    const ok=result?.tool===d.caption&&Object.keys(q).every(k=>result[k]===q[k])&&
+      !result.unavailable&&!result.inputTruncated&&result.output===undefined&&typeof result.input==='string';
+    keepIapPosition(d.slot,()=>{d.node.textContent=ok?result.input:'Title unavailable'});
+    return;
+  }
   const valid=result?.tool==='IAP'&&Object.keys(q).every(k=>result[k]===q[k])&&result.output===undefined;
   const complete=valid&&typeof result.input==='string'&&!result.unavailable&&!result.inputTruncated;
   const why=valid?({missing:'Original message not recorded.',incomplete:'Original message incomplete.',
@@ -4133,7 +4152,7 @@ function reconcileIap(){
     if(t.pauseIap||t.expiredIap?.has(id)){
       if(!slot.querySelector('.iap-read')){
         const btn=document.createElement('button');
-        btn.type='button';btn.className='iap-read';btn.textContent='Read message';
+        btn.type='button';btn.className='iap-read';btn.textContent=slot.dataset.caption?'Show title':'Read message';
         slot.replaceChildren(btn);
       }
       continue;
@@ -4145,9 +4164,10 @@ function reconcileIap(){
       else {dropIap(d);d=null}
     }
     if(!d){
-      const node=document.createElement('div');
-      node.className='intrunc';node.textContent='Loading message…';
-      d={id,t,node,scope:receiptScope,revision:detailMode.revision,controller:new AbortController(),
+      const caption=slot.dataset.caption;
+      const node=document.createElement(caption?'span':'div');
+      if(!caption){node.className='intrunc';node.textContent='Loading message…'}
+      d={id,t,node,caption,scope:receiptScope,revision:detailMode.revision,controller:new AbortController(),
         expires:Date.now()+DETAIL_IDLE,mono:performance.now()+DETAIL_IDLE};
       iapBodies.set(id,d);armIap(d);d.pending=true;
     }

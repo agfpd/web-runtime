@@ -1,3 +1,5 @@
+import {additions,type NameIndex} from './actionIndex.ts'
+import {kinds,webActions,type Extra} from './external.ts'
 import {mcpNames,identifier,type McpNames} from './mcp.ts'
 import {OwnerActions} from './ownerAction.ts'
 import {fields,restricted,publicText,correspondence,messageBody} from './visibility.ts'
@@ -76,7 +78,11 @@ export class ToolDetails{
   private receive(s:StoredInbound,peer:string,turn:string,index:string,enabled:boolean){
     return {...inbound(s),...(enabled?{messageId:this.messageId(peer,turn,index,s)}:{})}
   }
-  private project(s:StoredToolStep,peer:string,turn:string,index:string,enabled?:boolean,prior?:McpNames){
+  private recovered=new WeakMap<StoredTurn['steps'],Map<string,StoredToolStep>>()
+  private titleId(id:string){
+    return createHmac('sha256',this.key).update('action-title-v1:'+id).digest('hex').slice(0,32)
+  }
+  private project(s:StoredToolStep,peer:string,turn:string,index:string,enabled?:boolean,prior?:McpNames&Extra){
     const {input,output,label}=s
     // Project by allowlist: additions to the source format are never public by default.
     const row:Record<string,unknown>={}
@@ -90,19 +96,43 @@ export class ToolDetails{
       const names=s.mcpServer||s.mcpTool?s:prior
       if(names)Object.assign(row,mcpNames(names.mcpServer,names.mcpTool))
     }
+    const owner=enabled??this.owner.enabled
+    const meta=prior??s
+    if(!s.outbound){
+      if(s.tool==='Web'&&webActions.includes(s.webAction??''))row.webAction=s.webAction
+      if((s.tool==='Action'||s.tool==='MCP')&&identifier(meta.actionName))row.actionName=meta.actionName
+      if(s.tool==='MCP'&&identifier(meta.appName))row.appName=meta.appName
+      Object.assign(row,kinds(s.tool,meta.actionKinds))
+      if(owner&&s.sourceHash&&(s.tool==='Web'&&s.webAction&&meta.caption||meta.caption&&row.mcpServer==='cua_repl'&&row.mcpTool==='js'))
+        row.webTitleId=this.titleId(this.id(peer,turn,index,s))
+    }
     if(!eligible(s))row.tool='Tool'
     return {...row,completed:output!==undefined,scriptCompleted:output?.startsWith('Script completed\n'),
-      ...(eligible(s)||(enabled??this.owner.enabled)?{detailId:this.id(peer,turn,index,s)}:{})}
+      ...(owner||(eligible(s)&&s.tool!=='Web'&&s.tool!=='Action')?{detailId:this.id(peer,turn,index,s)}:{})}
   }
-  history(t:StoredTurn,names?:Map<string,McpNames>){
+  history(t:StoredTurn,names?:NameIndex){
     const enabled=this.owner.enabled
     const slots=new Map<string,number>()
-    const steps=t.steps.map((s,i)=>{
+    const original=t.steps.map((s,i)=>{
       if(s.kind==='text')return comment(s)
       const row=s.kind==='inbound'?this.receive(s,t.peer,t.id,'h'+i,enabled):this.project(s,t.peer,t.id,'h'+i,enabled,s.sourceHash?names?.get(s.sourceHash):undefined)
       if('messageId' in row&&row.messageId)slots.set(row.messageId,i)
       return row
     })
+    const inserts=additions(t,names)
+    const steps:typeof original=[]
+    const extra=new Map<string,StoredToolStep>()
+    for(let i=0;i<=original.length;i++){
+      for(const s of inserts.get(i)??[]){
+        const k='native:'+s.sourceHash
+        const projected=this.project(s,t.peer,t.id,k,enabled)
+        if(projected.detailId)extra.set(projected.detailId,s)
+        steps.push(projected)
+      }
+      const s=t.steps[i]
+      if(s&&!(t.runtime==='opencode'&&!t.actionsIndexed&&s.kind!=='text'&&s.kind!=='inbound'&&['compact','permission','session.error','interrupt'].includes(s.tool)&&!(s.sourceHash&&names?.has(s.sourceHash))))steps.push(original[i]!)
+    }
+    if(extra.size)this.recovered.set(t.steps,extra)
     if(slots.size)this.messageSlots.set(t.steps,slots)
     return {...pick(t,['id','peer','runtime','startedAt','endedAt','durationMs','tokens','afterId','bodiesTrimmed']),
       inbound:t.inbound&&this.receive(t.inbound,t.peer,t.id,'cause',enabled),steps}
@@ -153,10 +183,16 @@ export class ToolDetails{
     // Read the original record only. No second history, no transcript or file API.
     const row=opts.turns?.getTurn?.(peer,turn)??opts.activity?.detailTurn?.(peer,turn)??
       (!opts.turns?.getTurn?opts.turns?.query({peer,limit:500}).find(t=>t.peer===peer&&t.id===turn):undefined)
-    const h=row?.steps.find((s,i)=>s.kind!=='text'&&s.kind!=='inbound'&&this.id(peer,turn,'h'+i,s)===id)
+    const matches=(key:string)=>key===id||this.titleId(key)===id
+    if(row){
+      const extras=this.recovered.get(row.steps)
+      if(extras)for(const [key,step] of extras)if(matches(key)&&this.id(peer,turn,'native:'+step.sourceHash,step)===key)
+        return {step,sequence:[step],slot:0,runtime:row.runtime,titleOnly:key!==id}
+    }
+    const h=row?.steps.find((s,i)=>s.kind!=='text'&&s.kind!=='inbound'&&matches(this.id(peer,turn,'h'+i,s)))
     if(row&&h&&h.kind!=='text'&&h.kind!=='inbound'){
       const sequence=row.steps.filter((s):s is StoredToolStep=>s.kind!=='text'&&s.kind!=='inbound')
-      return {step:h,sequence,slot:sequence.indexOf(h),runtime:row.runtime}
+      return {step:h,sequence,slot:sequence.indexOf(h),runtime:row.runtime,titleOnly:this.id(peer,turn,'h'+row.steps.indexOf(h),h)!==id}
     }
     if(!opts.activity)return
     const ring:ActivityEvent[]=[]
@@ -164,10 +200,11 @@ export class ToolDetails{
     if(opts.activity.detailEvents)opts.activity.detailEvents(peer).forEach(collect)
     else opts.activity.subscribe(peer,collect)() // replay-only adapters
     const calls=ring.filter((e):e is LiveTool=>e.kind==='tool')
-    const step=calls.find(e=>this.id(peer,turn,'l'+e.seq+':'+(e.callId||''),e)===id)
+    const liveId=(e:LiveTool)=>this.id(peer,turn,'l'+e.seq+':'+(e.callId||''),e)
+    const step=calls.find(e=>matches(liveId(e)))
     if(!step)return
     const runtime=ring.find(e=>e.kind==='turn-start')?.runtime||row?.runtime||''
-    const target={step:step as StoredToolStep,sequence:calls as StoredToolStep[],slot:calls.indexOf(step),runtime}
+    const target={titleOnly:liveId(step)!==id,step:step as StoredToolStep,sequence:calls as StoredToolStep[],slot:calls.indexOf(step),runtime}
     if(!step.callId||step.outbound)return target
     if(calls.filter(e=>e.callId===step.callId).length!==1)return
     const results=ring.filter((e):e is Extract<ActivityEvent,{kind:'tool-result'}>=>e.kind==='tool-result'&&e.callId===step.callId&&e.seq>step.seq)
@@ -242,7 +279,7 @@ export class ToolDetails{
         }
       }
       const target=this.find(opts,peer,turnId,detailId)
-      if(!target||!signed&&!eligible(target.step))return reply(404)
+      if(!target||!signed&&(target.titleOnly||['Action','Web'].includes(target.step.tool)||!eligible(target.step)))return reply(404)
       if(signed){
         const {step}=target
         const receipt=step.outbound&&step.tool==='IAP'
