@@ -425,3 +425,15 @@ Configure roots in the web service environment when overriding defaults.
 No global state file, newest-file heuristic, session launch or provider
 credential is used. Missing evidence gives no values; the client shows
 only live agents, including a no-data row for unsupported runtimes.
+
+### MCP card headings
+
+Turn steps and live tool events may independently include `mcpServer` and
+`mcpTool` (filtered ASCII identifiers, 1–256 characters). They describe a
+native MCP completion, an explicit MCP namespace or an unambiguous qualified
+name. They do not change the detail request identity, add a call, or include
+arguments, results or the private source commitment. IAP uses its own cards.
+Older turns can recover names from a bounded, page-wide local replay matching
+exact commitments. Missing sources, limits and unsupported names fall back to
+the available fields; no name is inferred from a script, timestamp or output.
+No browser detail request is needed to render headings.

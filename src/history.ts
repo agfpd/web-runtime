@@ -164,6 +164,8 @@ export class HistoryStore {
 export interface StoredToolStep {
   /** Private primary-event commitment. Never projected to either client. */
   sourceHash?: string
+  mcpServer?: string
+  mcpTool?: string
   /** Full native result commitment even when the ledger only holds a prefix. */
   resultHash?: string
   /** Multiple requests or results shared one call id. Never guess a pairing. */
@@ -249,6 +251,8 @@ export function isOwnConsoleEnvelope(inbound: StoredInbound | undefined, owner: 
 }
 
 export interface StoredTurn {
+  /** Native names were captured on ingest, including negative results. */
+  mcpIndexed?: true
   /** Стабильный id хода: `<peer>:<startedAt>` — переживает перезагрузку. */
   id: string
   peer: string

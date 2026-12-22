@@ -1,3 +1,4 @@
+import {directMcp,mcpNames} from './mcp.ts'
 import {restricted} from './visibility.ts'
 import {turnStarts} from './panel.ts'
 import {sessionCwd} from './sessionHead.ts'
@@ -304,6 +305,7 @@ export function claudeRichEvents(obj: unknown, hiddenCalls?: Set<string>): RawEv
             kind: 'tool',
             ...(typeof c.id === 'string' ? { callId: c.id } : {}),
             tool: shortToolName(c.name),
+            ...directMcp(c.name),
             ...(toolLabel(c.name, c.input) !== undefined ? { label: toolLabel(c.name, c.input) } : {}),
             ...(input !== undefined ? { input } : {}),
             ...(inputTruncated ? { inputTruncated } : {}),
@@ -401,6 +403,7 @@ function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[]
         kind: 'tool',
         ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
         tool: cua ? 'Computer Use' : shortToolName(p.name),
+        ...directMcp(p.name,p.namespace),
         ...(label !== undefined ? { label } : {}),
         ...(capped ? { input: capped.text, ...(capped.truncated ? { inputTruncated: true } : {}) } : {}),
       },
@@ -413,6 +416,7 @@ function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[]
         kind: 'tool',
         ...(typeof p.call_id === 'string' ? { callId: p.call_id } : {}),
         tool: shortToolName(p.name),
+        ...directMcp(p.name,p.namespace),
         ...(p.name === 'exec' ? { label: 'Run JavaScript' } : {}),
         ...(capped ? { input: capped.text, ...(capped.truncated ? { inputTruncated: true } : {}) } : {}),
       },
@@ -620,7 +624,7 @@ function nativeCompletion(i: any): RawEvent | undefined {
   if (i.type === 'McpToolCall' && i.id.startsWith('exec-') && typeof i.tool === 'string' &&
       !(i.server === 'iapeer' && i.tool === 'send_to_peer')) {
     const failed = i.status === 'failed' || i.result?.isError === true
-    return {kind:'tool',tool:'MCP',isError:failed,
+    return {kind:'tool',tool:'MCP',isError:failed,...mcpNames(i.server,i.tool),
       outcome:failed?'failed':i.status==='completed'?'finished':'unknown'}
   }
   if (i.type !== 'McpToolCall' || i.server !== 'iapeer' || i.tool !== 'send_to_peer') return
@@ -1673,6 +1677,8 @@ export class ActivityEngine {
     if (raw.kind === 'tool') {
       const step: StoredToolStep = { ...(raw.at !== undefined ? { at: raw.at } : {}), tool: raw.tool }
       if(raw.sourceHash)step.sourceHash=raw.sourceHash
+      if(raw.mcpServer)step.mcpServer=raw.mcpServer
+      if(raw.mcpTool)step.mcpTool=raw.mcpTool
       if (raw.outcome) {
         step.outcome = raw.outcome
         if (raw.outbound) step.outbound = true
@@ -2047,6 +2053,7 @@ export class ActivityEngine {
             tokens: watcher.tokens,
             afterId: watcher.turnAfterId,
             ...(watcher.inbound ? { inbound: watcher.inbound } : {}),
+            mcpIndexed: true,
             steps: watcher.turnSteps,
           })
         } catch {

@@ -1,4 +1,4 @@
-import {restricted} from './visibility.ts'
+import {identifier} from './mcp.ts'
 import {previewService} from './previews.ts'
 import {avatar} from './panel.ts'
 import { runtimeLimits } from './runtimeLimits.ts'
@@ -27,6 +27,7 @@ import { runtimeLimits } from './runtimeLimits.ts'
 // the durable JSONL HistoryStore (history.ts) when wired (cli run does).
 
 import { ownerFiles } from './ownerFiles.ts'
+import { historicalNames } from './primary.ts'
 import { ToolDetails } from './toolDetails.ts'
 import { PhotoStage } from './photoStage.ts'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -680,7 +681,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const olderBefore = turns[0]?.startedAt ?? before
         const hasOlder = (turns.length > 0 || since !== undefined) && opts.turns.query({ peer, limit: 1,
           ...(olderBefore !== undefined ? { before: olderBefore, beforeId: turns[0]?.id ?? beforeId } : {}) }).length > 0
-        return json(200, { turns: turns.map(t=>details.history(t)), hasOlder })
+        const names=await historicalNames(env,peer,turns,req.signal)
+        return json(200, { turns: turns.map(t=>details.history(t,names)), hasOlder })
       }
 
       // ── activity: per-peer live stream + panel summary (веха 2) ─────────────
@@ -699,7 +701,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const engine = opts.activity
         return sseResponse(send => {
           const stopMode=details.listen(mode=>send('detail-mode',JSON.stringify(mode)))
-          const push = () => send('summary', JSON.stringify({ peers: engine.summarySnapshot().map(({peer,busy,runtime,since,tokens,tool})=>({peer,busy,runtime,since,tokens,tool:tool&&!restricted(tool)?tool:undefined})) }))
+          const push = () => send('summary', JSON.stringify({ peers: engine.summarySnapshot().map(({peer,busy,runtime,since,tokens,tool})=>({peer,busy,runtime,since,tokens,tool:tool==='Computer Use'||identifier(tool)?tool:undefined})) }))
           push()
           // Coalesce notification bursts to at most ~2 frames/s.
           let pending: ReturnType<typeof setTimeout> | null = null

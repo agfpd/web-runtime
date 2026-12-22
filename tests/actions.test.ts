@@ -80,3 +80,55 @@ test('direct request and native confirmation produce one card; CUA title and fai
     response({type:'function_call_output',call_id:'c',output:'error'}),
   ])).toMatchObject([{tool:'IAP',outcome:'accepted'}, {tool:'Computer Use',label:'Inspect mobile layout',isError:true,output:'error'}])
 })
+
+import {realpathSync,mkdirSync} from 'node:fs'
+import {bindSource,nativeParser,claudeRichEvents,codexRichEvents} from '../src/activity.ts'
+import {ToolDetails} from '../src/toolDetails.ts'
+import {historicalNames} from '../src/primary.ts'
+
+test('MCP: committed legacy names, persisted names and SSE agree; no payload in titles',async()=>{
+  const home=realpathSync(mkdtempSync(join(tmpdir(),'titles-')))
+  try{
+    const env={HOME:home,IAPEER_ROOT:home},dir=join(home,'.codex/sessions')
+    mkdirSync(dir,{recursive:true})
+    writeFileSync(join(home,'peers-profiles.json'),JSON.stringify({peers:[{personality:'p',cwd:home}]}))
+    const file=join(dir,'rollout-session.jsonl'),details=new ToolDetails(env)
+    const rows=['search','fetch','fetch','fetch'].map((tool,i)=>completed('exec-'+i,
+      {type:'McpToolCall',server:'docs',tool,status:'completed',arguments:{query:'HIDDEN'},result:{text:'HIDDEN'}}))
+    const raw=[{type:'session_meta',payload:{id:'session',cwd:home}},start[1]!,...rows]
+    writeFileSync(file,lines(raw))
+    const parse=nativeParser('codex')!
+    const events=raw.flatMap(o=>bindSource(file,'codex',o,parse(o)))
+    const saved=replay(rows)
+    const turn:any={id:'p:1',peer:'p',runtime:'codex',steps:events.map((e:any)=>({tool:e.tool,sourceHash:e.sourceHash}))}
+    const load=()=>historicalNames(env,'p',[turn],new AbortController().signal)
+    const before=details.history(turn),after=details.history(turn,await load())
+    for(const [i,ev] of events.entries()){
+      const pair={mcpServer:'docs',mcpTool:i?'fetch':'search'}
+      const live=details.event({...ev,peer:'p',turnId:'p:1',seq:i,ts:'now'} as any)
+      for(const s of [saved[i],live,after.steps[i]])expect(s).toMatchObject(pair)
+      expect(after.steps[i]).toMatchObject(before.steps[i]!)
+      expect(JSON.stringify([live,after])).not.toMatch(/sourceHash|HIDDEN|arguments|resultHash/)
+    }
+    writeFileSync(file,lines(raw).replaceAll('HIDDEN','CHANGED'))
+    expect(details.history(turn,await load())).toEqual(before)
+  }finally{rmSync(home,{recursive:true,force:true})}
+})
+
+test('MCP: independent safe identifiers only, no inference or IAP rename',()=>{
+  const d=new ToolDetails({})
+  const direct=(name:string,namespace?:string)=>d.event({...codexRichEvents(response({
+    type:'function_call',call_id:'c',name,namespace,arguments:'{"query":"HIDDEN"}'}))[0],peer:'p',turnId:'p:1',seq:1} as any)
+  expect(direct('t'.repeat(256),'mcp__'+'s'.repeat(256))).toMatchObject({mcpServer:'s'.repeat(256),mcpTool:'t'.repeat(256)})
+  expect(direct('fetch','mcp__bad/server')).toMatchObject({mcpTool:'fetch'})
+  for(const name of ['bad/path','sk-'+'a'.repeat(20),'secret-'+'a'.repeat(18),'x'.repeat(257)]){
+    const row=direct(name,'mcp__demo')
+    expect(row).toMatchObject({tool:'Tool',mcpServer:'demo'})
+    expect(JSON.stringify(row)).not.toContain(name)
+  }
+  for(const row of [direct('send_to_peer','mcp__iapeer'),direct('exec'),direct('mcp__a__b__c')]){
+    expect(JSON.stringify(row)).not.toMatch(/mcpServer|mcpTool|HIDDEN/)
+  }
+  expect(claudeRichEvents({type:'assistant',message:{content:[{type:'tool_use',id:'x',name:'mcp__docs__find'}]}})[0])
+    .toMatchObject({tool:'find',mcpServer:'docs',mcpTool:'find'})
+})

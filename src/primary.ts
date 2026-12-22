@@ -10,7 +10,8 @@ import {homedir} from 'node:os'
 import {bindSource,capBody,claudeProjectDirName,nativeParser,newOpencodeReducer} from './activity.ts'
 import {opencodeJournalPath} from './opencode.ts'
 import {resolveIapeerRoot} from './manifest.ts'
-import type {StoredToolStep} from './history.ts'
+import type {McpNames} from './mcp.ts'
+import type {StoredTurn,StoredToolStep} from './history.ts'
 
 type Failure='ambiguous'|'missing'|'restricted'|'incomplete'|'limit'
 type Call={turn?:string;action?:ActionFields; step:StoredToolStep; key:string; input?:string; output?:string; done?:boolean; error?:boolean; bad?:boolean}
@@ -78,11 +79,44 @@ async function* batches(fd:FileHandle,size:number,guard:()=>void){
  if(partial)throw 'incomplete'
 }
 
-async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|null,signal:AbortSignal):Promise<Result>{
-  const {step,runtime}=t
-  const owner=t.owner===true
-  if(owner&&!step.sourceHash&&!step.outbound)return unavailable('missing')
-  if(owner?!Object.hasOwn(permitted,runtime):!supported(runtime,step.tool))return unavailable('restricted')
+// Legacy .52 has commitments but no names. Share replay's profile, file,
+// session and parser checks. One pass per journal for the whole page; never
+// produce action fields, retain tool bodies, or mutate the signed ledger.
+type NameIndex=Map<string,McpNames>
+type HeadingScan={runtime:string;prefixes:Set<string>}
+const headings=new Map<string,{stamp:string;names:NameIndex}>()
+let scanning=0
+export async function historicalNames(env:NodeJS.ProcessEnv,peer:string,turns:StoredTurn[],signal:AbortSignal){
+  const names:NameIndex=new Map()
+  if(scanning>=2)return names
+  scanning++
+  try{
+    for(const runtime of ['codex','claude','opencode']){
+      const prefixes=new Set<string>()
+      for(const t of turns)if(!t.mcpIndexed&&t.runtime===runtime&&t.peer===peer)for(const s of t.steps){
+        if(s.kind==='text'||s.kind==='inbound'||s.outbound||s.mcpServer||s.mcpTool||!s.sourceHash)continue
+        prefixes.add(s.sourceHash.slice(0,32))
+      }
+      if(!prefixes.size)continue
+      try{
+        const result=await replay(env,peer,{runtime,prefixes},null,signal)
+        if(result instanceof Map)for(const [hash,value] of result)names.set(hash,value)
+      }catch{/* Optional headings must not break history. */}
+    }
+  }finally{scanning--}
+  return names
+}
+
+function replay(env:NodeJS.ProcessEnv,peer:string,target:Target,blocked:RegExp|null,signal:AbortSignal):Promise<Result>
+function replay(env:NodeJS.ProcessEnv,peer:string,target:HeadingScan,blocked:null,signal:AbortSignal):Promise<NameIndex|ReturnType<typeof unavailable>>
+async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blocked:RegExp|null,signal:AbortSignal):Promise<Result|NameIndex>{
+  const scan='prefixes' in t?t:undefined
+  const names:NameIndex=new Map()
+  const {runtime}=t
+  const step='step' in t?t.step:undefined
+  const owner='owner' in t&&t.owner===true
+  if(owner&&step&&!step.sourceHash&&!step.outbound)return unavailable('missing')
+  if(step&&(owner?!Object.hasOwn(permitted,runtime):!supported(runtime,step.tool)))return unavailable('restricted')
   const profileFile=join(resolveIapeerRoot(env),'peers-profiles.json')
   const profiles=await readFile(profileFile,'utf8')
   const rows=JSON.parse(profiles).peers
@@ -95,7 +129,7 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
   const files:string[]=[]
   const journal=oc?opencodeJournalPath(peer):null
   let budget=160*1024*1024,entries=0
-  const until=performance.now()+2400
+  const until=performance.now()+(scan?950:2400)
   function guard(){if(signal.aborted||performance.now()>until||entries>8192||budget<0)throw 'limit'}
   async function walk(dir:string,depth:number){
     guard()
@@ -112,19 +146,21 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
   else await walk(join(home,'.claude','projects',claudeProjectDirName(cwd)),0)
   const reducer=newOpencodeReducer()
   const calls:Call[]=[], byId=new Map<string,Call>()
-  const previous=owner&&!step.sourceHash&&step.outbound?t.sequence[t.slot-1]?.sourceHash:undefined
-  if(owner&&!step.sourceHash&&!previous)return unavailable('missing')
-  const prefix=step.sourceHash||previous
-  const probe=!prefix&&codex?t.sequence.find(s=>s.input&&s.output&&!s.inputTruncated&&!s.outputTruncated&&!s.outbound):undefined
+  const previous=owner&&'sequence' in t&&!t.step.sourceHash&&t.step.outbound?t.sequence[t.slot-1]?.sourceHash:undefined
+  if(owner&&step&&!step.sourceHash&&!previous)return unavailable('missing')
+  const prefix=step?.sourceHash||previous
+  const probe='sequence' in t&&!prefix&&codex?t.sequence.find(s=>s.input&&s.output&&!s.inputTruncated&&!s.outputTruncated&&!s.outbound):undefined
   const wanted=probe?anchor(probe):undefined
   const sessions=new Set<string>()
   let parsed=0
+  if(scan&&!oc)files.sort().reverse()
   for(const path of files){
     guard()
+    if(scan&&!oc&&!scan.prefixes.has(sourcePrefix(path)))continue
     if(prefix&&!oc&&!prefix.startsWith(sourcePrefix(path)))continue
     const actual=await realpath(path).catch(()=>null)
-    if(!actual){if(oc&&path!==journal)continue;throw 'incomplete'}
-    if(actual!==path)throw 'incomplete'
+    if(!actual){if(scan||oc&&path!==journal)continue;throw 'incomplete'}
+    if(actual!==path){if(scan)continue;throw 'incomplete'}
     const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
     try{
       const st=await fd.stat()
@@ -139,6 +175,12 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
         sessions.add(sid)
       }
       const stamp=[st.dev,st.ino,st.size,st.ctimeMs,st.mtimeMs].join(':')
+      const titles:NameIndex=new Map()
+      const cached=scan&&!oc?headings.get(path):undefined
+      if(cached?.stamp===stamp&&scan){
+        for(const [hash,v] of cached.names)names.set(hash,v)
+        continue
+      }
       const index=journals.get(path)
       if(wanted&&index?.stamp===stamp&&!index.anchors.has(wanted))continue
       const first=calls.length
@@ -170,6 +212,14 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
             if(direct.action.output!==undefined)direct.bad=true
             direct.action.output=nativeFields(exact().payload.item).output
           }
+        }
+        if(!step){
+          for(const e of raw){
+            if(e.kind!=='tool'||e.outbound||(!e.mcpServer&&!e.mcpTool))continue
+            bindSource(path,runtime,o,[e])
+            if(e.sourceHash)titles.set(e.sourceHash,{mcpServer:e.mcpServer,mcpTool:e.mcpTool})
+          }
+          continue
         }
         const events=prefix?bindSource(path,runtime,o,raw):raw
         for(const e of events){
@@ -237,14 +287,26 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked:RegExp|
       }
       const end=await fd.stat()
       if(end.nlink!==1||end.size<st.size || end.size===st.size&&end.mtimeMs!==st.mtimeMs)throw 'incomplete'
+      if(scan){
+        for(const [hash,v] of titles)names.set(hash,v)
+        if(!oc&&end.size===st.size&&end.ctimeMs===st.ctimeMs&&titles.size<=4096){
+          if(headings.size>=32)headings.delete(headings.keys().next().value!)
+          headings.set(path,{stamp,names:titles})
+        }
+      }
       if(wanted&&end.size===st.size&&end.ctimeMs===st.ctimeMs){
         if(journals.size>=64)journals.delete(journals.keys().next().value!)
         journals.set(path,{stamp,anchors:new Set(calls.slice(first).map(c=>anchor(c.step)))})
       }
+    }catch(error){
+      // A damaged unrelated legacy journal must not discard verified titles
+      // from other files. Strict detail replay still fails closed.
+      if(!scan||oc||error==='limit')throw error
     }finally{await fd.close()}
   }
   guard()
   if(profiles!==await readFile(profileFile,'utf8')||oc&&journal!==opencodeJournalPath(peer))return unavailable('restricted')
+  if(!step||!('sequence' in t))return names
   const selected=owner?calls.filter(c=>c.action):step.sourceHash?calls.filter(c=>c.step.sourceHash===step.sourceHash):legacy(calls,t)
   if(selected.length!==1)return unavailable(selected.length?'ambiguous':'missing')
   const c=selected[0]!

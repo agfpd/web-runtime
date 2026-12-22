@@ -572,6 +572,7 @@
   .tcard.err .thdr .tglyph { color: var(--stopped); }
   .tcard.done .thdr .tglyph { color: var(--live); }
   .tcard .thdr .tname { font-weight: 590; color: var(--label); flex: none; }
+  .tcard .thdr .mcp-title { min-width:0; overflow-wrap:anywhere; font-weight:590; color:var(--label); }
   .tcard .thdr .tlabel { color: var(--secondary-label); overflow-wrap: anywhere; min-width: 0; }
   .tcard.outbound { background: var(--chip-bg); border-right: 3px solid var(--tint); border-radius: 7px; padding: 3px 8px; margin: 4px 0; }
   .tcard.outbound .thdr .tname { color: var(--tint); }
@@ -3651,7 +3652,7 @@ function renderCommentHtml(s, i, tkey) {
 }
 
 function scriptDetail(s) {
-  return (s.tool === 'exec' || s.tool === 'wait') && !s.isError && (s.scriptCompleted||s.output?.startsWith('Script completed\n'));
+  return !s.mcpServer && !s.mcpTool && (s.tool === 'exec' || s.tool === 'wait') && !s.isError && (s.scriptCompleted||s.output?.startsWith('Script completed\n'));
 }
 
 // No parent call ID on nested native actions. Offer the original script
@@ -3673,7 +3674,8 @@ function renderStepHtml(s, i, tkey) {
   const done = s.tool==='Patch' ? s.outcome==='finished' : s.tool!=='apply_patch' &&
     (s.outcome ? ['accepted', 'finished'].includes(s.outcome) : !running && (s.completed || s.output !== undefined));
   const glyph = s.isError ? '✗' : s.tool==='apply_patch' ? '?' : done ? '✓' : s.outcome === 'unknown' ? '?' : s.outcome ? '◷' : '▸';
-  const wrapper = s.tool === 'exec' || s.tool === 'wait';
+  const mcp = !s.outbound && (s.mcpServer || s.mcpTool);
+  const wrapper = !mcp && (s.tool === 'exec' || s.tool === 'wait');
   const cls = 'tcard' + (wrapper ? ' wrapper' : '') + (scriptDetail(s) ? ' script-detail' : '') +
     (s.outbound ? ' outbound' : '') + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
   let name = s.outbound ? 'IAP →' : s.tool;
@@ -3705,8 +3707,9 @@ function renderStepHtml(s, i, tkey) {
   if(s.outbound&&s.messageId)body=iapSlot(s,body);
   return '<div class="' + cls + (s.outbound?s.detailId?' private':' flat open':s.input||s.output?'':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
     '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!(s.open||s.outbound&&!s.detailId)+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
-    '<span class="tname">' + esc(name) + '</span>' +
-    (label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
+    (mcp ? '<span class="mcp-title">MCP' + (s.mcpServer?' · '+esc(s.mcpServer):'') +
+      (s.mcpTool?' → '+esc(s.mcpTool):'') + '</span>' : '<span class="tname">' + esc(name) + '</span>') +
+    (!mcp && label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
     (s.outbound&&s.detailId?body+'<div class="tbody"></div>':'<div class="tbody">' + body + '</div>')+'</div>';
 }
 
@@ -3913,7 +3916,7 @@ function handleActivity(e) {
     return;
   }
   if (e.kind === 'tool') {
-    const s = { tool: e.tool, at: e.at, open: false };
+    const s = { tool: e.tool, at: e.at, open: false, mcpServer:e.mcpServer, mcpTool:e.mcpTool };
     if(e.detailId)s.detailId=e.detailId;
     if(e.messageId)s.messageId=e.messageId;
     s.completed=e.completed;s.scriptCompleted=e.scriptCompleted;

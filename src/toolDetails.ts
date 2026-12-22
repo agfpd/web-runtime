@@ -1,3 +1,4 @@
+import {mcpNames,identifier,type McpNames} from './mcp.ts'
 import {OwnerActions} from './ownerAction.ts'
 import {fields,restricted,publicText,correspondence,messageBody} from './visibility.ts'
 import {createHmac, randomBytes} from 'node:crypto'
@@ -13,7 +14,7 @@ const nonce=()=>randomBytes(16).toString('hex')
 const reply=(status:number, body:unknown={ok:false})=>Response.json(body,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})
 const tools=new Set(['Shell','Read','Bash','exec_command','exec','Patch','Computer Use','js','shell','Edit','Write','Grep','Glob','apply_patch','write_stdin','bash','read','edit','write','grep','glob'])
 function eligible(s:StoredToolStep){
-  return !s.outbound&&!restricted(s.tool)&&s.tool!=='IAP'&&(tools.has(s.tool)||/^[A-Za-z0-9_.:/-]{1,128}$/.test(s.tool))
+  return !s.outbound&&s.tool!=='IAP'&&(tools.has(s.tool)||(identifier(s.tool)&&s.tool.length<=128))
 }
 function pick(row:object,keys:string[]){
   return Object.fromEntries(keys.filter(k=>Object.hasOwn(row,k)).map(k=>[k,(row as any)[k]]))
@@ -75,7 +76,7 @@ export class ToolDetails{
   private receive(s:StoredInbound,peer:string,turn:string,index:string,enabled:boolean){
     return {...inbound(s),...(enabled?{messageId:this.messageId(peer,turn,index,s)}:{})}
   }
-  private project(s:StoredToolStep,peer:string,turn:string,index:string,enabled?:boolean){
+  private project(s:StoredToolStep,peer:string,turn:string,index:string,enabled?:boolean,prior?:McpNames){
     const {input,output,label}=s
     // Project by allowlist: additions to the source format are never public by default.
     const row:Record<string,unknown>={}
@@ -85,16 +86,20 @@ export class ToolDetails{
     if(typeof row.callId==='string')row.callId=this.publicCall(peer,turn,row.callId)
     if(status(s.outcome))row.outcome=s.outcome
     if(s.outbound && s.tool==='IAP')return {...row,...((enabled??this.owner.enabled)?{detailId:this.id(peer,turn,index,s),messageId:this.messageId(peer,turn,index,s)}:{}),input:correspondence(input??''),label:label&&/^[a-z][a-z0-9-]{0,31} · ([a-z][a-z0-9-]{0,31}( [(]requested[)])?|channel unknown)$/.test(label)?label:undefined}
+    if(!s.outbound&&s.tool!=='IAP'&&s.tool!=='send_to_peer'){
+      const names=s.mcpServer||s.mcpTool?s:prior
+      if(names)Object.assign(row,mcpNames(names.mcpServer,names.mcpTool))
+    }
     if(!eligible(s))row.tool='Tool'
     return {...row,completed:output!==undefined,scriptCompleted:output?.startsWith('Script completed\n'),
       ...(eligible(s)||(enabled??this.owner.enabled)?{detailId:this.id(peer,turn,index,s)}:{})}
   }
-  history(t:StoredTurn){
+  history(t:StoredTurn,names?:Map<string,McpNames>){
     const enabled=this.owner.enabled
     const slots=new Map<string,number>()
     const steps=t.steps.map((s,i)=>{
       if(s.kind==='text')return comment(s)
-      const row=s.kind==='inbound'?this.receive(s,t.peer,t.id,'h'+i,enabled):this.project(s,t.peer,t.id,'h'+i,enabled)
+      const row=s.kind==='inbound'?this.receive(s,t.peer,t.id,'h'+i,enabled):this.project(s,t.peer,t.id,'h'+i,enabled,s.sourceHash?names?.get(s.sourceHash):undefined)
       if('messageId' in row&&row.messageId)slots.set(row.messageId,i)
       return row
     })

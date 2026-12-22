@@ -1,3 +1,4 @@
+import {directMcp} from './mcp.ts'
 // OpenCode source for the activity engine — CONSUMER of the core-owned
 // observability ABI (iapeer docs/20-opencode.md, «Observability ABI»):
 //
@@ -384,6 +385,7 @@ export class OpencodeReducer {
         ...(startAt !== undefined ? { at: startAt } : {}),
         callId,
         tool: this.deps.shortToolName(part.tool),
+        ...directMcp(part.tool),
         ...(label !== undefined ? { label } : {}),
         ...(input ? { input: input.text, ...(input.truncated ? { inputTruncated: true } : {}) } : {}),
       })
