@@ -77,7 +77,12 @@ hostnames — deliberately NOT here: they belong to the operator's tunnel layer.
 Disabled unless the operator sets `WEB_RUNTIME_GATE_PUSH_SOCKET` in the router
 environment. Use a dedicated, canonical absolute path of at most 100 bytes under
 an existing private directory owned by the service user (0700). Reserve that
-name and its `.owner` sibling exclusively for this service (both 0600).
+name, its `.owner` marker and `.owner.<random-id>` hard link exclusively for
+this service (all 0600). The filesystem must support hard links to Unix sockets.
+The link pins the socket across reboot even if the device number changes.
+Startup still requires a dead owner PID and a refused connection. Legacy
+markers without a link require the original device number; if that changed,
+stop the service and verify ownership manually before moving stale files aside.
 The trust boundary is the local OS account, not a browser credential. Never
 mount the socket in an HTTP proxy, tunnel or other web surface.
 

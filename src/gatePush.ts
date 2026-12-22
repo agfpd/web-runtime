@@ -1,6 +1,6 @@
 // A separate, opt-in local channel. Never register this route with the HTTP
 // console: its loopback port may be projected through a reverse proxy.
-import { readFileSync, writeFileSync, chmodSync, lstatSync, realpathSync, unlinkSync } from 'node:fs'
+import { readFileSync, writeFileSync, chmodSync, lstatSync, realpathSync, unlinkSync, linkSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { NAME_RE } from './constants.ts'
@@ -35,19 +35,39 @@ function excerpt(m: ConsoleMessage): { preview: string } | { reason: string } {
 // A hard kill leaves a filesystem socket behind. Only reclaim the explicitly
 // configured private socket on a positive refusal and unchanged inode. Never
 // unlink on timeout, permission errors, an active listener or a different type.
-async function reclaim(path: string) {
-  const old = lstatSync(path, { throwIfNoEntry: false })
-  if (!old) return
+function inspect(path: string) {
+  const old = lstatSync(path)
   if (!old.isSocket() || old.uid !== process.getuid?.() || (old.mode & 0o777) !== 0o600) {
     throw new Error('unsafe push socket')
   }
   const marker = path + '.owner'
   const file = lstatSync(marker)
-  if (!file.isFile() || file.uid !== old.uid || file.size > 256 || (file.mode & 0o777) !== 0o600) {
+  if (!file.isFile() || file.uid !== old.uid || file.dev !== old.dev || file.nlink !== 1 ||
+      file.size > 256 || (file.mode & 0o777) !== 0o600) {
     throw new Error('foreign socket marker')
   }
-  const { pid, ino, dev } = JSON.parse(readFileSync(marker, 'utf8'))
-  if (!Number.isSafeInteger(pid) || pid < 1 || old.ino !== ino || old.dev !== dev) throw new Error('foreign socket')
+  const raw = readFileSync(marker, 'utf8')
+  const { pid, ino, dev, witness } = JSON.parse(raw)
+  if (!Number.isSafeInteger(pid) || pid < 1 || !Number.isSafeInteger(dev) ||
+      !Number.isSafeInteger(ino) || old.ino !== ino) throw new Error('foreign socket')
+  // st_dev can change across boots. A private hard link created at bind
+  // pins the exact socket inode; compare both names on the *current* mount.
+  // Legacy markers have no independent evidence: never relax their dev check.
+  let link: string | undefined
+  if (witness === undefined) {
+    if (old.dev !== dev || old.nlink !== 1) throw new Error('foreign socket')
+  } else {
+    if (typeof witness !== 'string' || !/^[a-f0-9]{32}$/.test(witness)) throw new Error('bad witness')
+    link = marker + '.' + witness
+    const pin = lstatSync(link)
+    if (!pin.isSocket() || old.nlink !== 2 || pin.dev !== old.dev || pin.ino !== ino) throw new Error('foreign socket')
+  }
+  return { old, file, raw, pid, link }
+}
+
+async function reclaim(path: string) {
+  if (!lstatSync(path, { throwIfNoEntry: false })) return
+  const { old, file, raw, pid, link } = inspect(path)
   try {
     process.kill(pid, 0)
     throw new Error('push socket in use')
@@ -62,12 +82,14 @@ async function reclaim(path: string) {
     socket.once('error', err => finish(['ECONNREFUSED', 'ENOENT'].includes((err as NodeJS.ErrnoException).code ?? '')))
     socket.setTimeout(300, () => finish(false))
   })
-  const now = lstatSync(path)
-  if (!refused || now.ino !== old.ino || now.dev !== old.dev || !now.isSocket()) {
+  const now = inspect(path)
+  if (!refused || now.old.ino !== old.ino || now.old.dev !== old.dev ||
+      now.file.ino !== file.ino || now.raw !== raw) {
     throw new Error('push socket occupied')
   }
   unlinkSync(path)
-  unlinkSync(marker)
+  if (link) unlinkSync(link)
+  unlinkSync(path + '.owner')
 }
 
 export async function startGatePush(path: string | undefined, hub: MessageHub) {
@@ -125,14 +147,24 @@ export async function startGatePush(path: string | undefined, hub: MessageHub) {
     },
   })
   const bound = lstatSync(path)
+  const witness = crypto.randomUUID().replaceAll('-', '')
+  const link = path + '.owner.' + witness
+  const removeLink = () => {
+    const pin = lstatSync(link, { throwIfNoEntry: false })
+    if (pin?.dev === bound.dev && pin.ino === bound.ino && pin.isSocket()) unlinkSync(link)
+  }
+  let linked = false
   try {
     if (!bound.isSocket() || bound.uid !== process.getuid?.()) throw new Error('unexpected socket')
     chmodSync(path, 0o600)
-    writeFileSync(path + '.owner', JSON.stringify({pid: process.pid, ino: bound.ino, dev: bound.dev}),
+    linkSync(path, link)
+    linked = true
+    writeFileSync(path + '.owner', JSON.stringify({pid: process.pid, ino: bound.ino, dev: bound.dev, witness}),
       { flag: 'wx', mode: 0o600 })
     ready = true
   } catch (e) {
     server.stop(true)
+    if (linked) removeLink()
     throw e
   }
   return () => {
@@ -140,6 +172,7 @@ export async function startGatePush(path: string | undefined, hub: MessageHub) {
     ready = false
     for (const close of listeners) close()
     unlinkSync(path + '.owner')
+    removeLink()
     server.stop(true)
     const now = lstatSync(path, { throwIfNoEntry: false })
     if (now?.ino === bound.ino && now.dev === bound.dev) unlinkSync(path)
