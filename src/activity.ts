@@ -1534,7 +1534,7 @@ export class ActivityEngine {
   detailTurn(peer:string,id:string) {
     const w=this.watchers.get(peer)
     if (!w?.turnActive || id!==peer+':'+w.turnStartedAt) return
-    return {runtime:w.runtime,steps:w.turnSteps}
+    return {runtime:w.runtime,steps:w.turnSteps,inbound:w.inbound??undefined}
   }
 
   detailEvents(peer: string): readonly ActivityEvent[] {
@@ -1688,7 +1688,7 @@ export class ActivityEngine {
       const request = raw.outbound && raw.callId && watcher.turnByCall.get(raw.callId)
       if (request) {
         Object.assign(request, step, { at: request.at })
-        return
+        return request
       }
       watcher.steps++
       watcher.turnSteps.push(step)
@@ -1862,9 +1862,10 @@ export class ActivityEngine {
     } as ActivityEvent
     // Bind the emitted event and exactly its own accumulator before callbacks.
     // Never recover an invocation by proximity, tool name or a recycled call id.
-    if (step && event.kind==='tool') {
+    const record=event.kind==='inbound'?watcher.inbound:event.kind==='inbound-step'?watcher.turnSteps.at(-1):step
+    if (record) {
       const commitment=createHash('sha256').update(JSON.stringify(event)).digest('hex')
-      liveCommitments.set(step,commitment)
+      liveCommitments.set(record,commitment)
       liveCommitments.set(event,commitment)
     }
     watcher.turnRing.push(event)

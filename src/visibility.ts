@@ -24,6 +24,9 @@ export function publicText(x:string){return restricted(x)?'[Restricted]':x}
 
 // A real IAP message is not the surrounding delivery protocol. Strip only
 // trailing transport IDs; never interpret embedded envelopes as more messages.
+export function messageBody(text:string){
+  return text.replace(/(?:\n\[iapeer (?:taskId|deliveryId)=[a-f0-9-]{36}\])+\s*$/i,'')
+}
 export function correspondence(text:string){
-  return publicText(text.replace(/(?:\n\[iapeer (?:taskId|deliveryId)=[a-f0-9-]{36}\])+\s*$/i,''))
+  return publicText(messageBody(text))
 }

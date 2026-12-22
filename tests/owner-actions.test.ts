@@ -99,3 +99,50 @@ for(const runtime of ['codex','claude','opencode'])test('signed '+runtime+' nest
   expect(await (await post(sign(body))).json()).toHaveProperty('unavailable')
  }finally{rmSync(home,{recursive:true,force:true})}
 })
+
+test('IAP bodies: signed only, both directions, scoped to step and mode; no wrapper, files or receipt',async()=>{
+  const root=temporary(),peer='echo',turnId='echo:17',runtime='codex'
+  try{
+    const env={IAPEER_ROOT:root,IAPEER_OWNER_ACTION_KEY_FILE:root+'/key'}
+    const dir=root+'/runtimes/web/history'
+    mkdirSync(dir,{recursive:true});writeFileSync(dir+'/tool-mode','detailed\n')
+    const details=new ToolDetails(env)
+    const incoming={from:'alpha',fromRuntime:'codex',body:'password=CAUSE\n[iapeer taskId=00000000-0000-0000-0000-000000000001]',attachments:['PRIVATE_PATH']}
+    const mid={...incoming,body:'password=MID',kind:'inbound'}
+    const out={tool:'IAP',outbound:true,outcome:'accepted',label:'alpha · codex',input:'password=OUT'+'ю'.repeat(15000),output:'PRIVATE_RESULT'}
+    const t:any={peer,id:turnId,runtime,inbound:incoming,steps:[out,mid,{...out,input:undefined},{...mid,bodyTruncated:true}]}
+    expect(details.history(t).inbound).not.toHaveProperty('messageId')
+    writeFileSync(root+'/key',key.toString('hex'),{mode:0o600})
+    const mode:any=await (await details.handle(new Request('http://localhost/api/detail-mode'),{} as any,true)).json()
+    const ring:any[]=[{kind:'turn-start',runtime},{...incoming,kind:'inbound'},{...out,kind:'tool'},{...mid,kind:'inbound-step'}]
+      .map((e,i)=>({...e,peer,turnId,seq:i+1}))
+    const opts:any={turns:{getTurn:()=>t},activity:{detailEvents:()=>ring}}
+    const h:any=details.history(t),events:any[]=ring.map(e=>details.event(e))
+    expect(JSON.stringify([h,events])).not.toMatch(/CAUSE|MID|OUT|PRIVATE/)
+    expect(h.steps[0].messageId).not.toBe(h.steps[0].detailId)
+    const post=(detailId:string,signed=true,turn=turnId)=>{
+      const body=JSON.stringify({peer,turnId:turn,detailId,revision:mode.revision})
+      return details.handle(new Request('http://localhost/api/tool-detail',{method:'POST',body,headers:{
+        'Content-Type':'application/json','X-Owner':'1','sec-fetch-site':'same-origin',origin:'http://localhost',host:'localhost',
+        'X-Iapeer-Peer':peer,'content-length':String(body.length),...(signed?{'X-Owner-Action':sign(body)}:{})}}),opts,false)
+    }
+    for(const list of [[h.inbound,...h.steps.slice(0,2)],events.slice(1)]){
+      for(const [i,s] of list.entries()){
+        const id=s.messageId
+        expect(id).toMatch(/^[a-f0-9]{32}$/)
+        expect((await post(id,false)).status).toBe(404)
+        const r=await post(id)
+        expect(r.headers.get('x-owner-recipient')).toBe('alpha')
+        expect(r.headers.get('cache-control')).toContain('no-store')
+        expect(await r.json()).toEqual({peer,turnId,detailId:id,revision:mode.revision,tool:'IAP',source:runtime,input:['password=CAUSE',out.input,mid.body][i]})
+      }
+    }
+    expect(await (await post(h.steps[2].messageId)).json()).toMatchObject({unavailable:'missing'})
+    expect(await (await post(h.steps[3].messageId)).json()).toMatchObject({unavailable:'incomplete'})
+    expect((await post(h.steps[0].messageId,true,'echo:18')).status).toBe(404)
+    t.steps[0]={...out,input:'changed'}
+    expect((await post(h.steps[0].messageId)).status).toBe(404)
+    writeFileSync(dir+'/tool-mode','standard\n')
+    expect((await post(h.inbound.messageId)).status).toBe(403)
+  }finally{rmSync(root,{recursive:true,force:true})}
+})

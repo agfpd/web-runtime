@@ -1,9 +1,9 @@
 import {OwnerActions} from './ownerAction.ts'
-import {fields,restricted,publicText,correspondence} from './visibility.ts'
+import {fields,restricted,publicText,correspondence,messageBody} from './visibility.ts'
 import {createHmac, randomBytes} from 'node:crypto'
 import {mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {dirname, join} from 'node:path'
-import {liveCommitments,historyFilePath, type StoredTurn, type StoredToolStep} from './history.ts'
+import {liveCommitments,historyFilePath, type StoredInbound, type StoredTurn, type StoredToolStep} from './history.ts'
 import type {ActivityEvent} from './activity.ts'
 import type {ConsoleServerOptions} from './server.ts'
 import {primary,supported,type Target} from './primary.ts'
@@ -62,7 +62,20 @@ export class ToolDetails{
   private publicCall(peer:string,turn:string,id:string){
     return createHmac('sha256',this.key).update(JSON.stringify([peer,turn,id])).digest('hex').slice(0,32)
   }
-  private project(s:StoredToolStep,peer:string,turn:string,index:string){
+  // This domain resolves to the message *only*. The ledger holds the exact
+  // parsed body (also on pre-commitment turns); never reparse an envelope
+  // from a script, tool result or neighbouring reply.
+  // Lookup hint only. Recheck the HMAC against the current row; do not
+  // retain a second copy of any body or rehash the whole turn per request.
+  private messageSlots=new WeakMap<StoredTurn['steps'],Map<string,number>>()
+  private messageId(peer:string,turn:string,index:string,s:StoredInbound|StoredToolStep){
+    const live=liveCommitments.get(s)
+    return createHmac('sha256',this.key).update(JSON.stringify(['iap-body-v1',peer,turn,live||index,live?null:s])).digest('hex').slice(0,32)
+  }
+  private receive(s:StoredInbound,peer:string,turn:string,index:string,enabled:boolean){
+    return {...inbound(s),...(enabled?{messageId:this.messageId(peer,turn,index,s)}:{})}
+  }
+  private project(s:StoredToolStep,peer:string,turn:string,index:string,enabled?:boolean){
     const {input,output,label}=s
     // Project by allowlist: additions to the source format are never public by default.
     const row:Record<string,unknown>={}
@@ -71,13 +84,23 @@ export class ToolDetails{
     }
     if(typeof row.callId==='string')row.callId=this.publicCall(peer,turn,row.callId)
     if(status(s.outcome))row.outcome=s.outcome
-    if(s.outbound && s.tool==='IAP')return {...row,...(this.owner.enabled?{detailId:this.id(peer,turn,index,s)}:{}),input:correspondence(input??''),label:label&&/^[a-z][a-z0-9-]{0,31} · ([a-z][a-z0-9-]{0,31}( [(]requested[)])?|channel unknown)$/.test(label)?label:undefined}
+    if(s.outbound && s.tool==='IAP')return {...row,...((enabled??this.owner.enabled)?{detailId:this.id(peer,turn,index,s),messageId:this.messageId(peer,turn,index,s)}:{}),input:correspondence(input??''),label:label&&/^[a-z][a-z0-9-]{0,31} · ([a-z][a-z0-9-]{0,31}( [(]requested[)])?|channel unknown)$/.test(label)?label:undefined}
     if(!eligible(s))row.tool='Tool'
     return {...row,completed:output!==undefined,scriptCompleted:output?.startsWith('Script completed\n'),
-      ...(eligible(s)||this.owner.enabled?{detailId:this.id(peer,turn,index,s)}:{})}
+      ...(eligible(s)||(enabled??this.owner.enabled)?{detailId:this.id(peer,turn,index,s)}:{})}
   }
   history(t:StoredTurn){
-    return {...pick(t,['id','peer','runtime','startedAt','endedAt','durationMs','tokens','afterId','bodiesTrimmed']),inbound:t.inbound&&inbound(t.inbound),steps:t.steps.map((s,i)=>s.kind==='text'?comment(s):s.kind==='inbound'?inbound(s):this.project(s,t.peer,t.id,'h'+i))}
+    const enabled=this.owner.enabled
+    const slots=new Map<string,number>()
+    const steps=t.steps.map((s,i)=>{
+      if(s.kind==='text')return comment(s)
+      const row=s.kind==='inbound'?this.receive(s,t.peer,t.id,'h'+i,enabled):this.project(s,t.peer,t.id,'h'+i,enabled)
+      if('messageId' in row&&row.messageId)slots.set(row.messageId,i)
+      return row
+    })
+    if(slots.size)this.messageSlots.set(t.steps,slots)
+    return {...pick(t,['id','peer','runtime','startedAt','endedAt','durationMs','tokens','afterId','bodiesTrimmed']),
+      inbound:t.inbound&&this.receive(t.inbound,t.peer,t.id,'cause',enabled),steps}
   }
   event(e:ActivityEvent){
     if(e.kind==='tool')return this.project(e,e.peer,e.turnId,'l'+e.seq+':'+(e.callId||''))
@@ -87,8 +110,39 @@ export class ToolDetails{
       return {...r,completed:true,scriptCompleted:output?.startsWith('Script completed\n')}
     }
     if(e.kind==='text')return comment(e)
-    if(e.kind==='inbound'||e.kind==='inbound-step')return inbound(e)
+    if(e.kind==='inbound'||e.kind==='inbound-step')return this.receive(e,e.peer,e.turnId,'l'+e.seq,this.owner.enabled)
     return pick(e,[...eventKeys,'runtime','afterId','durationMs','steps','tokens','chars'])
+  }
+  private message(opts:ConsoleServerOptions,peer:string,turn:string,id:string){
+    const row=opts.turns?.getTurn?.(peer,turn)??opts.activity?.detailTurn?.(peer,turn)??
+      (!opts.turns?.getTurn?opts.turns?.query({peer,limit:500}).find(t=>t.peer===peer&&t.id===turn):undefined)
+    const match=(s:StoredInbound|StoredToolStep,index:string,runtime:string)=>{
+      if(this.messageId(peer,turn,index,s)!==id)return
+      if('body' in s)return {party:s.from,runtime,body:s.body,truncated:s.bodyTruncated}
+      return {party:s.label?.split(' · ')[0],runtime,body:s.input,truncated:s.inputTruncated,step:s}
+    }
+    if(row){
+      const cause=row.inbound&&match(row.inbound,'cause',row.runtime)
+      if(cause)return cause
+      const slot=this.messageSlots.get(row.steps)?.get(id)
+      const start=slot??0,end=slot===undefined?row.steps.length:slot+1
+      for(let i=start;i<end;i++){
+        const s=row.steps[i]
+        if(!s||s.kind==='text'||s.kind!=='inbound'&&(!s.outbound||s.tool!=='IAP'))continue
+        const found=match(s,'h'+i,row.runtime)
+        if(found)return found
+      }
+    }
+    const ring=opts.activity?.detailEvents?.(peer)??[]
+    const runtime=row?.runtime||ring.filter(e=>e.peer===peer&&e.turnId===turn).find(e=>e.kind==='turn-start')?.runtime
+    if(!runtime)return
+    for(const e of ring){
+      if(e.peer!==peer||e.turnId!==turn)continue
+      if(e.kind==='inbound'||e.kind==='inbound-step'||e.kind==='tool'&&e.outbound&&e.tool==='IAP'){
+        const found=match(e,'l'+e.seq+(e.kind==='tool'?':'+(e.callId||''):''),runtime)
+        if(found)return found
+      }
+    }
   }
   private find(opts:ConsoleServerOptions,peer:string,turn:string,id:string):Target|undefined{
     // Read the original record only. No second history, no transcript or file API.
@@ -156,6 +210,32 @@ export class ToolDetails{
       }
       if(!this.current().enabled||typeof peer!=='string'||!NAME_RE.test(peer)||req.headers.get('x-iapeer-peer')!==peer||
         typeof turnId!=='string'||!turnId.startsWith(peer+':')||typeof detailId!=='string'||!/^[a-f0-9]{32}$/.test(detailId))return reply(403)
+      if(signed){
+        if(peer==='iapeer-system')return reply(403)
+        const msg=this.message(opts,peer,turnId,detailId)
+        if(msg){
+          const {party,runtime,body,truncated}=msg
+          if(!party||party==='iapeer-system'||!NAME_RE.test(party))return reply(403)
+          const base={peer,turnId,detailId,revision,tool:'IAP'}
+          if(!['codex','claude','opencode'].includes(runtime))return signed({...base,unavailable:'missing'},party)
+          if(msg.step?.ambiguousCall)return signed({...base,unavailable:'ambiguous'},party)
+          if(typeof body==='string'&&!truncated)
+            return signed({...base,source:runtime,input:msg.step?body:messageBody(body)},party)
+          // A bounded ledger may have discarded an outbound body. Only
+          // recover from a uniquely committed native receipt in that case.
+          if(msg.step?.sourceHash){
+            const result=await primary(this.env,peer,{owner:true,step:msg.step,sequence:[msg.step],slot:0,runtime},null,req.signal)
+            if(!this.current().enabled||revision!==this.revision||req.signal.aborted)return reply(409)
+            const fresh=this.message(opts,peer,turnId,detailId)
+            if(!fresh||fresh.party!==party||fresh.step?.sourceHash!==msg.step.sourceHash)return reply(404)
+            if(!('source' in result))return signed({...base,...result},party)
+            if(result.recipient!==party)return reply(403)
+            const text=result.input&&JSON.parse(result.input).arguments?.message
+            if(typeof text==='string')return signed({...base,source:runtime,input:text},party)
+          }
+          return signed({...base,unavailable:truncated?'incomplete':'missing'},party)
+        }
+      }
       const target=this.find(opts,peer,turnId,detailId)
       if(!target||!signed&&!eligible(target.step))return reply(404)
       if(signed){

@@ -618,6 +618,8 @@
   .inbody.clamp { max-height: 7.4em; overflow: hidden;
     -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent);
     mask-image: linear-gradient(180deg, #000 72%, transparent); }
+  .iap-read {background:none;border:0;min-height:40px;padding:4px 0;cursor:pointer;color:var(--tint);font:inherit}
+  .iap-full {margin:6px 0;overflow-wrap:anywhere}
   .inbody.open { max-height: none; }
   .inmore { margin-top: 4px; padding: 2px 0; background: none; border: 0; cursor: pointer;
     color: var(--tint); font-size: 12px; font-weight: 590; }
@@ -1398,8 +1400,14 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   #directoryRow {display:block}
   #directoryRow header.bar {height:55px;display:flex;align-items:center;padding:10px 16px 0 20px;background:none;border:none;box-shadow:none;backdrop-filter:none}
   #directoryRow .title {font:650 20px/1.2 system-ui;letter-spacing:-.55px}
-  #settingsOpen {flex:none;margin-left:0;width:38px;height:38px;min-height:38px;color:var(--label);background:var(--chip-bg);position:relative}
-  #settingsOpen svg {width:21px;height:21px}
+  #directoryRow header.bar {gap:10px}
+  #statusKey:not([hidden]),#settingsOpen {
+    --header-action:38px;flex:none;margin:0;padding:0;box-sizing:border-box;
+    width:var(--header-action);height:var(--header-action);min-height:var(--header-action);
+    display:grid;place-items:center;position:relative;cursor:pointer;
+    border:1px solid var(--separator);border-radius:50%;color:var(--label);background:var(--chip-bg)
+  }
+  :is(#statusKey,#settingsOpen) svg {width:22px;height:22px;display:block}
   body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen {box-shadow:none}
   body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen:after {
     content:'';position:absolute;top:1px;right:1px;background:var(--stopped);width:8px;height:8px;border-radius:50%
@@ -1420,7 +1428,6 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   #peers .preview {font-size:13px;line-height:18px}
   #directoryRow {position:relative;z-index:4}
   #directoryRow .title {margin-right:auto;flex:1}
-  #statusKey:not([hidden]) {width:34px;height:34px;flex:none;display:grid;place-items:center;border:1px solid var(--separator);border-radius:50%;color:var(--label);background:var(--chip-bg);font:600 19px Georgia,serif}
   #statusKey:is(:hover,[aria-expanded="true"]) {color:var(--tint)}
   #directoryRow #legend[hidden] {display:none}
   #directoryRow #legend:not([hidden]) {position:absolute;inset:55px 10px auto;padding:14px 9px;background:var(--bg2);border-radius:17px;box-shadow:0 4px 16px #0004,inset 0 0 0 1px var(--separator)}
@@ -1486,7 +1493,7 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
 <div id="accessStatus" role="status"></div>
 <header class="bar">
   <span class="title">iapeer console</span>
-  <button hidden type="button" id="statusKey" aria-label="Обозначения статусов" aria-controls="legend" aria-expanded="false">i</button>
+  <button hidden type="button" id="statusKey" aria-label="Обозначения статусов" aria-controls="legend" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="4.4" r="1.9" fill="currentColor"/><path d="M9 10h3v10M8.5 20h7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <button id="settingsOpen" type="button" aria-label="Настройки"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4.2l2 3.5-1.9 1.9v4.8l1.9 1.9-2 3.5-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.5 1.9-1.9V9.6L3 7.7l2-3.5 2.4 1.3 2-.9Z"/><circle cx="12" cy="12" r="3.6"/></svg></button>
 </header>
 <dialog id="settings" aria-labelledby="settingsTitle">
@@ -2490,7 +2497,14 @@ async function loadPeerTurns(peer, older) {
   // и durable — ОДНО пространство id (turnId = id записи): ход, успевший кончиться
   // и записаться, приходит в restored под тем же ключом — durable-истина побеждает.
   const merged = new Map((state.turns[peer] || []).map(t => [t.key, t]));
-  for (const t of restored) merged.set(t.key, t);
+  for (const t of restored) {
+    const prior=merged.get(t.key);
+    if(prior){
+      t.pauseIap=prior.pauseIap;t.expiredIap=prior.expiredIap;
+      if(prior.keepIap){t.keepIap=true;t.collapsed=false}
+    }
+    merged.set(t.key,t);
+  }
   if (live && !merged.has(live.key)) merged.set(live.key, live);
   state.turns[peer] = [...merged.values()].sort((a, b) => a.startedAt - b.startedAt);
   return true;
@@ -3139,10 +3153,11 @@ function renderLog(keepScroll) {
   const log = $('log');
   const sel = state.selected;
   refreshing('chat',!!sel&&(state.historyLoading[sel]||state.historyLoadError[sel]));
-  if (!sel) { log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
+  if (!sel) { clearIap();log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
   // Пока границы сессии не знаем — не рисуем ничего: иначе на миг протекло бы
   // раннее из общего префетча (ровно та утечка, что чиним). Запрос локальный, мс.
   if (!state.historyLoaded[sel]) {
+    clearIap();
     log.innerHTML = '';
     log.insertAdjacentHTML('beforeend',state.pending.filter(p=>p.peer===sel).map(renderPending).join(''));
     attachLocalPhotos();return;
@@ -3234,6 +3249,7 @@ function renderLog(keepScroll) {
       loadOlder();
     });
   }
+  reconcileIap();
   preserveReading();
   // Пересборки живого блока через SSE-replay здесь БОЛЬШЕ НЕТ: ходы лежат в
   // состоянии и отрисовываются вместе с сообщениями — блок не срывается вниз и
@@ -3546,7 +3562,7 @@ function blocksForTurn(t) {
 /** Хронология → элементы ленты: подряд идущие шаги ОДНОГО хода склеиваются в блок.
  *  Сообщение (или шаг другого хода) блок закрывает. */
 function ledgerOrder(msgs, turns) {
-  const items = [];
+  const items = [],lastBlock=new Map();
   let block = null;
   for (const e of ledgerEvents(msgs, turns)) {
     if (e.kind === 'msg') {
@@ -3555,7 +3571,13 @@ function ledgerOrder(msgs, turns) {
       continue;
     }
     if (!block || block.turn !== e.turn) {
-      block = { kind: 'turn', turn: e.turn, ref: e.turn.key + '#' + e.idx, steps: [], first: e.idx };
+      // Arrival order and native event time may differ. Index zero
+      // need not lead its block (mixed legacy and timestamped rows).
+      const previous=lastBlock.get(e.turn);
+      if(previous)previous.endsTurn=false;
+      block = { kind: 'turn', turn: e.turn, ref: e.turn.key + '#' + e.idx, steps: [], first: e.idx,
+        startsTurn:!previous,endsTurn:true };
+      lastBlock.set(e.turn,block);
       items.push(block);
     }
     if (e.step) block.steps.push({ step: e.step, idx: e.idx });
@@ -3680,6 +3702,7 @@ function renderStepHtml(s, i, tkey) {
     body += '<pre class="io"><span class="iolabel">result' + (s.outputTruncated ? ' (truncated)' : '') +
       '</span>' + esc(s.output) + '</pre>';
   }
+  if(s.outbound&&s.messageId)body=iapSlot(s,body);
   return '<div class="' + cls + (s.outbound?s.detailId?' private':' flat open':s.input||s.output?'':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
     '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!(s.open||s.outbound&&!s.detailId)+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
     '<span class="tname">' + esc(name) + '</span>' +
@@ -3705,12 +3728,13 @@ function inboundCardHtml(inb, open, attrs) {
     ? '<button class="inmore" type="button">' + (open ? 'less' : 'more') + '</button>' : '';
   const trunc = inb.bodyTruncated
     ? '<div class="intrunc">body truncated by the engine (32KB safety cap)</div>' : '';
+  const preview='<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more;
   return '<div class="inbound"' + attrs + '>' +
     '<div class="inmeta"><span class="incaret">◂</span>' +
     '<span class="infrom">' + esc(inb.from) + '</span>' +
     (rt ? '<span class="inrt" style="color:' + runtimeColor(rt) + '">' + esc(rt) + '</span>' : '') +
     meta.join('') + '</div>' +
-    '<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more + '</div>';
+    (inb.messageId?iapSlot(inb,preview):preview)+'</div>';
 }
 function renderInboundHtml(t) {
   return t.inbound ? inboundCardHtml(t.inbound, t.inboundOpen, '') : '';
@@ -3720,10 +3744,7 @@ function renderInboundHtml(t) {
 // отправкой ответа, даёт два блока; ход без отправок — один, как и раньше.
 function renderTurnHtml(block) {
   const t = block.turn;
-  const isFirst = block.first <= 0;
-  const isLast = !t.steps.length || block.steps.length === 0
-    ? true
-    : block.steps[block.steps.length - 1].idx === t.steps.length - 1;
+  const isFirst=block.startsTurn,isLast=block.endsTurn;
   const live = t.live && isLast; // пульс — только у куска, который идёт прямо сейчас
   const state_ = live ? '<span class="pulse"></span><span class="tstate">Working</span>'
                       : '<span class="tstate">Worked' + (isLast && !t.live ? ' ' + fmtDur(t.durationMs || 0) : '') + '</span>';
@@ -3784,7 +3805,8 @@ function patchTurn(t, change, step) {
     }
   }
   if (!patched) blocks.forEach((b, i) => { nodes[i].outerHTML = renderTurnHtml(b); });
-  if(!nearBottom || !t.scriptBlocks?.size)preserveReading();else notePosition();
+  if(!patched || change!=='tokens')reconcileIap();
+  if(!nearBottom || !t.scriptBlocks?.size || disclosures.size)preserveReading();else notePosition();
 }
 
 // Ход по его СЕРВЕРНОЙ идентичности (turnId = id durable-записи). Ищем с конца:
@@ -3832,6 +3854,10 @@ function handleActivity(e) {
       fresh.key = prev.key;
       fresh.startedAt = prev.startedAt;
       fresh.scriptBlocks = prev.scriptBlocks;
+      fresh.collapsed = prev.collapsed;
+      fresh.keepIap = prev.keepIap;
+      fresh.expiredIap = prev.expiredIap;
+      fresh.pauseIap = prev.pauseIap;
       arr[arr.indexOf(prev)] = fresh;
     } else if (prev) {
       // Реплей уже ЗАВЕРШЁННОГО хода: он запечатан (живым стримом или durable) —
@@ -3841,7 +3867,7 @@ function handleActivity(e) {
       // Действительно новый ход. Другой ход пира, зависший живым (пропущенный
       // turn-end: разрыв SSE, рестарт сервера посреди хода), — запечатать: двух
       // живых ходов у пира не бывает, его durable-истина догонит при загрузке.
-      for (const t of arr) if (t.live) { t.live = false; t.thinking = false; t.collapsed = !hasDisclosure(t); }
+      for (const t of arr) if (t.live) { t.live = false; t.thinking = false; t.collapsed = !t.keepIap && !hasDisclosure(t); }
       arr.push(fresh);
     }
     if (peer === state.selected) renderLog(!followTail);
@@ -3859,7 +3885,7 @@ function handleActivity(e) {
     // Конверт-причина хода: кто дёрнул пира и о чём. Кладём на ход целиком —
     // рендерится шапкой-причиной (◂ from) + разворачиваемой карточкой конверта.
     t.inbound = {
-      from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence,
+      messageId:e.messageId, from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence,
       sentAt: e.sentAt, topic: e.topic, body: e.body,
       bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [],
     };
@@ -3871,7 +3897,7 @@ function handleActivity(e) {
     // на своём месте по времени; вид — тот же конверт, что и причина в шапке
     // (владелец: «должно быть всё видно в истории», дизайн оставить как есть).
     t.steps.push({
-      kind: 'inbound', at: e.at, from: e.from, fromRuntime: e.fromRuntime,
+      kind: 'inbound', messageId:e.messageId, at: e.at, from: e.from, fromRuntime: e.fromRuntime,
       fromIntelligence: e.fromIntelligence, sentAt: e.sentAt, topic: e.topic,
       body: e.body, bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], open: false,
     });
@@ -3889,6 +3915,7 @@ function handleActivity(e) {
   if (e.kind === 'tool') {
     const s = { tool: e.tool, at: e.at, open: false };
     if(e.detailId)s.detailId=e.detailId;
+    if(e.messageId)s.messageId=e.messageId;
     s.completed=e.completed;s.scriptCompleted=e.scriptCompleted;
     if (e.outcome) Object.assign(s, { outcome: e.outcome, outbound: e.outbound,
       isError: e.isError, output: e.output, outputTruncated: e.outputTruncated });
@@ -3930,7 +3957,7 @@ function handleActivity(e) {
     t.thinking = false;
     t.durationMs = e.durationMs;
     if (e.tokens) t.tokens = e.tokens;
-    t.collapsed = !hasDisclosure(t) && !t.scriptBlocks?.size && !(peer===state.selected && !followTail && readingAnchor?.attr==='block' && blocksForTurn(t).some(b=>b.ref===readingAnchor.id));
+    t.collapsed = !t.keepIap && !hasDisclosure(t) && !t.scriptBlocks?.size && !(peer===state.selected && !followTail && readingAnchor?.attr==='block' && blocksForTurn(t).some(b=>b.ref===readingAnchor.id));
     patchTurn(t);
     return;
   }
@@ -3967,13 +3994,170 @@ function dropDetail(d){
   d.card.classList.remove('open');
   d.card.querySelector('.thdr').setAttribute('aria-expanded','false');
 }
-function clearDisclosure(t){
+function clearDisclosure(t,pause=true){
+  clearIap(t,pause);
   if(!disclosures.size)return;
   syncReading();
   for(const d of disclosures.values())if(!t||d.t===t)dropDetail(d);
   preserveReading();
 }
 const DETAIL_IDLE=30*60*1000;
+// The unfiltered IAP text is owned only by a disposable DOM node. No
+// assignment to a turn, the chat ledger, the preview cache or a storage API.
+const iapBodies=new Map();
+const iapQueue=[];
+let iapRunning=0,iapScheduled=false,iapPin=null;
+function pinMessage(id,top){
+  const d=iapBodies.get(id);
+  if(!d)return;
+  const low=Math.max(chatLog.getBoundingClientRect().top,$('chatHeader').getBoundingClientRect().bottom)+4;
+  const high=Math.min(chatLog.getBoundingClientRect().bottom,$('composerWrap').getBoundingClientRect().top)-120;
+  iapPin={id,y:Math.max(low,Math.min(top,high))};
+  alignMessage();
+}
+function alignMessage(){
+  const node=iapBodies.get(iapPin?.id)?.slot;
+  if(!node?.isConnected)return false;
+  chatLog.scrollTop+=Math.round(node.getBoundingClientRect().top-iapPin.y);
+  notePosition();return true;
+}
+function iapSlot(s,preview){
+  const id=s.messageId;
+  if(!/^[0-9a-f]{32}$/.test(id))return preview;
+  const restricted=!preview||/^\[restricted\]$/i.test(s.outbound?s.input:s.body);
+  return '<div class="iap-slot" data-iap-id="'+id+'">'+
+    (restricted?'<button type="button" class="iap-read">Open turn to read message</button>':preview)+'</div>';
+}
+function iapActive(d){
+  return iapBodies.get(d.id)===d&&d.slot.isConnected&&d.slot.closest('.turn:not(.collapsed)')&&
+    d.scope===receiptScope&&usableDetail()&&d.revision===detailMode.revision&&
+    d.t.peer===state.selected&&allowed(d.t.peer)&&!d.t.collapsed&&turnById(d.t.peer,d.t.key)===d.t;
+}
+function dropIap(d,expired=false){
+  if(iapBodies.get(d.id)!==d)return;
+  iapBodies.delete(d.id);
+  if(iapPin?.id===d.id)iapPin=null;
+  clearTimeout(d.timer);
+  d.controller.abort();
+  d.node.replaceChildren();
+  d.slot.replaceChildren(...d.preview);
+  if(expired){
+    (d.t.expiredIap??=new Set()).add(d.id);
+    const btn=document.createElement('button');
+    btn.type='button';btn.className='iap-read';btn.textContent='Message expired · read again';
+    d.slot.replaceChildren(btn);
+    const card=d.slot.closest('.tcard');
+    if(card)for(const job of disclosures.values())if(job.card===card)dropDetail(job);
+  }
+}
+function clearIap(t,pause=true){
+  for(const d of iapBodies.values())if(!t||d.t===t){
+    if(!t&&pause)d.t.pauseIap=true;
+    dropIap(d);
+  }
+  for(let i=iapQueue.length-1;i>=0;i--)if(iapQueue[i].controller.signal.aborted)iapQueue.splice(i,1);
+}
+function armIap(d){
+  clearTimeout(d.timer);
+  const left=Math.min(d.expires-Date.now(),d.mono-performance.now());
+  if(left>0)d.timer=setTimeout(()=>armIap(d),left);
+  else if(d.slot.isConnected)keepIapPosition(d.slot,()=>dropIap(d,true));
+  else dropIap(d,true);
+}
+function keepIapPosition(slot,change){
+  const before=slot.getBoundingClientRect(),top=$('chatHeader').getBoundingClientRect().bottom;
+  const y=chatLog.scrollTop,tail=followTail;
+  change();
+  if(alignMessage())return;
+  if(tail)jumpLatest();
+  else if(before.bottom<=top)chatLog.scrollTop=y+Math.round(slot.getBoundingClientRect().height-before.height);
+  notePosition();
+}
+async function fetchIap(d){
+  const {id,revision,t}=d;
+  const q={peer:t.peer,turnId:t.key,detailId:id,revision};
+  const result=await detailRequest('/api/tool-detail',q,d.controller,d);
+  if(!iapActive(d))return;
+  if(Date.now()>=d.expires||performance.now()>=d.mono){armIap(d);return}
+  if([401,403,409].includes(d.status)){applyMode(null);return}
+  const valid=result?.tool==='IAP'&&Object.keys(q).every(k=>result[k]===q[k])&&result.output===undefined;
+  const complete=valid&&typeof result.input==='string'&&!result.unavailable&&!result.inputTruncated;
+  const why=valid?({missing:'Original message not recorded.',incomplete:'Original message incomplete.',
+    ambiguous:'No unique message.',restricted:'Message not accessible.',limit:'Message lookup limit reached.'})[result.unavailable]:null;
+  keepIapPosition(d.slot,()=>{
+    d.node.className=complete?'iap-full inbody open':'intrunc';
+    d.node.textContent=complete?result.input:why||(d.status===404?'Original message unavailable. Reload history.':'Message unavailable. Reopen turn to retry.');
+  });
+}
+// Queue order is DOM order, not arrival order. At each free channel
+// sample the current viewport (including after a jump), so visible rows
+// wait for at most the in-flight pair, never the entire preceding turn.
+function pumpIap(){
+  iapScheduled=false;
+  while(iapRunning<2&&iapQueue.length){
+    if(!usableDetail()){clearIap();return}
+    const bounds=chatLog.getBoundingClientRect();
+    const top=Math.max(bounds.top,$('chatHeader').getBoundingClientRect().bottom);
+    const bottom=Math.min(bounds.bottom,$('composerWrap').getBoundingClientRect().top);
+    let lo=0,hi=iapQueue.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>1;
+      if(iapQueue[mid].slot.getBoundingClientRect().bottom<=top)lo=mid+1;
+      else hi=mid;
+    }
+    if(lo===iapQueue.length)lo--;
+    else if(lo>0){
+      const gap=iapQueue[lo].slot.getBoundingClientRect().top-bottom;
+      if(gap>0&&top-iapQueue[lo-1].slot.getBoundingClientRect().bottom<gap)lo--;
+    }
+    const pinned=iapPin&&iapBodies.get(iapPin.id);
+    if(pinned?.pending)lo=iapQueue.indexOf(pinned);
+    const [d]=iapQueue.splice(lo,1);
+    if(!iapActive(d))continue;
+    d.pending=false;
+    iapRunning++;
+    fetchIap(d).finally(()=>{iapRunning--;pumpIap()});
+  }
+}
+function reconcileIap(){
+  if(!usableDetail()||!allowed(state.selected)){clearIap();return}
+  iapQueue.length=0;
+  const keep=new Set();
+  for(const slot of chatLog.querySelectorAll('.turn:not(.collapsed) [data-iap-id]')){
+    const id=slot.dataset.iapId,block=slot.closest('.turn');
+    const t=turnById(state.selected,block.dataset.turn);
+    if(!t||t.collapsed||keep.has(id))continue;
+    if(t.pauseIap||t.expiredIap?.has(id)){
+      if(!slot.querySelector('.iap-read')){
+        const btn=document.createElement('button');
+        btn.type='button';btn.className='iap-read';btn.textContent='Read message';
+        slot.replaceChildren(btn);
+      }
+      continue;
+    }
+    keep.add(id);
+    let d=iapBodies.get(id);
+    if(d&&d.t!==t){
+      if(d.t.key===t.key&&d.t.peer===t.peer&&d.scope===receiptScope)d.t=t;
+      else {dropIap(d);d=null}
+    }
+    if(!d){
+      const node=document.createElement('div');
+      node.className='intrunc';node.textContent='Loading message…';
+      d={id,t,node,scope:receiptScope,revision:detailMode.revision,controller:new AbortController(),
+        expires:Date.now()+DETAIL_IDLE,mono:performance.now()+DETAIL_IDLE};
+      iapBodies.set(id,d);armIap(d);d.pending=true;
+    }
+    if(d.pending)iapQueue.push(d);
+    if(d.slot!==slot){
+      d.slot=slot;d.preview=Array.from(slot.childNodes);
+      slot.replaceChildren(d.node);
+    }
+  }
+  for(const d of iapBodies.values())if(!keep.has(d.id))dropIap(d);
+  if(iapQueue.length&&!iapScheduled&&iapRunning<2){iapScheduled=true;queueMicrotask(pumpIap)}
+}
+
 function armDetail(d){
   clearTimeout(d.timer);
   const remaining=Math.min(d.expires-Date.now(),d.mono-performance.now());
@@ -3982,6 +4166,13 @@ function armDetail(d){
 }
 for(const event of ['pointerdown','wheel','keydown','touchmove','focusin'])document.addEventListener(event,e=>{
   if(!e.isTrusted)return;
+  if(event!=='focusin')iapPin=null;
+  const msg=iapBodies.get(e.target.closest?.('[data-iap-id]')?.dataset.iapId);
+  if(msg){
+    msg.t.keepIap=true;
+    if(Date.now()<msg.expires&&performance.now()<msg.mono){msg.expires=Date.now()+DETAIL_IDLE;msg.mono=performance.now()+DETAIL_IDLE}
+    armIap(msg);
+  }
   const card=e.target.closest?.('.tcard.private.open');
   if(!card)return;
   for(const d of disclosures.values())if(d.card===card){
@@ -4007,7 +4198,7 @@ function applyMode(value){
   btn.textContent=value?(value.enabled?'Detailed':'Standard'):'Mode · retry';
   document.body.classList.toggle('detailed',!!value?.enabled);
   if(value?.enabled){
-    if(entering)Object.values(state.activitySummary).forEach(currentLabel);
+    if(entering){Object.values(state.activitySummary).forEach(currentLabel);reconcileIap()}
     leaseTimer=setTimeout(()=>applyMode(null),15000);
     renewTimer=setTimeout(()=>readMode(),10000);
   }
@@ -4163,7 +4354,18 @@ async function disclose(card,s,t,refresh=false){
     (result.completed||s.completed||result.output!==undefined?'Completed':t.live?'No result yet':'Result not recorded');
   body.append(document.createTextNode((result.source?'Source: '+result.source+' · ':'')+status));
   for(const key of ['label','input','output']){
-    const value=result[key],truncated=result[key+'Truncated'];
+    let value=result[key];
+    const truncated=result[key+'Truncated'];
+    if(key==='input'&&s.outbound&&s.messageId&&typeof value==='string'){
+      const inline=card.querySelector('.iap-full');
+      try{
+        const call=JSON.parse(value);
+        if((!inline||call.arguments?.message===inline.textContent)&&typeof call.arguments?.message==='string'&&iapBodies.has(s.messageId)){
+          delete call.arguments.message;
+          value=JSON.stringify(call,null,2);
+        }
+      }catch{}
+    }
     const reason=result[key+'Unavailable'];
     if(value===undefined&&!truncated&&!reason)continue;
     const line=document.createElement('pre'),label=document.createElement('span');
@@ -4297,7 +4499,7 @@ function resetComposer() {
   closeDraftPhoto();
   stopDownload();
   stopSpeech();
-  clearDisclosure();
+  clearDisclosure(null,false);
   closePending();
   generation++;
   commands=null;aliases.clear();writable=false;
@@ -6481,6 +6683,21 @@ $('sendBtn').addEventListener('click', e=>{lastSendTap=performance.now();sendCur
 // потому что состояние open/collapsed живёт в state.turns, а не в DOM-узле.
 $('log').addEventListener('click', e => {
   if (!e.target.closest) return;
+  const read=e.target.closest('.iap-read');
+  const header=e.target.closest('.turn.collapsed .outbound .thdr,.outbound:has(.iap-read) .thdr');
+  if((read||header)&&usableDetail()){
+    const block=e.target.closest('.turn');
+    const slot=read?.closest('[data-iap-id]')||header?.parentElement.querySelector('[data-iap-id]');
+    const t=block&&turnById(state.selected,block.dataset.turn);
+    if(slot&&t){
+      const id=slot.dataset.iapId,top=slot.getBoundingClientRect().top;
+      t.collapsed=false;t.keepIap=true;t.pauseIap=false;t.expiredIap?.delete(id);
+      patchTurn(t);
+      pinMessage(id,top);
+      return;
+    }
+  }
+  if(read){if(!detailMode)readMode();else if(!detailMode.enabled)$('detailBtn').click();return}
   const toggle = e.target.closest('.script-toggle');
   if (toggle) {
     const block = toggle.closest('.turn');
@@ -6490,6 +6707,7 @@ $('log').addEventListener('click', e => {
     if (toggle.getAttribute('aria-expanded') === 'true') t.scriptBlocks.delete(block.dataset.block);
     else t.scriptBlocks.add(block.dataset.block);
     t.collapsed = false;
+    t.keepIap=true;t.pauseIap=false;
     const top = toggle.getBoundingClientRect().top;
     patchTurn(t);
     const next = $('log').querySelector('.turn[data-block="' + block.dataset.block + '"] .script-toggle');
@@ -6538,7 +6756,15 @@ $('log').addEventListener('click', e => {
   if (turnHead) {
     const block = turnHead.parentElement;
     const t = (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
-    if (t) { clearDisclosure(t); t.collapsed = !t.collapsed; patchTurn(t); }
+    if (t) {
+      clearDisclosure(t);
+      t.collapsed=!t.collapsed;t.keepIap=!t.collapsed;
+      t.pauseIap=false;t.expiredIap?.clear();
+      const top=turnHead.getBoundingClientRect().top;
+      patchTurn(t);
+      const next=chatLog.querySelector('.turn[data-block="'+CSS.escape(block.dataset.block)+'"] .thead');
+      if(next){chatLog.scrollTop+=Math.round(next.getBoundingClientRect().top-top);notePosition()}
+    }
   }
 });
 // Автодогрузка старших страниц при скролле к верху — только когда владелец УЖЕ
@@ -6739,7 +6965,7 @@ function readPosition(){
 function notePosition(){
   if(!chatLog.clientHeight || !state.selected)return;
   lastTop=chatLog.scrollTop;
-  followTail=!disclosure?.pin && chatLog.scrollHeight-chatLog.clientHeight-lastTop<=2;
+  followTail=!iapPin && !disclosure?.pin && chatLog.scrollHeight-chatLog.clientHeight-lastTop<=2;
   $('latest').hidden=followTail;
   readingAnchor=followTail?null:readPosition();
 }
@@ -6751,16 +6977,18 @@ function syncReading(){
     d.scrolls=new Map([...d.card.querySelectorAll('pre.io')].map(n=>[n.dataset.field,n.scrollTop]));
   }
   // A scroll event can arrive after the next activity event.
-  if(chatLog.scrollTop!==lastTop)notePosition();
+  if(chatLog.scrollTop!==lastTop){iapPin=null;notePosition()}
   return followTail;
 }
 function jumpLatest(){
+  iapPin=null;
   chatLog.scrollTop=chatLog.scrollHeight;
   lastTop=chatLog.scrollTop;
   followTail=true;readingAnchor=null;$('latest').hidden=true;
 }
 $('latest').addEventListener('click',()=>{if(disclosure)disclosure.pin=false;jumpLatest()});
 chatLog.addEventListener('scroll',()=>{
+  if(Math.abs(chatLog.scrollTop-lastTop)>1)iapPin=null;
   if(press && Math.abs(chatLog.scrollTop-press.top)>1)press.cancel=true;
   notePosition();
 },{passive:true});
@@ -6779,6 +7007,11 @@ function retainCard(d){
     const index=t.steps.indexOf(s);
     const next=chatLog.querySelector('.tcard.private[data-turn="'+CSS.escape(t.key)+'"][data-step="'+index+'"]');
     if(!next||index<0){dropDetail(d);return false}
+    if(s.messageId){
+      const slot=next.querySelector('[data-iap-id]');
+      if(!slot||slot.dataset.iapId!==s.messageId){dropDetail(d);return false}
+      card.querySelector('[data-iap-id]')?.replaceWith(slot);
+    }
     card.className=next.className+' open';
     card.querySelector('.thdr').replaceWith(next.querySelector('.thdr'));
     card.querySelector('.thdr').setAttribute('aria-expanded','true');
@@ -6797,7 +7030,7 @@ function retainCard(d){
 }
 function preserveReading(){
   if(!chatLog.clientHeight || !state.selected)return;
-  if(retainDisclosure())return;
+  if(retainDisclosure()||alignMessage())return;
   if(press && !press.cancel && press.peer===state.selected && press.target.isConnected){
     if(Math.abs(chatLog.scrollTop-press.top)<=1){
       chatLog.scrollTop+=Math.round(press.target.getBoundingClientRect().top-press.y);

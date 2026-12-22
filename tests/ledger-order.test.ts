@@ -216,3 +216,10 @@ describe('живой рендер — блоки считаются по ТЕМ 
     expect(live.ledgerMessages('boris')).toEqual([])
   })
 })
+
+test('mixed timestamps: first displayed block owns the IAP cause even when index zero is later',()=>{
+  const t={key:'demo:10',startedAt:10,steps:[{at:90},{kind:'inbound'}]}
+  const items=ledgerOrder([{id:1,ts:new Date(50).toISOString()}],[t])
+  expect(items[0]).toMatchObject({first:1,startsTurn:true,endsTurn:false})
+  expect(items[2]).toMatchObject({first:0,startsTurn:false,endsTurn:true})
+})

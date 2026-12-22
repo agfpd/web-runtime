@@ -396,6 +396,20 @@ after 30 minutes idle; mode loss, hiding, leaving the chat or access suspension
 clears the transient bodies earlier. Disable Detailed and the gateway option
 before removing the key or rolling back the paired client.
 
+For an open Detailed turn, the paired gateway may pass a separate opaque
+`messageId` on the incoming cause, later incoming messages and outgoing
+IAP receipts. These handles are not authorization. The client uses them as
+`detailId` on the same signed endpoint, with the same access checks on both
+peers. For incoming messages X-Owner-Recipient identifies the other party
+(the sender). The response contains only the parsed message in `input`, no
+envelope, attachment paths, other arguments or receipt. A complete retained
+ledger body is authoritative even on older turns. A discarded or truncated
+outbound body requires a committed receipt; otherwise the response explains
+unavailability. Previews remain filtered. A collapsed turn never prefetches
+these bodies. The client prioritizes the clicked message and visible rows,
+loads at most two messages concurrently, and clears on collapse or lease
+loss. Returning to an open chat requires fresh authorized reads.
+
 ### Live runtime limits
 
 Windows are the last measurement of the current supervised session, not a
