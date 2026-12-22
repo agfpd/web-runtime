@@ -2026,6 +2026,7 @@ async function loadSnapshot() {
   if (body.version) $('daemonLabel').textContent = `daemon ${body.version}`;
   renderPeers();
   renderChatHeader();
+  openPendingReply();
 }
 
 // Статус-точки (правка владельца: «кружки ничем не описаны»): ЦВЕТ = рантайм
@@ -3639,6 +3640,7 @@ function selectPeer(name,restoring=false) {
     endMobileEditing();
     composerWrap.classList.remove('returned-chat');
   }
+  if(!restoring)pendingReply=null;
   if(!restoring && name!==state.selected)enterScreen({peer:name});
   cancelWarm();hoverPeer=null;
   resetComposer();
@@ -6877,9 +6879,9 @@ $('filter').addEventListener('input', e => { state.filter = e.target.value; $('p
 // selections and reading anchors stay in the existing per-peer memory.
 const navId=Math.random().toString(36).slice(2);
 let screens=[{}],level=0,goingBack=false,edge=null;
-function markScreen(push){
+function markScreen(push,spare=false){
   try{
-    history[push?'pushState':'replaceState']({consolePage:navId,level},'');
+    history[push?'pushState':'replaceState']({consolePage:navId,level,spare},'');
     return true;
   }catch{return false}
 }
@@ -6893,6 +6895,7 @@ function saveDirectory(){
 function enterScreen(screen){
   // Selecting from settings replaces the dismissed sheet, not the list.
   const previous=screens[level];
+  const reuse=!level&&history.state?.consolePage===navId&&history.state.spare===true;
   const replace=previous.dialog&&!previous.dialog.open;
   if(replace&&goingBack){
     // The old sheet's traversal is already pending. Re-push the new
@@ -6907,7 +6910,7 @@ function enterScreen(screen){
   }
   screens.length=level;
   screens.push(screen);
-  markScreen(!replace);
+  markScreen(!replace&&!reuse);
 }
 function present(dialog){
   if(dialog.open)return;
@@ -6942,6 +6945,7 @@ function restoreScreen(next){
   const from=level;
   level=next;
   const pending=screens[from];
+  if(!next&&pending.peer&&!pending.dialog)pendingReply=null;
   if(pending.reopen&&next===from-1){
     delete pending.reopen;
     if(!gateLocked()&&(!pending.dialog||pending.dialog.open))enterScreen(pending);
@@ -6983,6 +6987,7 @@ document.addEventListener('close',e=>{
   if(screens[level].dialog===e.target&&!e.target.open)previousScreen();
 },true);
 $('back').addEventListener('click',()=>{
+  pendingReply=null;
   if(!allowed(state.selected)){leaveChat();return}
   if(level)previousScreen();else leaveChat();
 });
@@ -7016,7 +7021,15 @@ if(navigator.standalone||matchMedia('(display-mode: standalone)').matches){
        t.identifier!==swipe.id||t.clientX-swipe.x<Math.max(64,innerWidth*.17)||
        Math.abs(t.clientY-swipe.y)*2>t.clientX-swipe.x)return;
     if(e.cancelable)e.preventDefault();
-    previousScreen();
+    // The OS may also finish a native Back for this gesture. Close the
+    // chat locally, leaving one list slot for that traversal. Reuse it
+    // on re-entry instead of accumulating entries or restoring a chat.
+    if(level===1&&!screens[level].dialog&&state.selected){
+      const owned=history.state?.consolePage===navId&&history.state.level===1;
+      restoreScreen(0);
+      screens.length=1;
+      markScreen(false,owned);
+    }else previousScreen();
   },{passive:false,capture:true});
   window.addEventListener('touchcancel',cancelEdge,true);
   window.addEventListener('gate-suspend',cancelEdge);
@@ -7894,7 +7907,7 @@ function workerReady(reg){
       resolve(ok && worker===reg.active);
     };
     const timer=setTimeout(()=>done(false),1200);
-    channel.port1.onmessage=e=>done(e.data?.version===2);
+    channel.port1.onmessage=e=>done(e.data?.version===3);
     try{worker.postMessage({type:'gate-worker-version'},[channel.port2])}
     catch{done(false)}
   });
@@ -7930,7 +7943,7 @@ async function changePreview(e){
       if(!hash || hash!==old.endpointHash || !await workerReady(info.reg))throw Error();
       if(!current() || !$('pushDialog').open || document.hidden || Notification.permission!=='granted')throw Error();
       data.endpointHash=hash;
-      data.worker=2;
+      data.worker=3;
     }
     sent=true;
     if(!await pushPost('preview',data))throw Error();
@@ -8054,11 +8067,79 @@ async function changePush(e,enable){
     if(current())pushStatus('Change not confirmed · reopen to check',false,false,!!info.sub||info.serverOn);
   }finally{pushBusy=false}
 }
+// A locator cannot select a peer by itself. Only the current authenticated
+// family can resolve it, once, against the live subscription and directory.
+let pendingReply=null;
+window.gatePendingReply=()=>pendingReply?.route||null;
+function acceptReply(route){
+  if(typeof route!=='string'||!/^([0-9a-f]{32})$/.test(route))return false;
+  if(pendingReply?.route!==route)pendingReply={route};
+  queueMicrotask(openPendingReply);
+  return true;
+}
+function replyReady(){
+  return !full&&window.gateReady===true&&state.meta?.gatePush===true&&
+    receiptScope&&receiptScope===state.meta.sessionFamily&&
+    (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope)&&
+    !gateLocked()&&!document.hidden&&navigator.onLine!==false&&state.peers.length&&
+    !goingBack&&!screens[level].dialog;
+}
+async function openPendingReply(){
+  const job=pendingReply;
+  if(!job||job.busy||!replyReady())return;
+  const family=receiptScope;
+  if(!job.peer){
+    job.busy=true;
+    const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),12000);
+    try{
+      const res=await fetchJson('/api/gate-push/resolve',{
+        method:'POST',cache:'no-store',redirect:'error',signal:ctl.signal,
+        headers:{'Content-Type':'application/json','X-Session-Family':family,'X-Owner':'1'},
+        body:JSON.stringify({route:job.route}),
+      });
+      if(job!==pendingReply)return;
+      if(res.status!==200||typeof res.body?.peer!=='string'){
+        if(res.status!==401&&res.status!==403)pendingReply=null;
+        return;
+      }
+      job.peer=res.body.peer;
+      job.family=family;
+    }finally{clearTimeout(timer);job.busy=false}
+  }
+  if(!replyReady())return;
+  pendingReply=null;
+  if(job.family!==receiptScope||!allowed(job.peer)||state.selected===job.peer)return;
+  // A notification replaces the current chat; Back goes to the directory.
+  const replace=level===1&&!!screens[level].peer;
+  if(replace)screens[level]={peer:job.peer};
+  selectPeer(job.peer,replace);
+}
+function takeReplyFragment(){
+  if(location.hash.startsWith('#reply=')&&acceptReply(location.hash.slice(7))){
+    history.replaceState(history.state,'',location.pathname+location.search);
+  }
+}
+takeReplyFragment();
+window.addEventListener('hashchange',takeReplyFragment);
+navigator.serviceWorker?.addEventListener?.('message',e=>{
+  if(e.origin!==location.origin||e.source?.scriptURL!==new URL('/gate-sw.js',location.origin).href||
+     e.data?.type!=='gate-reply'||full||!acceptReply(e.data.route))return;
+  e.ports[0]?.postMessage({ok:true});
+});
+for(const type of ['gate-resume','focus','pageshow','online','popstate'])
+  window.addEventListener(type,openPendingReply);
+document.addEventListener('visibilitychange',openPendingReply);
 function initPush(){
   if(full?!pushSupported:state.meta.gatePush!==true)return;
   $('pushBtn').hidden=false;
   pushStatus('Reply notifications');
   if(full)readPush(true);
+  else if(pushSupported&&navigator.serviceWorker.getRegistration){
+    // Upgrade in place even when the settings panel isn't opened.
+    navigator.serviceWorker.getRegistration('/').then(reg=>{
+      if(reg?.active?.scriptURL===new URL('/gate-sw.js',location.origin).href)return reg.update();
+    }).catch(()=>{});
+  }
 }
 $('pushBtn').onclick=e=>{
   if(!e.isTrusted || $('pushDialog').open)return;

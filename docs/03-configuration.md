@@ -103,3 +103,14 @@ replies still in memory qualify (15 seconds, two lines, 160 code points).
 Never proxy or log this response. The gateway must encrypt the preview and
 revalidate its revocable grant against the authenticated browser before display.
 The excerpt can include sensitive reply content; disable it on shared devices.
+
+The Gate worker accepts legacy v2 previews and v3 notifications with a
+random per-notification locator. It reports only a fixed outcome code and
+locator to the gateway. A click uses a window message or, on cold start,
+a fragment containing just the locator. The gateway must authenticate and
+bind resolution to the subscription, enforce expiry and single use, and
+return an allowed peer. Neither the locator nor the preview grant is a login.
+Notifications queued before this change have no route. Update both halves
+together, retaining the same worker URL, scope, keys and subscription.
+For ordinary excerpts, HTTP(S) link tokens are omitted before truncation;
+a missing excerpt is diagnosed on the private socket via X-Preview-Reason.

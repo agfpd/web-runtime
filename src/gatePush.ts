@@ -16,14 +16,20 @@ function reply(m: ConsoleMessage): boolean {
 // Pull only, after the gateway has found a consenting subscriber. Do not
 // render markdown, read attachments, or include topics / diagnostics. This is
 // an excerpt of user-visible text, not a general-purpose secret scrubber.
-function excerpt(m: ConsoleMessage): string | undefined {
-  if (!reply(m) || m.attachments?.length || m.topic === 'delivery-acceptance') return
-  const text = m.text.slice(0, 1024).replace(/\r\n?|[\u2028\u2029]/g, '\n')
-    .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
-    .trim().split('\n', 2).map(line => line.replace(/\s+/gu, ' ').trim()).join('\n').trim()
-  if (!text || /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|(?:mailto|data|file):|(?:^|[\s(])\/|<\/?(?:iap|attachments|message|msg)\b|\[iapeer\b|originalEnvelope|delivery-acceptance)/i.test(text)) return
+function excerpt(m: ConsoleMessage): { preview: string } | { reason: string } {
+  if (!reply(m) || m.attachments?.length || m.topic === 'delivery-acceptance') return { reason: 'excluded' }
+  const raw = m.text.slice(0, 1024).replace(/\r\n?|[\u2028\u2029]/g, '\n')
+  // Never turn an envelope into an excerpt. Strip URL tokens before shortening,
+  // including markup, query and fragment; reject ambiguous control characters.
+  if (/<\/?(?:iap|attachments|message|msg)\b|\[iapeer\b|originalEnvelope|delivery-acceptance|[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/i.test(raw)) return { reason: 'unsafe' }
+  const text = raw.split('\n').map(line => line
+    .replace(/\[([^\[\]\n]+)\]\((?:https?:\/\/|www\.)[^\s()]+\)/gi, '$1')
+    .split(/\s+/u).filter(word => word && !/(?:https?:\/\/|www\.)/i.test(word)).join(' '))
+    .filter(Boolean).slice(0, 2).join('\n')
+  if (!text) return { reason: 'empty' }
+  if (/:\/\/|(?:mailto|data|file):|(?:^|[\s(])\//i.test(text)) return { reason: 'unsafe' }
   const chars = Array.from(text)
-  return chars.length > 160 ? chars.slice(0, 159).join('') + '…' : text
+  return { preview: chars.length > 160 ? chars.slice(0, 159).join('') + '…' : text }
 }
 
 // A hard kill leaves a filesystem socket behind. Only reclaim the explicitly
@@ -80,7 +86,7 @@ export async function startGatePush(path: string | undefined, hub: MessageHub) {
   const server = Bun.serve({
     unix: path,
     fetch(req) {
-      const deny = () => new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
+      const deny = (reason = 'missing') => new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store', 'X-Preview-Reason': reason } })
       if (!ready || req.method !== 'GET' || req.headers.get('host') !== 'localhost' || req.headers.has('origin')) return deny()
       if (req.url !== 'http://localhost/api/gate-push/events') {
         const match = /^http:\/\/localhost\/api\/gate-push\/preview\/([1-9][0-9]{0,15})$/.exec(req.url)
@@ -88,8 +94,9 @@ export async function startGatePush(path: string | undefined, hub: MessageHub) {
         const id = Number(match[1])
         const m = Number.isSafeInteger(id) && hub.find(id)
         if (!m || (emitted.get(m) ?? 0) <= performance.now()) return deny()
-        const preview = excerpt(m)
-        if (!preview) return deny()
+        const result = excerpt(m)
+        if ('reason' in result) return deny(result.reason)
+        const { preview } = result
         return Response.json({ id, peer: m.peer, preview }, { headers: { 'Cache-Control': 'no-store' } })
       }
       let close: () => void
