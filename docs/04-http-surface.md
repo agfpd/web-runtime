@@ -392,7 +392,7 @@ New Detailed recordings commit separate result rows too. Earlier outbound
 receipts without a commitment require the preceding commitment and a matching
 receipt; unbound requests are unavailable. Script and native actions are
 distinct records, not an inferred call tree. Expanded cards expire individually
-after 30 minutes idle; mode loss, hiding, leaving the chat or access suspension
+after 30 minutes idle; mode loss, suspension, leaving the chat or losing access
 clears the transient bodies earlier. Disable Detailed and the gateway option
 before removing the key or rolling back the paired client.
 
@@ -468,3 +468,24 @@ Legacy enrichment is read-only and bounded. The old tool commitments from
 one native scope must match ledger steps in order. The browser receives no
 locator. No reconstruction across missing anchors, unverifiable sources,
 absent ledger turns, or mismatched scopes. The stored ledger is not rewritten.
+
+### Paired tab continuity
+
+The client advertises `window.gateContinuitySupported`. Only a gateway
+which continues to check the active session in the background may opt in
+with `window.gateContinuity === true`. Without both sides, hiding a tab
+continues to suspend private views. The flag is a lifecycle agreement, not
+authorization. It does not grant access or extend an idle deadline.
+
+In the verified session an ordinary visibility change keeps the same four
+open streams (with a peer selected), draft, reading position, disclosure
+state and normal checks. Private DOM content can remain present in a hidden
+tab, including while switching applications or minimizing a standalone app.
+The microphone is stopped and no additional browser storage is used.
+Return rechecks the 15-second detail lease and individual deadlines, not
+a fresh 30-minute grace period. The gateway must not renew a session based
+on background traffic. On lock, real freeze, pagehide, or an overdue access
+check it must suspend the surface and verify access before recovery.
+Operating systems may delay or suspend background work; no delivery while
+the process is frozen and no preservation of in-memory drafts on discard
+are promised.

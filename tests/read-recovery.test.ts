@@ -2,7 +2,8 @@ import {expect, test} from 'bun:test'
 import {readFileSync} from 'node:fs'
 
 const html=readFileSync(new URL('../src/client.html',import.meta.url),'utf8')
-const code=html.slice(html.indexOf('const retries=new Map();'),html.indexOf('async function loadSnapshot()'))
+const policy=html.slice(html.indexOf('function continuousTab()'),html.indexOf('function gateLocked()'))
+const code=policy+html.slice(html.indexOf('const retries=new Map();'),html.indexOf('async function loadSnapshot()'))
 
 test('read retries coalesce, pause behind Gate, cap delays, forget recovered sources',()=>{
   const timers=new Map<number,()=>void>()
@@ -29,4 +30,19 @@ test('read retries coalesce, pause behind Gate, cap delays, forget recovered sou
   expect(timers.size).toBe(0)
   retryRead('events',fail)
   expect(delays).toEqual([1500,3000,6000,12000,15000,15000,15000,1500])
+})
+
+test('hidden reads require a live matching family and opt-in; local and legacy pause',()=>{
+  const gate:any={gateReady:true,gateContinuity:true,gateVerifiedFamily:'a'}
+  const state={meta:{sessionFamily:'a'}}
+  const browser={onLine:true}
+  let locked=false
+  const paused=new Function('window','document','state','navigator','gateLocked','receiptScope','full',
+    policy+';return pausedTab')(
+      gate,{hidden:true},state,browser,()=>locked,'a',false)
+  expect(paused()).toBe(false)
+  locked=true;expect(paused()).toBe(true);locked=false
+  gate.gateVerifiedFamily='b';expect(paused()).toBe(true);gate.gateVerifiedFamily='a'
+  gate.gateContinuity=false;expect(paused()).toBe(true);gate.gateContinuity=true
+  browser.onLine=false;expect(paused()).toBe(true)
 })

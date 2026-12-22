@@ -1980,7 +1980,7 @@ function retryRead(key,read){
   retries.set(key,slot);
   slot.timer=setTimeout(()=>{
     slot.timer=null;
-    if(!document.hidden&&!gateLocked())slot.read();
+    if(!pausedTab()&&!gateLocked())slot.read();
     else retryRead(key,slot.read);
   },slot.delay);
   slot.delay=Math.min(15000,slot.delay*2);
@@ -1993,7 +1993,7 @@ function watchSource(key,es,current,reopen){
   });
 }
 async function loadSnapshot() {
-  if(!receiptScope||gateLocked()||document.hidden)return;
+  if(!receiptScope||gateLocked()||pausedTab())return;
   if(!state.peers.length)refreshing('fleet',true);
   const generation = ++snapshotGeneration;
   const banner = $('fleetLoad');
@@ -2375,10 +2375,10 @@ function renderPeers() {
 }
 
 // Относительное время в панели тикает и без fleet-событий.
-setInterval(() => { if (!document.hidden) renderPeers(); }, 30_000);
+setInterval(() => { if (!pausedTab()) renderPeers(); }, 30_000);
 
 setInterval(()=>{
-  if(document.hidden||gateLocked())return;
+  if(pausedTab()||gateLocked())return;
   for(const row of $('peers').children){
     const s=state.activitySummary[row.dataset.peer];
     if(s?.busy&&s.since){
@@ -2788,6 +2788,16 @@ function setVerdict(p,body) {
   repaintAttempt(p);
   return true;
 }
+// Visibility is not an access signal. Only a paired gate which keeps
+// enforcing the existing session may opt into an uninterrupted hidden tab.
+// Neither a cold load, local mode nor a legacy overlay gains this behaviour.
+function continuousTab(){
+  return window.gateReady===true && window.gateContinuity===true &&
+    !full && !!receiptScope && receiptScope===state.meta?.sessionFamily &&
+    (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope) &&
+    !gateLocked() && navigator.onLine!==false;
+}
+function pausedTab(){return document.hidden&&!continuousTab()}
 function gateLocked() {
   return localOnly()||protectedView();
 }
@@ -2841,7 +2851,7 @@ async function stageUpload(p,opts,original,controller){
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   async function ready(){
     check();
-    while(gateLocked()||document.hidden||navigator.onLine===false){await delay(250);check()}
+    while(gateLocked()||pausedTab()||navigator.onLine===false){await delay(250);check()}
   }
   const req=new Request(location.origin+'/api/send',{method:'POST',body:opts.body});
   const boundary=req.headers.get('Content-Type').split('boundary=')[1];
@@ -3387,7 +3397,7 @@ function paintLimits(runtimes,data){
 }
 async function loadLimits(force=true){
   const peer=state.selected;
-  if(!peer||gateLocked()||document.hidden||!$('fleetLoad')?.hidden)return clearLimits();
+  if(!peer||gateLocked()||pausedTab()||!$('fleetLoad')?.hidden)return clearLimits();
   const runtimes=liveAgents(peer),key=JSON.stringify([peer,...runtimes]);
   if(key!==limitKey){
     clearLimits();limitKey=key;paintLimits(runtimes,null);
@@ -3395,12 +3405,12 @@ async function loadLimits(force=true){
   if(!runtimes.some(rt=>rt==='codex'||rt==='claude'))return;
   const epoch=++limitEpoch;
   const {body,status}=await fetchJson('/api/runtime-limits?peer='+encodeURIComponent(peer),{cache:'no-store'});
-  if(epoch!==limitEpoch||state.selected!==peer||gateLocked()||document.hidden)return;
+  if(epoch!==limitEpoch||state.selected!==peer||gateLocked()||pausedTab())return;
   paintLimits(runtimes,status===200&&body?.peer===peer?body:null);
 }
 window.addEventListener('gate-suspend',clearLimits);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)clearLimits()});
-setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
+document.addEventListener('visibilitychange',()=>{if(pausedTab())clearLimits()});
+setInterval(()=>{if(state.selected&&!pausedTab())loadLimits()},60000);
 
 function selectPeer(name,restoring=false) {
   if(!allowed(name)||navigationLocked()||(localOnly()&&!cachedPeer(name)))return;
@@ -4208,7 +4218,7 @@ for(const event of ['pointerdown','wheel','keydown','touchmove','focusin'])docum
   }
 },{capture:true,passive:true});
 function modeVisible(){
-  return !!state.meta?.toolDetails && !localOnly() && !gateLocked() && !document.hidden && !!$('detailBtn') && navigator.onLine!==false;
+  return !!state.meta?.toolDetails && !localOnly() && !gateLocked() && !pausedTab() && !!$('detailBtn') && navigator.onLine!==false;
 }
 function applyMode(value){
   if(!modeVisible()||typeof value?.enabled!=='boolean'||!/^[a-f0-9]{32}$/.test(value?.revision))value=null;
@@ -4421,7 +4431,19 @@ async function disclose(card,s,t,refresh=false){
 window.addEventListener('offline',()=>applyMode(null));
 window.addEventListener('online',()=>readMode());
 window.addEventListener('pageshow',e=>{if(e.persisted)readMode()});
-document.addEventListener('visibilitychange',()=>{if(document.hidden)applyMode(null);else readMode()});
+document.addEventListener('visibilitychange',()=>{
+  if(!continuousTab()){
+    if(document.hidden)applyMode(null);else readMode();
+    return;
+  }
+  // Timers may have been throttled. Do not renew the idle deadline from
+  // visibility or leave an expired disclosure painted on a resumed page.
+  if(document.hidden)return;
+  if(detailMode?.enabled&&Date.now()>=detailLease)applyMode(null);
+  if(!detailMode){readMode();return}
+  for(const d of disclosures.values())armDetail(d);
+  for(const d of iapBodies.values())armIap(d);
+});
 
 function resetPanel(){
   state.activitySummary=Object.create(null);
@@ -4857,7 +4879,7 @@ function showTransfer(chip,j){
 let meterTimer;
 function refreshMeters(){
   meterTimer=0;
-  if(document.hidden||gateLocked()||!$('chips'))return;
+  if(pausedTab()||gateLocked()||!$('chips'))return;
   state.pendingFiles.forEach((f,i)=>{
     const j=jobs.get(f),chip=$('chips').children[i];
     if(j?.video&&chip?.dataset.video)showTransfer(chip,j);
@@ -4927,7 +4949,7 @@ async function cleanPhoto(f,source){
   }finally{URL.revokeObjectURL(url);c.width=c.height=0}
 }
 function photoAvailable(j){
-  return !gateLocked()&&!document.hidden&&allowed(j.peer)&&j.family===familyForPhoto()&&photoSupported();
+  return !gateLocked()&&!pausedTab()&&allowed(j.peer)&&j.family===familyForPhoto()&&photoSupported();
 }
 async function photoRequest(j,chunk,offset){
   const ctl=new AbortController(),abort=()=>ctl.abort();
@@ -5056,7 +5078,7 @@ async function uploadPhoto(f,j){
 }
 let photoEpoch=0;
 function checkPhotos(){
-  if(!$('chips')||gateLocked()||document.hidden)return;
+  if(!$('chips')||gateLocked()||pausedTab())return;
   for(const f of state.pendingFiles){
     if(documents.has(f))continue;
     const j=jobs.get(f);
@@ -5090,7 +5112,7 @@ function refreshMetersOnPause(){
 }
 window.addEventListener('gate-suspend',pausePhotos);
 window.addEventListener('gate-resume',checkPhotos);
-document.addEventListener('visibilitychange',()=>document.hidden?pausePhotos():checkPhotos());
+document.addEventListener('visibilitychange',()=>{if(!continuousTab())document.hidden?pausePhotos():checkPhotos()});
 window.addEventListener('pageshow',e=>{if(e.persisted)checkPhotos()});
 window.addEventListener('pagehide',e=>{
   if(e.persisted)return;
@@ -5493,7 +5515,7 @@ function keepPreviews(){
 function cachedTile(peer,mid,f){
   const key=previewKey(peer,mid,f),v=incomingCache.get(key);
   if(!v?.blob||peer!==state.selected)return null;
-  const local=gateLocked()||document.hidden;
+  const local=gateLocked()||pausedTab();
   if(!local&&!v.url){
     if(!keepPreviews())return null;
     v.url=URL.createObjectURL(v.blob);
@@ -5519,7 +5541,7 @@ function resetIncoming(forget=false){
 }
 window.addEventListener('gate-forget-previews',()=>resetIncoming(true));
 function resumeIncoming(){
-  if(gateLocked()||document.hidden)return;
+  if(gateLocked()||pausedTab())return;
   for(const row of incomingRoot.querySelectorAll('.incoming-files.with-album')){
     const mid=Number(row.dataset.row);
     const m=state.messages.find(x=>x.peer===state.selected&&x.dir==='in'&&x.id===mid);
@@ -5584,7 +5606,7 @@ function trimIncoming(reserve=0){
 }
 function pumpIncoming(){
   const peer=state.selected,epoch=generation,family=receiptScope;
-  if(!peer||!selected(peer,epoch)||!feature('files')||gateLocked()||document.hidden||incomingJob||!incomingRoot.isConnected)return;
+  if(!peer||!selected(peer,epoch)||!feature('files')||gateLocked()||pausedTab()||incomingJob||!incomingRoot.isConnected)return;
   if(downloadJob){queueIncoming(400);return}
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
@@ -5602,7 +5624,7 @@ async function fetchIncoming(peer,epoch,family,mid,f){
   const ctl=incomingJob=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),30000);
   const current=()=>incomingJob===ctl&&incomingRoot.isConnected&&selected(peer,epoch)&&
-    family===receiptScope&&!gateLocked()&&!document.hidden;
+    family===receiptScope&&!gateLocked()&&!pausedTab();
   let delay=0;
   try{
     const r=await fetch(originalPath(peer,mid,f)+'?preview=1',{
@@ -5632,7 +5654,7 @@ async function fetchIncoming(peer,epoch,family,mid,f){
 }
 window.addEventListener('gate-resume',resumeIncoming);
 window.addEventListener('pageshow',resumeIncoming);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeIncoming()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!continuousTab())resumeIncoming()});
 function photos(m){
   if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return [];
   return m.photos.slice(0,20).flatMap((id,i)=>{
@@ -5887,7 +5909,13 @@ window.addEventListener('gate-resume',()=>{
   scheduleViewport();
   checkPending();
 });
-document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend()});
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)return;
+  if(!continuousTab())return suspend();
+  // Never keep the microphone recording after the user leaves the tab.
+  cancelRecording();
+  stopSpeech();
+});
 $('lab-logout').addEventListener('click',suspend,true);
 function autosize() {
   const input = $('input');
@@ -6553,7 +6581,7 @@ $('edgeCheck').onclick=e=>{
 $('edgeClose').onclick=closeGuide;
 window.addEventListener('gate-suspend',closeGuide,true);
 window.addEventListener('pagehide',closeGuide);
-document.addEventListener('visibilitychange',()=>{if(document.hidden)closeGuide()});
+document.addEventListener('visibilitychange',()=>{if(pausedTab())closeGuide()});
 $('filter').addEventListener('input', e => { state.filter = e.target.value; $('peers').scrollTop=0; renderPeers(); });
 // Same-document history contains opaque coordinates only. Drafts, files,
 // selections and reading anchors stay in the existing per-peer memory.
@@ -7251,7 +7279,7 @@ let noticeRequest = 0, noticeApplied = 0;
 const noticeHashes=new WeakMap();
 let noticeEpoch=0;
 async function loadNotices() {
-  if(!feature('notices') || (!full && (gateLocked()||document.hidden||!receiptScope)))return;
+  if(!feature('notices') || (!full && (gateLocked()||pausedTab()||!receiptScope)))return;
   const epoch=noticeEpoch, scope=receiptScope;
   const seq = ++noticeRequest;
   let result;
@@ -7271,7 +7299,7 @@ async function loadNotices() {
         if(sessionStorage.getItem(hash)==='1')marked.push([key,d]);
       } catch {}
     }));
-    if(epoch!==noticeEpoch||gateLocked()||scope!==receiptScope||document.hidden||seq<=noticeApplied)return;
+    if(epoch!==noticeEpoch||gateLocked()||scope!==receiptScope||pausedTab()||seq<=noticeApplied)return;
     for(const [key,d] of marked)state.ntcDismissed[key]=d;
   }
   // Only the newest successful snapshot controls membership. A slow older
@@ -7482,7 +7510,7 @@ async function decideApproval(id, decision) {
 
 // Отсчёт до авто-отказа тикает сам (брокер default-deny через 300с).
 setInterval(() => {
-  if (!state.approvals?.length || document.hidden) return;
+  if (!state.approvals?.length || pausedTab()) return;
   for (const el of $('approvals').querySelectorAll('.apv-left')) {
     const item = state.approvals.find(a => a.id === el.closest('.apv').dataset.id);
     if (!item) continue;
@@ -7881,15 +7909,16 @@ function resumeConsole() {
   }
 }
 document.addEventListener('visibilitychange', () => {
+  if(continuousTab()){backgroundAt=0;return}
   if (document.hidden) backgroundAt = Date.now(); else resumeConsole();
 });
 window.addEventListener('pageshow', e => { if (e.persisted) { backgroundAt = 1; resumeConsole(); } });
 window.addEventListener('online', () => { backgroundAt = 1; resumeConsole(); });
-setInterval(()=>{if(!document.hidden&&!gateLocked()&&Object.keys(state.activitySummary).length)scheduleSnapshotRefetch()},15000);
+setInterval(()=>{if(!pausedTab()&&!gateLocked()&&Object.keys(state.activitySummary).length)scheduleSnapshotRefetch()},15000);
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
 // Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —
 // он ждёт живого человека и сгорит по таймауту брокера через 300с.
-setInterval(() => { if (!document.hidden) { loadApprovals(); loadNotices(); } }, 20_000);
+setInterval(() => { if (!pausedTab()) { loadApprovals(); loadNotices(); } }, 20_000);
 // An installation-specific gate may keep only the currently rendered surface.
 // This capability grants no network access. Local mode is never inferred by Web.
 function localOnly(){return window.gateReady===true&&window.gateLocal===true}
@@ -7992,6 +8021,7 @@ window.addEventListener('gate-resume',()=>{
   }
   refreshing('local',false);updateSendState();
 },true);
+window.gateContinuitySupported=true;
 window.gateLocalSupported=true;
 window.gateSessionsSupported=true;
 </script>
