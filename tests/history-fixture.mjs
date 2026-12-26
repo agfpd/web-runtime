@@ -63,7 +63,7 @@ function archive(history){
   write(join(history,'turns.jsonl'),lines(...turns))
 }
 
-export async function fixture(pkg,mode='detailed',late=false){
+export async function fixture(pkg,mode='detailed',late=false,fixtureKey){
   assert(['standard','detailed'].includes(mode))
   const dir=realpathSync(mkdtempSync(join(tmpdir(),'web-history-')))
   const root=join(dir,'root'),owner=join(dir,'demo'),sink=join(dir,'fake-iap')
@@ -89,6 +89,11 @@ export async function fixture(pkg,mode='detailed',late=false){
     rmSync(dir,{recursive:true,force:true})
   }
   try{
+    if(fixtureKey){
+      assert(Buffer.isBuffer(fixtureKey)&&fixtureKey.length===32)
+      env.IAPEER_OWNER_ACTION_KEY_FILE=join(dir,'owner-test-key')
+      write(env.IAPEER_OWNER_ACTION_KEY_FILE,fixtureKey.toString('hex'))
+    }
     const history=join(root,'runtimes','web','history')
     const pane=join(root,'logs/lifecycle/codex-alpha.log')
     const parent=uuid(),rollout=id=>join(dir,'.codex/sessions/rollout-'+id+'.jsonl')
@@ -245,6 +250,14 @@ esac
       },
       finish(){end(text.audited)}
     }
-    return {origin,stages,shutdown}
+    // Split the two delivery channels for the late-arrival regression.
+    // Neither call contacts a real peer or inserts any browser-side state.
+    const delivery={
+      async begin(question,note){await ask(question);append(comment(note))},
+      end,
+      receipt(message){append(send('demo','web',message));end()},
+      inbound(message){child.stdin.write(envelope('alpha','codex',message))}
+    }
+    return {origin,stages,delivery,shutdown}
   }catch(e){await shutdown();throw e}
 }

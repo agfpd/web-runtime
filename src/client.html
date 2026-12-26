@@ -2427,7 +2427,10 @@ async function loadRecent() {
   // cursor without downloading every chat before one is selected.
   const { status, body } = await fetchJson(state.meta?.messagePage===40?'/api/messages?limit=1':'/api/messages?limit=300');
   if (status !== 200 || !Array.isArray(body.messages)) return;
-  mergeMessages(body.messages);
+  // A late prefetch can win the race with SSE. The stream will then
+  // discard that id as already merged, so repaint an open chat here.
+  const peer=state.selected;
+  if(mergeMessages(body.messages)&&peer&&state.historyLoaded[peer]&&body.messages.some(m=>m?.peer===peer))renderLog(true);
   } catch {
     // Optional prefetch must not prevent SSE connections or per-peer history retry.
   }
@@ -3718,13 +3721,14 @@ function appendLive(m) {
   if (m.peer !== state.selected || !state.historyLoaded[m.peer]) return;
   const log = $('log');
   const nearBottom = syncReading();
-  // Полная перерисовка нужна, только когда меняется СТРУКТУРА ленты (сообщение
-  // встаёт между ходами / снялся pending). Иначе — дешёвая дозапись в конец.
+  // Even a pure tail append can replace an earlier public answer or
+  // receipt preview after turn-end. Reconcile both in the same paint.
   const liveT = liveTurn(state.selected);
   if(reconciled && !liveT && atLedgerEnd(m)){
     paintPending(!nearBottom,m);return;
   }
-  const structural = outOfOrder || state.pending.some(p=>p.peer===m.peer) || reconciled || liveT !== null || state.messages.filter(x => x.peer === state.selected).length === 1;
+  const structural = outOfOrder || state.pending.some(p=>p.peer===m.peer) || reconciled || liveT !== null ||
+    state.messages.filter(x => x.peer === state.selected).length === 1 || replacesReply(m);
   if (structural) {
     renderLog(!nearBottom);
     return;
@@ -4129,21 +4133,31 @@ function iapTitle(s){
   const verb=({accepted:'Отправил',queued:'В очереди',pending:'Ждёт подтверждения',failed:'Ошибка отправки'})[status]||'Статус неизвестен';
   return 'IAP · '+(s.label||'пир')+' · '+verb;
 }
-function ownerReply(s,tkey){
+function replyText(s){
+  if(s.kind==='text'&&s.phase==='final_answer'&&!s.textTruncated)return s.text;
+  if(s.outbound&&s.outcome==='accepted'&&s.label===state.meta?.owner+' · web'&&!s.inputTruncated)return s.input;
+}
+function replacesReply(m){
+  if(m.dir!=='in'||m.kind==='system'||!m.text)return false;
+  // Only invalidate candidate turns. No new requests for protected bodies.
+  return state.turns[m.peer]?.some(t=>t.steps.some(s=>
+    replyText(s)===m.text&&deliveredCopy(t.key,m.text,s.at)));
+}
+function hasDeliveredReply(s,tkey){
   // Only a real chat message renders the delivered body/album. This
   // action still has its own receipt, position and on-demand details.
-  if(!s.outbound||s.outcome!=='accepted'||s.label!==state.meta?.owner+' · web'||!s.input||s.inputTruncated)return false;
-  return deliveredCopy(tkey,s.input,s.at);
+  return deliveredCopy(tkey,replyText(s),s.at);
 }
 function deliveredCopy(tkey,text,at){
-  if(!text||!Number.isFinite(at)||text==='[restricted]')return false;
+  if(!text||!Number.isFinite(at)||/^\[restricted\]$/i.test(text))return false;
   const peer=tkey.split(':')[0];
   const turns=state.turns[peer]||[];
   const index=turns.findIndex(t=>t.key===tkey);
   if(index<0)return false;
   const t=turns[index],next=turns[index+1];
   return ledgerMessages(peer).some(m=>{
-    if(m.dir!=='in'||m.text!==text||m.id<=t.afterId)return false;
+    if(m.dir!=='in'||m.kind==='system'||m.text!==text||m.id<=t.afterId||
+       (t.runtime&&m.runtime&&t.runtime!==m.runtime))return false;
     const ms=Date.parse(m.ts);
     return Math.abs(ms-at)<60000&&(!next||ms<next.startedAt);
   });
@@ -4151,7 +4165,7 @@ function deliveredCopy(tkey,text,at){
 function renderStepHtml(s, i, tkey, live=false) {
   if(s.kind==='inbound')return inboundCardHtml(s,s.open,' data-turn="'+esc(tkey)+'" data-step="'+i+'"');
   if(s.kind==='text'&&s.phase!=='helper'){
-    if(s.phase==='final_answer'&&!s.textTruncated&&deliveredCopy(tkey,s.text,s.at))return '';
+    if(s.phase==='final_answer'&&hasDeliveredReply(s,tkey))return '';
     return renderCommentHtml(s,i,tkey);
   }
   const v=actionView(s,live);
@@ -4169,7 +4183,7 @@ function renderStepHtml(s, i, tkey, live=false) {
     ? '<span class="web-caption" data-caption="'+esc(s.tool)+'" data-iap-id="'+s.webTitleId+'"></span>':'';
   const label=s.outbound?iapTitle(s):v.label;
   let message='',body='';
-  if(s.outbound&&!ownerReply(s,tkey)){
+  if(s.outbound&&!hasDeliveredReply(s,tkey)){
     message=s.input?'<div class="inbody">'+esc(s.input)+(s.inputTruncated?' …':'')+'</div>':'';
     if(s.messageId)message=iapSlot(s,message);
   }
@@ -4315,6 +4329,12 @@ function patchHistoryNode(node,next){
   for(const a of next.attributes)if(node.getAttribute(a.name)!==a.value)node.setAttribute(a.name,a.value);
   let cur=node.firstChild;
   for(const fresh of [...next.childNodes]){
+    // Removing a delivered copy must not detach the following command,
+    // its selection, or the live private body of the receipt itself.
+    if(cur?.nextSibling&&historyKey(cur)!==historyKey(fresh)&&historyKey(cur.nextSibling)===historyKey(fresh)&&
+       cur.nodeType===1&&cur.matches('.turn-answer,.iap-slot,.inbody')){
+      const stale=cur;cur=cur.nextSibling;stale.remove();
+    }
     if(cur&&historyKey(cur)===historyKey(fresh)){
       patchHistoryNode(cur,fresh);cur=cur.nextSibling;
     }else node.insertBefore(fresh,cur);
@@ -4709,7 +4729,7 @@ function reconcileIap(){
     if(!d){
       const caption=slot.dataset.caption;
       const node=document.createElement(caption?'span':'div');
-      if(!caption){node.className='intrunc';node.textContent='Loading message…'}
+      if(!caption){node.className='intrunc';node.textContent='Загружаю сообщение…'}
       d={id,t,node,caption,scope:receiptScope,revision:detailMode.revision,controller:new AbortController(),
         expires:Date.now()+DETAIL_IDLE,mono:performance.now()+DETAIL_IDLE};
       iapBodies.set(id,d);armIap(d);d.pending=true;
@@ -4935,7 +4955,9 @@ async function disclose(card,s,t,refresh=false){
       const inline=card.querySelector('.iap-full');
       try{
         const call=JSON.parse(value);
-        if((!inline||call.arguments?.message===inline.textContent)&&typeof call.arguments?.message==='string'&&iapBodies.has(s.messageId)){
+        const message=call.arguments?.message;
+        if(typeof message==='string'&&((iapBodies.has(s.messageId)&&(!inline||message===inline.textContent))||
+           (message===s.input&&hasDeliveredReply(s,t.key)))){
           delete call.arguments.message;
           value=JSON.stringify(call,null,2);
         }
@@ -4961,9 +4983,9 @@ async function disclose(card,s,t,refresh=false){
       line.append(document.createTextNode(reason?'Недоступно: '+reason:typeof value==='string'?value:'Недоступно'));
     body.append(line);
   }
-  if(!body.childElementCount)body.append(document.createTextNode(' · Not recorded or no result yet.'));
-  else if(result.input===undefined&&!result.inputTruncated&&!result.inputUnavailable)body.append(document.createTextNode('Input not recorded.'));
-  else if(s.tool!=='Patch'&&result.output===undefined&&!result.outputTruncated&&!result.outputUnavailable)body.append(document.createTextNode('No recorded result yet.'));
+  if(!body.childElementCount)body.append(document.createTextNode(' · Подробности не записаны.'));
+  else if(result.input===undefined&&!result.inputTruncated&&!result.inputUnavailable)body.append(document.createTextNode('Ввод не записан.'));
+  else if(s.tool!=='Patch'&&result.output===undefined&&!result.outputTruncated&&!result.outputUnavailable)body.append(document.createTextNode('Результат пока не записан.'));
   preserveReading();
 }
 window.addEventListener('offline',()=>applyMode(null));
@@ -7805,8 +7827,9 @@ function retainCard(d){
     if(!next||index<0){dropDetail(d);return false}
     if(s.messageId){
       const slot=next.querySelector('[data-iap-id]');
-      if(!slot||slot.dataset.iapId!==s.messageId){dropDetail(d);return false}
-      card.querySelector('[data-iap-id]')?.replaceWith(slot);
+      if(slot?slot.dataset.iapId!==s.messageId:!hasDeliveredReply(s,t.key)){dropDetail(d);return false}
+      card.querySelector('[data-iap-id]')?.remove();
+      if(slot)card.querySelector('.tbody').before(slot);
     }
     card.className=next.className+' open';
     card.querySelector('.thdr').replaceWith(next.querySelector('.thdr'));

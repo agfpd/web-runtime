@@ -108,7 +108,7 @@ async function automatic({page,next,shot,act,reload,mode,baseline,origin}){
 export async function runLab({pkg,pw,engine,out,manual=false,
   view=process.env.H26_VIEW||(engine==='wk'?'375x730':'1280x900'),
   theme=process.env.H26_THEME||(engine==='wk'?'dark':'light'),mode=process.env.H26_MODE||'detailed',
-  late=process.env.H26_LATE==='1'
+  late=process.env.H26_LATE==='1',fixtureKey
 },drive=manual?interactive:automatic){
   assert(['wk','chrome'].includes(engine)&&out&&pw&&pkg)
   assert(['light','dark'].includes(theme)&&/^\d{3,4}x\d{3,4}$/.test(view))
@@ -116,7 +116,7 @@ export async function runLab({pkg,pw,engine,out,manual=false,
   const mobile=width<=640,prefix=[engine,view,theme,mode].join('-')+(late?'-late-':'-')
   const {webkit,chromium}=await import(resolve(pw,'index.mjs'))
   mkdirSync(out,{recursive:true,mode:0o700})
-  const {origin,stages,shutdown}=await fixture(pkg,mode,late)
+  const {origin,stages,delivery,shutdown}=await fixture(pkg,mode,late,fixtureKey)
   let browser,page
   const errors=[]
   let done
@@ -181,7 +181,7 @@ export async function runLab({pkg,pw,engine,out,manual=false,
       console.log(i+'/'+steps.length,name)
       return name
     }
-    await drive({browser,page,origin,steps,next,act,reload,shot,mode,baseline})
+    await drive({browser,page,origin,steps,next,act,reload,shot,mode,baseline,delivery})
     assert.deepEqual(errors,[])
     console.log('PASS',prefix,out)
   }catch(e){

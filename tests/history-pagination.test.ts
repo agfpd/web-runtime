@@ -129,6 +129,46 @@ function client(fetchJson: (url: string) => Promise<any>) {
 }
 
 describe('client history pagination', () => {
+  test('late prefetch invalidates a visible ledger before the same SSE id is skipped', async () => {
+    const rows=[{peer:'boris',id:52,dir:'in',text:'Ок.'}]
+    const c=client(async()=>({status:200,body:{messages:rows}}))
+    c.state.historyLoaded.boris=true
+    await c.loadRecent()
+    await c.loadRecent()
+    expect(c.state.messages).toEqual(rows)
+    expect(c.renderPeers).toEqual(['boris'])
+  })
+
+  test('only the delivered copy within this peer and turn supersedes a public final or receipt preview',()=>{
+    const text='Ок.',at=5000
+    const step={kind:'text',phase:'final_answer',text,at}
+    const t={key:'alpha:4000',afterId:40,startedAt:4000,runtime:'codex',steps:[step]}
+    const next={key:'alpha:8000',afterId:42,startedAt:8000,runtime:'codex',steps:[]}
+    const m={peer:'alpha',runtime:'codex',dir:'in',text,id:41,ts:new Date(at+1500).toISOString()}
+    const state={meta:{owner:'demo'},messages:[m],turns:{alpha:[t,next]},showAll:{},cutoff:{}}
+    const fns=['ledgerMessages','replyText','deliveredCopy','replacesReply','hasDeliveredReply'].map(extract).join('\n')
+    const api=new Function('state',fns+'\nreturn {replacesReply,hasDeliveredReply}')(state)
+    const receipt={outbound:true,outcome:'accepted',label:'demo · web',input:text,at}
+    for(const patch of [{peer:'beta'},{runtime:'claude'},{dir:'out'},{kind:'system'},{text:'ок'},
+        {id:t.afterId},{ts:new Date(next.startedAt).toISOString()},{ts:'n/a'}]){
+      const other={...m,...patch}
+      state.messages=[other]
+      expect(api.hasDeliveredReply(step,t.key)).toBe(false)
+      expect(api.replacesReply(other)).toBeFalsy()
+    }
+    state.messages=[m]
+    expect(api.replacesReply(m)).toBe(true)
+    expect(api.hasDeliveredReply(step,t.key)).toBe(true)
+    expect(api.hasDeliveredReply(receipt,t.key)).toBe(true)
+    for(const other of [{...step,phase:'commentary'},{...step,textTruncated:true},{...step,at:undefined},
+        {...receipt,label:'reviewer · web'},{...receipt,outcome:'pending'},{...receipt,inputTruncated:true}])
+      expect(api.hasDeliveredReply(other,t.key)).toBe(false)
+    for(const value of ['[Restricted]','[restricted]']){
+      state.messages=[{...m,text:value}]
+      expect(api.hasDeliveredReply({...step,text:value},t.key)).toBe(false)
+    }
+  })
+
   test('only scoped history with a consistent server boundary qualifies for local switching', async () => {
     const messages = [{ id: 7, peer: 'boris' }]
     let page: object = { messages }

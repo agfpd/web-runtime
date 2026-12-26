@@ -130,8 +130,13 @@ based on position. Existing stored turns are not rewritten.
 One disclosure controls the intermediate activity of a turn, even if real
 messages split the turn into multiple chronological blocks. Public final
 answers and actual chat messages, including media, are not inside the
-fold. A matching delivered reply can replace duplicate displayed text, but
-the corresponding IAP receipt is retained. Owner web input occupies the
+fold. Delivery only suppresses a repeated final or accepted owner-Web preview
+in the display; every real message, attachment and IAP receipt is retained.
+Without a common delivery ID, the comparison is conservative: exact complete
+non-placeholder text in a non-system incoming message from the same peer
+(runtime must agree when known), above the turn's message anchor, before
+the next turn starts and less than a minute from the step. Reconcile on
+either arrival order, including SSE delivery after turn-end. Owner web input occupies the
 cause position even when its envelope is omitted as a duplicate. Later
 incoming IAP remains a step. A wall-clock-only stamp has no implied time
 zone: show local receipt time when known, otherwise mark it unzoned.
