@@ -5,8 +5,9 @@ import {CHAT_ID} from './sendReceipts.ts'
 import {NAME_RE} from './constants.ts'
 
 const PART=512*1024, LIMIT=50*1024*1024, TTL=30*60_000
-// Routing signatures only: never decode a private original on the host.
-function videoKind(b:Buffer){
+// Staging checks routing signatures only. Decoding requires a separate
+// authenticated request on a committed, hash-verified message.
+export function videoKind(b:Buffer){
   if(b.length>=4&&b.readUInt32BE(0)===0x1a45dfa3)return 'webm'
   if(b.length<12||b.toString('latin1',4,8)!=='ftyp')return ''
   return /^(isom|iso[2-9]|mp4[12]|qt  |avc1|M4V |MSNV|dash)$/.test(b.toString('latin1',8,12))?'iso':''

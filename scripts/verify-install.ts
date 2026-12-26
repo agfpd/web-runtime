@@ -95,6 +95,39 @@ async function proveRunningConsole(executable = bin, expectedVersion = version, 
   }
 }
 
+// Exercise the installed binary, its real message file, owner environment and
+// stdin reader. Both ends are isolated: no daemon or host peer is involved.
+async function verifyChannel(stage:string) {
+  const sink=join(tmp,'capture-'+stage)
+  const stub=join(tmp,'fake-iap-'+stage)
+  writeFileSync(stub,`#!/bin/sh
+set -eu
+[ "$1:$2:$3" = send:echo:--message-file ] || exit 1
+[ "$PEER_PERSONALITY:$PEER_IDENTITY:$PEER_RUNTIME" = proof-owner:web-proof-owner:web ] || exit 2
+/bin/cat "$4" > "$CAPTURE"
+`,{mode:0o700})
+  assert.equal(env.WEB_RUNTIME_FRAME,undefined)
+  await proveRunningConsole(bin,version,{...env,WEB_RUNTIME_IAP_BIN:stub,CAPTURE:sink},async origin=>{
+    const message='Web · '+stage+'\nLine two'
+    const result=await fetch(origin+'/api/send',{method:'POST',body:JSON.stringify({peer:'echo',message}),
+      headers:{'content-type':'application/json'},signal:AbortSignal.timeout(4000)})
+    assert.equal((await result.json() as {ok:boolean}).ok,true)
+    assert.equal(readFileSync(sink,'utf8'),message)
+    const reply='Received '+stage
+    server!.stdin!.write('<iap from="echo" runtime="codex" intelligence="artificial"><msg>'+reply+'</msg></iap>\n')
+    for(let i=0;i<30;i++){
+      const res=await fetch(origin+'/api/messages?peer=echo',{signal:AbortSignal.timeout(1000)})
+      const rows=(await res.json() as {messages:{dir:string,text:string}[]}).messages
+      if(rows.some(m=>m.dir==='in'&&m.text===reply)){
+        console.log('PASS '+stage+': unchanged text, web identity and simulated reply in HTTP history')
+        return
+      }
+      await sleep(50)
+    }
+    assert.fail('stdin reply was not recorded')
+  })
+}
+
 try {
   // Exercise the actual shipped CLI + default compile/signature runner.
   const compiled = execFileSync(process.execPath, [join(pkg, 'src/cli.ts'), 'self-install'], { env, encoding: 'utf8', timeout: 120_000 })
@@ -104,6 +137,7 @@ try {
   assert.equal(JSON.parse(readFileSync(manifest, 'utf8')).version, version)
   console.log(`PASS package CLI compile: strict signature + executable version ${version}`)
   await proveRunningConsole()
+  await verifyChannel('fresh')
 
   await verifyDirectory(env,(testEnv,check)=>proveRunningConsole(bin,version,testEnv,check))
   const validHash = hash(bin)
@@ -112,6 +146,7 @@ try {
   verify()
   assert.equal(hash(bin), validHash, 'valid copy-self must retain the exact signature/bytes')
   console.log('PASS package CLI copy-self: strict signature, bytes/signature unchanged')
+  await verifyChannel('reinstall')
 
   // Feed an unsigned native input through the shipped copy-self implementation.
   const unsigned = join(tmp, 'unsigned-web-runtime')

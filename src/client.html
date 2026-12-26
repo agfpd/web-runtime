@@ -863,32 +863,56 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   }
 }
 .bound-file {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
-.movieSlot {display:grid;width:min(300px,68vw);max-width:100%;aspect-ratio:16/9;margin:6px auto 0;overflow:hidden;border-radius:13px;background:#101218}
-.movieSlot>* {grid-area:1/1;width:100%;height:100%;min-width:0;min-height:0;max-height:100%;object-fit:contain}
-.videoPlay {display:grid;place-content:center;justify-items:center;gap:10px;border:0;background:linear-gradient(140deg,#344459,#161d2b);color:white;font:inherit;font-size:13px;cursor:pointer}
-.videoPlay::before {content:"▶";display:grid;place-items:center;font:22px system-ui;width:52px;height:52px;border-radius:50%;background:#ffffff24;border:1px solid #ffffff54}
-.videoPlay[hidden]{display:none}
+.movieSlot {overflow:hidden}
+.movieSlot video,.movieExpand,.videoPlay {position:absolute;inset:0;width:100%;height:100%;border:0;padding:0}
+.movieSlot video {object-fit:contain;background:#101218}
+.videoPlay,.movieExpand {color:white;cursor:pointer;background:transparent}
+.movieSlot svg {position:absolute;inset:0;margin:auto;width:46px;height:46px;padding:11px;border-radius:50%;background:#10101888;color:white;pointer-events:none}
+.movieSlot .movieExpand {z-index:1}
+.album .movieSlot:only-child .movieExpand {width:44px;height:44px;inset:4px 4px auto auto}
+.movieSlot:only-child .movieExpand svg {width:36px;height:36px;padding:8px}
+.movieSlot.playing .videoPlay {visibility:hidden}
+.movieSlot.playing:not(:only-child) video {object-fit:cover}
 .incoming-files :is(.bound-file,.att)[hidden] {display:none}
 .incoming-files.with-album>.bound-file {margin-inline:10px;max-width:calc(100% - 20px)}
 #chips {padding-inline:4px;align-items:center}
 #chips .chip button {min-width:44px;min-height:44px;color:var(--label)}
 #chips .chip {background:var(--bg2);padding:0 1px 0 6px;gap:2px;min-height:44px}
-#chips {--tile:clamp(64px,calc(var(--visible) * .215),94px);flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain}
+#chips {--tile:clamp(64px,calc(var(--visible) * .215),100px);flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;max-height:none}
 #chips .chip {flex:none}
-#chips .chip:has(.photo-open) {padding:0;border-radius:14px;gap:5px}
-#chips .chip .photo-open {width:94px;height:var(--tile);padding:0;border-radius:14px;flex:none}
-#chips .photo-open img {display:block;width:100%;height:100%;border-radius:inherit;object-fit:contain;background:var(--bg3)}
-#chips .chip .photo-remove {
-  position:absolute;left:50px;top:0;width:44px;height:44px;
-  display:flex;justify-content:flex-end;align-items:flex-start;padding:4px;
+#chips .chip:has(.photo-open) {padding:0;border-radius:14px;overflow:hidden;background:#19191e}
+#chips .chip .photo-open {width:100px;height:var(--tile);padding:0;border-radius:inherit;flex:none;display:grid;place-items:center;color:#fff}
+#chips .photo-open img {display:block;grid-area:1/1;min-width:0;min-height:0;width:100%;height:100%;object-fit:contain}
+#chips .media-badge:not(:empty) {
+  position:absolute;left:4px;bottom:4px;border-radius:10px;padding:2px 6px;
+  font:600 11px/15px system-ui;font-variant-numeric:tabular-nums;background:#111118d9;color:white;pointer-events:none
+}
+:is(#chips,#log) .photo-remove {
+  position:absolute;right:0;top:0;width:44px;height:44px;
+  display:grid;place-items:center;padding:0 0 4px 4px;background:transparent;border:0;cursor:pointer;
   /* Keep even a slightly off-centre tap out of the destructive corner. */
-  clip-path:circle(22px at 30px 14px)
+  clip-path:circle(20px at 24px 20px)
 }
-#chips .photo-remove span {
-  display:grid;place-items:center;width:24px;height:24px;border-radius:50%;
-  color:white;background:#17171de8;border:1px solid #fffc;font:600 14px/1 system-ui
+:is(#chips,#log) .photo-remove span {grid-area:1/1;display:grid;place-items:center;border-radius:50%}
+:is(#chips,#log) .photo-remove .cross {
+  position:relative;width:26px;height:26px;color:white;background:#17171de8;
+  border:1px solid #fffc;font:600 14px/1 system-ui
 }
-#chips .photo-open ~ .photo-progress {left:4px;bottom:4px;width:34px;height:34px}
+:is(#chips,#log) .photo-progress {
+  width:34px;height:34px;box-shadow:0 0 0 1px #0006;
+  background:conic-gradient(white var(--sent,0%),#ffffff50 0),#141419cc
+}
+@media (prefers-reduced-motion:no-preference){
+  #chips [data-photo=loading] .photo-progress[aria-valuenow="0"],#chips [data-photo=verifying] .photo-progress {
+    background:conic-gradient(white 24%,#ffffff50 0),#141419cc;
+    animation:video-wait 1s linear infinite
+  }
+}
+:is(#chips,#log) .photo-progress+.cross {width:28px;height:28px;background:#22232a;border:0}
+#chips .chip .photo-retry {position:absolute;left:4px;bottom:0;padding:0 6px;color:white;font-weight:600;text-shadow:0 1px 2px #000}
+#chips .chip:has(.photo-retry) .photo-open {opacity:.48}
+#waitSend:not([hidden]) {display:flex;align-items:center;justify-content:space-between;padding:0 8px;font:500 14px/18px system-ui;background:var(--bg2);border-radius:16px}
+#waitSend button {min-height:44px;background:none;border:none;color:var(--tint);font:inherit;cursor:pointer}
 #chips button:focus-visible {outline:2px solid var(--tint);outline-offset:-2px}
 #chips .chip:has(img) :is(.cname,.csize){display:none}
 #chips .chip .cname {max-width:102px}
@@ -1107,18 +1131,23 @@ dialog:not(#settings,#movieViewer,#viewer,#draftPhoto,#edgeGuide) {width:min(360
 html.ios:not(.keyboard):not(.short) body:has(#composerWrap.returned-chat) #movieViewer {
   padding-bottom:max(8px,calc(max(58px,var(--safe-b)) - var(--covered-b,0px)))
 }
-.movieName,.movieTools {display:block;width:min(300px,68vw);max-width:100%;margin:auto}
-.movieName {padding:6px 0 2px;overflow-wrap:anywhere;font-size:14px}
-.movieTools {display:flex;align-items:center;gap:6px}
-.movieTools .bound-file {flex:1;min-width:0;line-height:1.2;font-size:15px;padding:4px 6px}
-.movieExpand {min-height:44px;padding-inline:10px;border-radius:12px;color:inherit;background:transparent;border:1px solid currentColor;font:inherit;cursor:pointer}
-.movieExpand[disabled] {visibility:hidden}
+#movieLoading:not([hidden]) {display:grid;position:relative;flex:1;place-items:center}
+#moviePoster {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:.62}
+#movieStatus {display:grid;position:relative;text-align:center;gap:12px;padding:12px;border-radius:14px;background:#101012bb;margin-inline:12px}
+#movieStatus[aria-busy=true]::before {content:'';margin:auto;width:40px;height:40px;border:3px solid #ffffff50;border-top-color:white;border-radius:50%}
+@media (prefers-reduced-motion:no-preference){
+  #movieStatus[aria-busy=true]::before {animation:video-wait .9s linear infinite}
+  @keyframes video-wait {to{transform:rotate(1turn)}}
+}
 #movieViewer video,#viewerPhoto {display:block;min-height:0;width:100%;flex:1;object-fit:contain}
 #viewer a {color:white;padding:12px 8px;min-height:44px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #closePhoto {flex:none}
-#draftFrame {display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
-#draftImage {display:block;margin:auto;flex:none;max-width:100%;max-height:100%;cursor:zoom-in}
+#draftFrame:not([hidden]) {display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#draftImage:not([hidden]) {display:block;margin:auto;flex:none;max-width:100%;max-height:100%;cursor:zoom-in}
 #draftImage.zoom {max-width:none;max-height:none;cursor:zoom-out}
+#draftVideo:not([hidden]) {flex:1;min-height:0;width:100%;object-fit:contain}
+#draftFallback:not([hidden]) {margin:auto;padding:16px;text-align:center}
+.draft-decoder {position:fixed;bottom:0;left:0;width:1px;height:1px;opacity:.01;pointer-events:none}
 :is(#movieViewer,#draftPhoto,#viewer)::backdrop {background:transparent}
 :is(#movieViewer,#draftPhoto,#viewer).pulling {background:rgba(16,16,18,var(--shade))}
 html:not(.pageZoom) :is(#viewerPhoto,#draftFrame:not(:has(.zoom))) {touch-action:pinch-zoom}
@@ -1175,14 +1204,6 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 #legend {background:color-mix(in srgb,var(--label) 10%,var(--bg));box-shadow:none}
 #chips .chip {position:relative}
 #chips .chip[data-photo=invalid] {outline:2px solid var(--stopped);outline-offset:-2px}
-#chips .photo-retry {background:var(--bg);border-radius:14px;padding-inline:7px;font-weight:600}
-.photo-progress {
-  position:absolute;left:8px;width:28px;height:28px;pointer-events:none;
-  border-radius:50%;border:1px solid #0006;
-  background:conic-gradient(white var(--sent,0%),#ffffff50 0),#141419cc
-}
-.photo-progress:before {content:'';position:absolute;inset:3px;border-radius:50%;background:#23232a}
-#chips .chip[data-photo=loading]:not(:has(img)) {padding-left:42px}
 #searchRow,#directoryRow,#inputLens {display:contents}
 @media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
   body {
@@ -1246,7 +1267,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
     background:none;box-shadow:none;pointer-events:none;backdrop-filter:none;-webkit-backdrop-filter:none
   }
   #chatHeader::before,#composerWrap::before,#composerWrap::after {display:none}
-  #peerPill>*,#composer>*,#island>*,#sendError,#warnList,#slashMenu {pointer-events:auto}
+  #peerPill>*,#composer>*,#island>*,#waitSend,#sendError,#warnList,#slashMenu {pointer-events:auto}
   #island>#composer {pointer-events:none}
   #chatPeer,#back,#latest,#filterWrap,#settingsOpen,#composer .iconbtn:not(#cmdBtn),#composer #input,#composer #cmdBtn,#composer #sendBtn,#speechNotice:not([hidden]) {
     box-shadow:none
@@ -1319,11 +1340,15 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 #log .msg.with-album {position:relative;width:min(82%,410px);padding:0;overflow:hidden}
 #log .with-album:before {display:none}
 .album {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;background:var(--bg)}
-.album .open-photo {display:block;position:relative;margin:0;grid-column:span 2;aspect-ratio:3/4;min-width:0;min-height:44px;background:var(--bg3);color:var(--label)}
-.album .open-photo.pair {grid-column:span 3}
-.album .open-photo img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:0;max-width:none;max-height:none;min-width:0;min-height:0}
-.album .open-photo:only-child {grid-column:1/-1;aspect-ratio:auto}
-.album .open-photo:only-child img {position:static;height:auto;aspect-ratio:auto 3/4}
+.album>:is(.open-photo,.movieSlot) {display:block;position:relative;margin:0;grid-column:span 2;aspect-ratio:3/4;min-width:0;min-height:44px;background:var(--bg3);color:var(--label);line-height:0}
+.album>.pair {grid-column:span 3}
+.album img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:0;max-width:none;max-height:none;min-width:0;min-height:0}
+.album>:only-child:is(.open-photo,.movieSlot) {grid-column:1/-1;aspect-ratio:auto}
+.album>.movieSlot:only-child .videoPlay {display:block;position:relative;height:auto;line-height:0}
+.album>:only-child img {position:static;height:auto;aspect-ratio:auto 3/4}
+.album>.movieSlot:only-child img:not([src]) {aspect-ratio:16/9}
+.album img:not([src]) {visibility:hidden}
+.album .movieSlot {background:#242936}
 .album button:focus-visible {outline:3px solid var(--tint);outline-offset:-3px}
 #log .with-album>.mtext:not(:empty) {display:block;padding:6px 10px 0}
 #log .with-album>.mmeta {padding:0 10px 5px;margin-top:3px}
@@ -1379,25 +1404,6 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 @media(min-width:721px){.publicChrome>div{max-width:320px}}
 body[data-access]>.publicChrome,body:has(#accessStatus:not(:empty))>.publicChrome,#gateRecovery:has(#gateRetry:not([hidden]))>.publicChrome{display:none}
 body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-area-inset-top,0px) + 17px)}
-#chips .chip[data-video]{padding-left:0;max-width:none}
-#chips [data-video] .photo-open{display:grid;place-items:center;font-size:22px;background:var(--bg3);overflow:hidden}
-#chips [data-video] .photo-open img{grid-area:1/1;min-height:0;min-width:0}
-#chips [data-video] .cname{display:none}
-#chips [data-video] .video-status{position:absolute;bottom:3px;left:3px;border-radius:9px;padding:3px 5px;font:600 11px/14px system-ui;color:white;background:#15151eed}
-#chips .chip[data-video][data-photo]{width:246px;padding:0}
-#chips [data-video] .photo-retry{width:138px}
-#chips .transfer-info:not(:empty){display:block;min-width:0;flex:1;padding:0 12px 0 5px;color:var(--secondary-label);font:500 12px/15px system-ui;font-variant-numeric:tabular-nums;white-space:pre}
-#chips .transfer-info b{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;color:var(--label);font-weight:600}
-@media(max-width:370px){
-  #chips .chip[data-video][data-photo]{width:192px}
-  #chips .chip[data-video] .photo-open{width:76px}
-  #chips .chip[data-video] .photo-remove{left:32px}
-  #chips .chip[data-video] .photo-retry{width:104px}
-  #chips .transfer-info:not(:empty){font-size:11px;padding:0 4px 0 0}
-}
-#chips [data-video] .photo-progress{display:none}
-#chips [data-video][data-photo=ready] .video-status{background:#086139ef}
-#chips [data-video][data-photo=failed] .video-status{background:#942828}
 /* Wide screens: the directory owns the full leading edge. The reading
    column, header and composer use the same centre in the remaining area. */
 @media (min-width:721px) and (min-height:541px), (min-width:1025px), (min-width:721px) and (pointer:fine) {
@@ -1559,6 +1565,7 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
     <div id="speechNotice" hidden><span id="speechStatus" role="status"></span><button id="speechRetry" hidden>Слушать</button><button id="speechClose" aria-label="Закрыть">✕</button></div>
     <div id="composerWrap">
       <div id="slashMenu"></div>
+      <div id="waitSend" role="status" hidden>Отправим после загрузки<button type="button" id="cancelWait">Отменить</button></div>
       <div id="sendError" role="status"></div>
       <div id="island" class="bar">
       <div id="chips"></div>
@@ -1611,12 +1618,15 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
 <dialog id="edgeGuide" aria-label="Проверить верх экрана">
   <div id="edgeMetrics"></div><button type="button" id="edgeClose">Закрыть</button>
 </dialog>
-<dialog id="draftPhoto" aria-label="Просмотр фото">
+<dialog id="draftPhoto" aria-label="Просмотр вложения">
   <div id="draftFrame" tabindex="0"><img id="draftImage" alt="Фото" draggable="false"></div>
+  <video id="draftVideo" playsinline controls disableremoteplayback disablepictureinpicture controlslist="nodownload noremoteplayback" hidden></video>
+  <p id="draftFallback" hidden>Видео не воспроизводится в этом браузере. Можно отправить оригинал.</p>
   <div class="tools"><button type="button" id="draftClose">Закрыть</button><span id="draftIndex"></span><button type="button" id="draftZoom">Увеличить</button></div>
 </dialog>
 <dialog id="movieViewer" aria-label="Video">
-  <div class="tools"><button id="movieClose" autofocus>× Close</button></div>
+  <div id="movieLoading" hidden><img id="moviePoster" alt="" hidden><div id="movieStatus" role="status"></div></div>
+  <div class="tools"><button id="movieClose" autofocus>Закрыть</button><button id="downloadMovie" hidden>Скачать оригинал</button></div>
 </dialog>
 <dialog id="viewer" aria-label="Photo">
   <img id="viewerPhoto" alt="Your photo">
@@ -1757,7 +1767,7 @@ const ICON_BELL_OFF = SVG_('<path d="M13.7 20a2 2 0 0 1-3.4 0"/><path d="M18 8.5
 
 const IMAGE_EXT = new Set(['png','jpg','jpeg','gif','webp','avif']);
 const AUDIO_EXT = new Set(['ogg','oga','opus','mp3','m4a','wav','aac','flac']);
-const VIDEO_EXT = new Set(['mp4','webm','mov']);
+const VIDEO_EXT = new Set(['mp4','webm','mov','m4v']);
 
 // OwnerGate only. Bounded aggregates for this page, never a request trace.
 // Accept only enumerated phases/outcomes. Do not retain an error, request,
@@ -1930,7 +1940,7 @@ async function loadMeta(body,valid) {
   state.meta=body;
   $('ownerLabel').textContent = 'owner: '+body.owner;
   $('daemonLabel').textContent = body.daemon?.version ? 'daemon '+body.daemon.version : 'daemon: ?';
-  if(gate){
+  if(gate&&!feature('files')){
     $('attachBtn').title='attach photos';
     $('attachBtn').setAttribute('aria-label','attach photos');
     $('dropOverlay').textContent='drop photos to attach';
@@ -2632,16 +2642,16 @@ function extOf(name) {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
-function renderAttachment(m, idx, images, preview=false) {
+function renderAttachment(m, idx, images, preview=false, fallback=false) {
   const path = (m.attachments || [])[idx];
   const name = (m.attachmentNames || [])[idx] || String(path).split('/').pop() || 'file';
   const src = '/api/file/' + m.id + '/' + idx;
   const dl = src + '?download=1';
-  const start = '<span class="att" data-index="'+idx+'">';
+  const start = '<span class="att"'+(fallback?' hidden':'')+' data-index="'+idx+'">';
   // Keep WebKit in this document: an ordinary link can stall live SSE.
   const download = preview?'<a class="dl">⬇</a></span></span>':'<a class="dl" download href="'+dl+'" title="download">⬇</a></span></span>';
   const ext = extOf(name) || extOf(String(path));
-  if (!preview&&m.dir!=='in'&&IMAGE_EXT.has(ext)) {
+  if (!preview&&!fallback&&m.dir!=='in'&&IMAGE_EXT.has(ext)) {
     images.push({src,name,idx});
     return '';
   }
@@ -2650,11 +2660,6 @@ function renderAttachment(m, idx, images, preview=false) {
       '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
   }
   if (VIDEO_EXT.has(ext)) {
-    const f=m.files?.find(f=>f.index===idx);
-    if(f&&extOf(f.name)==='mp4'&&m.peer===state.selected){
-      const card=boundFile(m,f);
-      if(card)return card;
-    }
     return start+'<video controls playsinline preload="none"'+(preview?' inert':' src="'+src+'"')+'></video>' +
       '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
   }
@@ -2668,11 +2673,12 @@ function pendingMedia(p,images){
   let cards='';
   for(const [idx,f] of (p.originalFiles||[]).entries()){
     const size=photoSizes.get(f);
-    if(size&&(full||!p.originalMode)){
-      images.push({idx,name:'Photo '+(idx+1),local:true});continue;
+    const video=size?.video||jobs.get(f)?.video;
+    if(size||video){
+      images.push({idx,name:(video?'Video ':'Photo ')+(idx+1),local:true,video,size});continue;
     }
-    const name=size?'photo.'+size.ext:f.name;
-    if(!full||extOf(name)==='mp4')cards+=fileCard(name,' disabled');
+    const name=f.name;
+    if(!full||VIDEO_EXT.has(extOf(name)))cards+=fileCard(name,' disabled');
     else cards+=renderAttachment({attachments:[name],attachmentNames:[name],dir:'out'},0,images,true);
   }
   return cards;
@@ -2695,9 +2701,10 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
   const images=full?[]:photos(m);
-  const atts = attempt?pendingMedia(attempt,images):!full ? boundFiles(m,images) : (m.attachments || []).map((_, i) => renderAttachment(m,i,images)).join('');
-  const stamp=images.length&&!atts&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
-  const incoming=m.dir==='in'&&feature('files')&&m.files?.length&&m.peer===recipient;
+  const files=grantedFiles(m);
+  const atts=attempt?pendingMedia(attempt,images):boundFiles(m,files,images);
+  const stamp=images.length&&(!atts||images.length===files.length)&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
+  const incoming=files.length&&m.peer===recipient;
   return '<div class="msg ' + esc(m.dir) + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
     (attempt?' pending optimistic '+attempt.status+'" data-chat-id="'+esc(attempt.chatId)+'">':'" data-row="'+m.id+'">') +
     album(images,photoSizes.get(attempt||m))+'<span class="mtext md">'+renderMarkdown(m.text) + '</span>' + atts +
@@ -2955,9 +2962,13 @@ async function stageUpload(p,opts,original,controller){
         if(attempt>=2||(status && status!==408 && status<500))throw Error();
         await delay(300*(attempt+1));
       }
-      p.reason='Uploading '+Math.floor(100*offset/blob.size)+'%';
+      p.progress=Math.floor(100*offset/blob.size);
+      p.reason='Uploading '+p.progress+'%';
       const node=document.querySelector('.pending[data-chat-id="'+p.chatId+'"] .upload-progress');
-      if(node)node.textContent=p.reason;
+      if(node?.classList.contains('photo-progress')){
+        node.style.setProperty('--sent',p.progress+'%');
+        node.setAttribute('aria-valuenow',p.progress);
+      }else if(node)node.textContent=p.reason;
     }
     await ready();
     check();
@@ -3114,7 +3125,12 @@ function pendingRow(p){
   if(p.peer===state.selected)return chatLog.querySelector('.optimistic[data-chat-id="'+CSS.escape(p.chatId)+'"]');
 }
 function uploadControl(p){
-  return staged.has(p)?'<button type="button" class="cancel-upload">Cancel upload <span class="upload-progress"></span></button>':'';
+  if(!staged.has(p))return '';
+  if(!p.originalFiles?.some(f=>photoSizes.has(f)||jobs.get(f)?.video))
+    return '<button type="button" class="cancel-upload">Cancel upload <span class="upload-progress"></span></button>';
+  return '<button type="button" class="cancel-upload photo-remove" aria-label="Cancel upload">'+
+    '<span class="upload-progress photo-progress" role="progressbar" aria-label="Uploading" aria-valuenow="'+(p.progress||0)+
+    '" style="--sent:'+(p.progress||0)+'%"></span><span class="cross" aria-hidden="true">✕</span></button>';
 }
 function renderPending(p) {
   if((p.status==='sending'||p.status==='delivered')&&(!p.files||p.originalFiles)){
@@ -3182,17 +3198,18 @@ function showOwnAttempt(p){
   paintPending(false);
   if(!followTail||!state.historyLoaded[p.peer])jumpLatest();
 }
-// Keep already decoded tiles over the server image until it loads. Never
-// hand a blob URL to an actual file action or retain a second history.
+// Keep the matching draft cover until a verified server image loads.
+// A local cover is never a source for an original or a viewer.
 function keepTiles(previous,row){
   if(!previous||!row)return;
   for(const img of row.querySelectorAll('.album img.photo')){
     const idx=img.parentElement.dataset.index;
-    const tile=previous.querySelector('.open-photo[data-index="'+idx+'"] img.photo');
-    if(!tile?.naturalWidth||img.complete)continue;
+    const tile=previous.querySelector('.album [data-index="'+idx+'"] img.photo');
+    if(!tile?.src||img.naturalWidth)continue;
     tile.className='local-cover';tile.alt='';
-    img.parentElement.append(tile);
-    img.onload=img.onerror=()=>tile.remove();
+    img.after(tile);
+    img.addEventListener('load',()=>tile.remove(),{once:true});
+    img.addEventListener('error',()=>tile.remove(),{once:true});
   }
 }
 function paintPending(keepScroll,confirmed) {
@@ -3427,8 +3444,10 @@ function renderLog(keepScroll,reuse) {
   // connected throughout: removing and reinserting an image loses the click
   // and restarts lazy layout. Never keep pending rows or private turn DOM.
   const stable=new Map(),blockMarkup=new Map();
+  const covers=[];
   for(const item of items)if(item.kind!=='msg')blockMarkup.set(item.ref,renderTurnHtml(item));
   if(same)for(const row of log.children){
+    if(row.matches('.optimistic.with-album'))covers.push(row);
     const id=Number(row.dataset.row);
     if(msgHtml.has(id) && paintedRows.get(row)===msgHtml.get(id))stable.set(id,row);
     const ref=row.dataset.block;
@@ -3460,6 +3479,10 @@ function renderLog(keepScroll,reuse) {
   if(!items.length && !pend.length)gap+='<div class="sysnote">no messages with ' + esc(sel) + ' yet</div>';
   gap+=pend.map(renderPending).join('');
   spliceUntil(null);
+  for(const previous of covers){
+    const m=rows.find(x=>x.dir==='out'&&x.chatId===previous.dataset.chatId);
+    if(m)keepTiles(previous,log.querySelector('.msg[data-row="'+m.id+'"]'));
+  }
   for(const row of log.querySelectorAll(':scope > .turn.collapsed')){
     const html=blockMarkup.get(row.dataset.block);
     if(html)paintedBlocks.set(row,html);
@@ -3552,6 +3575,7 @@ function showRecovery() {
   const button = document.createElement('button');
   button.textContent = 'Swap draft · ' + queue.length + ' saved';
   button.onclick = () => {
+    cancelWait('черновик изменён');
     const d = queue.shift();
     if ($('input').value || state.pendingFiles.length) queue.push({ text: $('input').value, files: state.pendingFiles, error: $('sendError').dataset.reason });
     drafts.set(peer, d);
@@ -4791,7 +4815,8 @@ function showSendError(text,validation=false) {
   const el = $('sendError');
   // A ready attachment is not a delivery receipt. Background validation
   // must neither clear this notice nor repeat its live announcement.
-  if(validation&&!text&&state.pendingFiles.length&&el.dataset.reason===retrySendNotice)return;
+  if(validation&&!text&&(el.dataset.reason?.startsWith('Не отправлено: ')||
+      state.pendingFiles.length&&el.dataset.reason===retrySendNotice))return;
   el.dataset.validation=validation?'yes':'no';
   el.dataset.reason = text || '';
   el.textContent = text || '';
@@ -4837,6 +4862,7 @@ function selected(peer,epoch) {
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
 }
 function resetComposer() {
+  cancelWait('чат закрыт');
   closeDraftPhoto();
   stopDownload();
   stopSpeech();
@@ -4937,17 +4963,70 @@ function invalidText(text) {
   if(cmd==='/activity' && (text==='/activity status'||(effects.has(action(text))&&writable)))return '';
   return 'Check the command arguments';
 }
+// This is one explicit send, not a persistent outbox or a retry of a POST.
+// Keep its exact draft visible until the stage is ready. Neither an edit,
+// changing chats nor unlocking a new session can authorize a later send.
+let waitingDraft=null;
+function canWait(){
+  return !batchError(state.pendingFiles)&&state.pendingFiles.every(f=>{
+    const j=jobs.get(f);
+    return documents.has(f)||freshPhoto(f,j)||
+      j?.blob&&j.peer===state.selected&&currentPhoto(f,j)&&['loading','verifying'].includes(j.status);
+  });
+}
+function clearWait(){
+  clearTimeout(waitingDraft.timer);
+  waitingDraft=null;
+  $('waitSend').hidden=true;
+}
+function cancelWait(why){
+  if(!waitingDraft)return;
+  clearWait();
+  showSendError('Не отправлено: '+why);
+  updateSendState();
+}
+function advanceWait(){
+  const job=waitingDraft;
+  if(!job)return;
+  if(!selected(job.peer,job.epoch)||job.family!==receiptScope||gateLocked()||
+      (!full&&window.gateVerifiedFamily&&window.gateVerifiedFamily!==job.family)||
+      navigator.onLine===false||Date.now()>=job.deadline)return cancelWait('связь прервана');
+  if(job.files!==state.pendingFiles||job.original!==$('input').value||
+      job.items.length!==job.files.length||job.items.some((f,i)=>f!==job.files[i]))return cancelWait('черновик изменён');
+  // A short background without a Gate suspension only pauses the stage.
+  // Wait for checkPhotos() to verify all offsets in the foreground.
+  if(document.hidden||job.files.some(f=>jobs.get(f)?.status==='paused'))return;
+  if(!canWait())return cancelWait(batchError(job.files)||'загрузка прервана');
+  if(blockedBatch())return;
+  clearWait();
+  dispatchDraft(job);
+  updateSendState();
+}
+$('cancelWait').onclick=()=>cancelWait('отменено');
+for(const event of ['gate-suspend','gate-local','pagehide','offline'])
+  window.addEventListener(event,()=>cancelWait('связь прервана'));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)advanceWait()});
 function sendCurrent() {
   const peer=state.selected;
-  if(!peer || gateLocked() || checking || recording || confirmation) return;
+  if(!peer || gateLocked() || document.hidden || checking || recording || confirmation || waitingDraft) return;
   const original=$('input').value, text=original.trim();
   if (!text && !state.pendingFiles.length) return;
-  if(blockedBatch())return;
+  if(blockedBatch()&&!canWait())return;
   const error=invalidText(text);
   if(error){showSendError(error,true);return}
   if(!selected(peer,generation)){showSendError('Select the recipient again');return}
   hideMenu();
   const job={peer,original,epoch:generation,files:state.pendingFiles};
+  if(blockedBatch()){
+    if(navigator.onLine===false){showSendError('Не отправлено: нет сети');return}
+    const ttl=1800000;
+    waitingDraft={...job,items:[...job.files],family:receiptScope,deadline:Date.now()+ttl,
+      timer:setTimeout(()=>cancelWait('истёк срок ожидания'),ttl)};
+    showSendError('');
+    $('waitSend').hidden=false;
+    updateSendState();
+    return;
+  }
   if(effects.has(action(text))){
     confirmation=job;
     $('confirmPeer').textContent=peer+' · '+text;
@@ -4984,7 +5063,6 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   }
   const pending=beginAttempt(peer,original,files);
   if(!pending)return;
-  pending.originalMode=originalFiles;
   const size=photos.map(f=>photoSizes.get(f)).find(Boolean);
   if(size)photoSizes.set(pending,size);
   for(const f of photos)jobs.get(f).submitted=true;
@@ -5035,7 +5113,7 @@ function menuKey(e){
 function updateSendState(){
   const hasContent=!!$('input').value.trim()||state.pendingFiles.length>0;
   $('composer').classList.toggle('has-content',hasContent);
-  const ready=!localOnly()&&!!state.selected&&!checking&&!recording&&!blockedBatch()&&(!!$('input').value.trim()||state.pendingFiles.length>0);
+  const ready=!localOnly()&&!!state.selected&&!checking&&!recording&&!waitingDraft&&hasContent&&canWait();
   $('sendBtn').disabled=!ready;
   $('sendBtn').classList.toggle('ready',ready);
   $('attachBtn').disabled=localOnly()||!state.selected||checking||!!recording;
@@ -5092,46 +5170,76 @@ function poster(f,j){
   if(!j.video||j.poster||thumbnails.has(f))return;
   j.poster=true;
   const run=async()=>{
-    if(!currentPhoto(f,j)||!photoAvailable(j)||j.peer!==state.selected){j.poster=false;return}
+    const active=()=>currentPhoto(f,j)&&photoAvailable(j)&&j.peer===state.selected;
+    if(!active()){j.poster=false;return}
     const v=document.createElement('video'),c=document.createElement('canvas');
     const url=URL.createObjectURL(f);
+    // Keep the decoder attached and inline. iOS can defer detached or
+    // invisible media; metadata, seeking and actual pixels race each other.
     v.muted=true;v.playsInline=true;v.preload='auto';
+    v.disablePictureInPicture=true;v.disableRemotePlayback=true;
+    v.className='draft-decoder';v.inert=true;
+    document.body.append(v);
+    let stalled,timer;
     try{
       await new Promise((resolve,reject)=>{
-        const timer=setTimeout(reject,6000);
-        j.stopPoster=()=>{clearTimeout(timer);reject()};
-        v.onerror=j.stopPoster;
-        // WebKit may report loadeddata before it paints a usable frame.
+        timer=setTimeout(reject,5000);
+        j.stopPoster=reject;
+        v.onerror=reject;
         v.onloadedmetadata=()=>{
-          if(Number.isFinite(v.duration)&&v.duration>0)v.currentTime=Math.min(.12,v.duration/3);
-          else j.stopPoster();
+          if(Number.isFinite(v.duration)&&v.duration>0){
+            const n=Math.ceil(v.duration);
+            j.duration=Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
+            v.currentTime=Math.min(.12,v.duration/3);
+          }
         };
-        v.onseeked=()=>{clearTimeout(timer);resolve()};
+        v.onloadeddata=v.onseeked=()=>{if(!v.seeking&&v.readyState>=2)resolve()};
         v.src=url;
+        // Low power mode can suppress the play promise; never depend on it.
+        stalled=setTimeout(()=>{if(active()&&!document.hidden)v.play().catch(()=>{})},700);
       });
-      if(!v.videoWidth||!v.videoHeight||!currentPhoto(f,j)||!photoAvailable(j))return;
-      const scale=Math.min(1,288/Math.max(v.videoWidth,v.videoHeight));
+      clearTimeout(stalled);
+      v.pause();
+      // A synchronous draw at loadeddata/seeked can stall WebKit for a
+      // second and still return a transparent canvas. A paused decoder may
+      // already have presented this frame; don't wait forever for another.
+      await new Promise(resolve=>{
+        const t=setTimeout(resolve,80);
+        v.requestVideoFrameCallback?.(()=>{clearTimeout(t);resolve()});
+      });
+      if(!v.videoWidth||!v.videoHeight||!active())return;
+      const scale=Math.min(1,360/Math.max(v.videoWidth,v.videoHeight));
       c.width=Math.max(1,Math.round(v.videoWidth*scale));c.height=Math.max(1,Math.round(v.videoHeight*scale));
       const g=c.getContext('2d',{willReadFrequently:true});
-      // A seeked event can precede frame presentation in WebKit. Never
-      // use a blank backing store as a successful thumbnail.
+      // A seeked event can precede presentation in WebKit. Move beyond
+      // a black lead-in, never use a transparent backing store as a frame.
       for(let pass=0;;pass++){
-        if(!currentPhoto(f,j)||!photoAvailable(j)||!j.stopPoster)return;
+        if(!active()||!j.stopPoster)return;
         g.clearRect(0,0,c.width,c.height);
         g.drawImage(v,0,0,c.width,c.height);
         const pixels=g.getImageData(0,0,c.width,c.height).data;
         if(pixels.some((value,i)=>i%4!==3&&value>16))break;
-        if(pass===5)return;
+        if(pass===2&&v.duration>.5)v.currentTime=Math.min(.7,v.duration/2);
+        if(pass===6){if(!pixels[3])return;break}
         await new Promise(r=>setTimeout(r,50*(pass+1)));
       }
-      const thumb=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.84));
-      if(thumb&&currentPhoto(f,j)&&photoAvailable(j)){
+      const thumb=await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',.87));
+      if(thumb&&active()){
+        photoSizes.set(f,{w:v.videoWidth,h:v.videoHeight,ext:extOf(f.name),video:true});
         thumbnails.set(f,thumb);
         if(state.pendingFiles.includes(f))renderChips();
+        if(state.pending.length)attachLocalPhotos();
       }
     }catch{}finally{
-      j.stopPoster=null;v.onerror=v.onloadedmetadata=v.onseeked=null;
-      v.removeAttribute('src');v.load();URL.revokeObjectURL(url);c.width=c.height=0;
+      clearTimeout(timer);clearTimeout(stalled);
+      j.stopPoster=null;v.onerror=v.onloadedmetadata=v.onloadeddata=v.onseeked=null;
+      v.pause();v.removeAttribute('src');v.load();v.remove();URL.revokeObjectURL(url);c.width=c.height=0;
+      if(!thumbnails.has(f)){
+        j.poster=false;
+        if(active()&&state.pendingFiles.includes(f)){
+          j.noPreview=true;renderChips();
+        }
+      }
     }
   };
   posters=posters.then(run,run);
@@ -5145,28 +5253,15 @@ function isDraftVideo(f,b,s){
     s.slice(4,8)==='ftyp'&&/^(isom|iso[2-9]|mp4[12]|qt  |avc1|M4V |MSNV|dash)$/.test(s.slice(8,12));
 }
 function showTransfer(chip,j){
-  const info=chip.querySelector('.transfer-info');
-  if(!info)return;
-  const active=['loading','verifying'].includes(j.status);
-  const now=performance.now(),age=(now-j.tick)/1000;
-  if(active&&!meterTimer)meterTimer=setTimeout(refreshMeters,500);
-  if(!active&&j.status!=='paused'&&j.status!=='ready')return;
-  // Display only acknowledged bytes. The mean spans multiple successful
-  // replies in the current uninterrupted run, not the link capacity.
-  const n=j.bytes||0,total=j.blob.size;
-  const mb=n=>n.toFixed(1).replace('.',',');
-  const done=mb(Math.floor(n/100000)/10),size=mb(Math.ceil(total/100000)/10);
-  const compact=j.status==='ready'||(!j.retry&&j.status==='loading'&&now-j.created<3000);
-  const head=j.status==='paused'?'Пауза':j.phase==='check'?'Проверка':
-    !j.headers?'Подготовка':!j.started?'В очереди':
-    (j.retry?'Повтор '+j.retry+'/2':age>=4?'Ждём':'Загрузка')+(age>=4?' · '+Math.floor(age)+' с':'');
-  const tail=j.status==='paused'||j.phase==='check'?'':j.samples>=2&&age<4?
-    'Сред. '+Math.round(j.sum/Math.max(1,now-j.base))+' КБ/с':'Ещё '+mb((Math.ceil(total/100000)-Math.floor(n/100000))/10)+' МБ';
-  const value=compact?j.blob.name+'\n'+size+' МБ':head+'\n'+done+' из '+size+' МБ'+(tail?'\n'+tail:'');
-  if(info.textContent!==value){
-    const title=document.createElement('b');title.textContent=compact?j.blob.name:head;
-    info.replaceChildren(title,value.slice(title.textContent.length));
-  }
+  const label=chip.querySelector('.media-badge');
+  if(!label)return;
+  const active=j.status==='loading'||j.status==='verifying';
+  if(active&&!meterTimer)meterTimer=setTimeout(refreshMeters,1000);
+  const age=Math.floor((performance.now()-j.tick)/1000);
+  const status=j.status==='paused'?'Пауза':j.status==='verifying'?'Проверка':
+    active&&j.retry?'Повтор '+j.retry+'/2':active&&age>=4?'Ждём · '+age+' с':'';
+  const text=status||(j.video?'▶ '+(j.duration||'Видео'):'');
+  if(label.textContent!==text)label.textContent=text;
 }
 let meterTimer;
 function refreshMeters(){
@@ -5174,18 +5269,8 @@ function refreshMeters(){
   if(pausedTab()||gateLocked()||!$('chips'))return;
   state.pendingFiles.forEach((f,i)=>{
     const j=jobs.get(f),chip=$('chips').children[i];
-    if(j?.video&&chip?.dataset.video)showTransfer(chip,j);
+    if(j&&chip)showTransfer(chip,j);
   });
-}
-function mediaLabel(j){
-  const pct=j.progress+'%';
-  if(j.status==='ready')return '✓ Готово';
-  if(j.status==='paused')return 'Пауза · '+pct;
-  if(j.status==='verifying')return 'Проверка';
-  if(j.status==='expired')return 'Истёк срок';
-  if(j.status==='failed')return 'Ошибка · '+pct;
-  if(j.status==='invalid')return 'Ошибка';
-  return (j.restarted?'Заново · ':'')+pct;
 }
 const freshPhoto=(f,j)=>j?.status==='ready'&&currentPhoto(f,j)&&j.peer===state.selected&&j.until>Date.now();
 function batchError(files){
@@ -5205,13 +5290,14 @@ function photoPaint(f,j){
   const chip=$('chips').children[state.pendingFiles.indexOf(f)];
   if(chip&&chip.dataset.photo===j.status&&j.status==='loading'){
     const progress=chip.querySelector('.photo-progress');
-    if(j.video&&chip.dataset.video){chip.querySelector('.video-status').textContent=mediaLabel(j);showTransfer(chip,j)}
+    showTransfer(chip,j);
     progress?.style.setProperty('--sent',j.progress+'%');
     progress?.setAttribute('aria-valuenow',j.progress);
     return;
   }
   renderChips();updateSendState();
   showSendError(batchError(state.pendingFiles),true);
+  advanceWait();
 }
 function forgetPhoto(f,j=jobs.get(f)){
   if(!j||jobs.get(f)!==j)return;
@@ -5275,7 +5361,7 @@ function queuePhoto(f,peer,blob){
           if(f.type.startsWith('image/')||/\.(jpe?g|png|hei[cf]|avif|webp|gif|tiff?|bmp|dng|svg)$/i.test(f.name)||
              /^(GIF8|RIFF....WEBP|BM|II\*|MM\x00)|^....ftyp(hei.|mif1|avif)/s.test(sig))throw Error();
           if(isDraftVideo(f,b,sig)&&(full?state.meta?.videoStage===1:feature('videoStage')&&feature('files'))){
-            j.video=true;j.blob=f;j.created=performance.now();
+            j.video=true;j.blob=f;
             if(!videoName(f))throw Error();
             poster(f,j);
           }else{
@@ -5286,7 +5372,7 @@ function queuePhoto(f,peer,blob){
       }
       if(!currentPhoto(f,j))return;
       if(j.blob.size>52428800||!photoSupported())throw Error();
-      if(state.pendingFiles.includes(f)&&$('chips'))renderChips();
+      if(state.pendingFiles.includes(f)&&$('chips')){renderChips();updateSendState()}
       transfer(f,j);
     }catch{j.status='invalid';photoPaint(f,j)}
   };
@@ -5317,7 +5403,7 @@ function transfer(f,j){
 async function uploadPhoto(f,j){
   const blob=j.blob;
   j.interrupted=false;
-  j.samples=j.sum=j.retry=j.base=0;
+  j.retry=0;
   const live=()=>currentPhoto(f,j)&&!j.interrupted&&photoAvailable(j);
   if(!live())throw Error();
   if(!j.headers){
@@ -5333,30 +5419,28 @@ async function uploadPhoto(f,j){
   while(offset<blob.size){
     if(!live())throw Error();
     const chunk=verify?null:blob.slice(offset,offset+524288);
-    j.tick=performance.now();j.phase=chunk?'part':'check';
-    if(!j.base&&chunk)j.base=j.tick;
-    if(j.video)photoPaint(f,j);
+    j.tick=performance.now();
+    if(j.status==='loading')photoPaint(f,j);
     const start=Date.now(),result=await photoRequest(j,chunk,offset).catch(()=>0);
     if(!live())throw Error();
     if(!chunk&&result===204){
       offset=blob.size;
     }else if(!chunk&&result===410){
-      j.samples=j.sum=j.base=0;j.restarted=j.progress>0;
       offset=0;
     }else if(!chunk&&typeof result==='object'&&Number.isSafeInteger(result.next)&&
              result.next>0&&result.next<blob.size&&result.next%524288===0){
       offset=result.next;
     }else if(chunk&&result===200){
-      offset+=chunk.size;j.sum+=chunk.size;j.samples++;j.retry=0;
+      offset+=chunk.size;j.retry=0;
       failures=0;
     }else{
       if(++failures>2||typeof result!=='number'||(result&&result<500&&![408,409].includes(result)))throw Error();
-      verify=true;j.retry=failures;j.phase='check';j.samples=j.sum=j.base=0;
+      verify=true;j.retry=failures;
       await new Promise(r=>setTimeout(r,400*failures));
       continue;
     }
     verify=false;
-    j.bytes=offset;j.status='loading';j.progress=Math.floor(100*offset/blob.size);
+    j.status='loading';j.progress=Math.floor(100*offset/blob.size);
     if(chunk)j.until=start+1800000;
     else if(offset===blob.size&&(!j.until||j.until<=start))j.until=start+30000;
     photoPaint(f,j);
@@ -5393,14 +5477,8 @@ function pausePhotos(){
       j.status='paused';j.interrupted=true;j.request?.abort();
     }
   }
-  if($('chips')){refreshMetersOnPause();updateSendState()}
-}
-function refreshMetersOnPause(){
   clearTimeout(meterTimer);meterTimer=0;
-  state.pendingFiles.forEach((f,i)=>{
-    const j=jobs.get(f),chip=$('chips').children[i];
-    if(j?.video&&chip?.dataset.video&&j.status==='paused')showTransfer(chip,j);
-  });
+  if($('chips')){renderChips();updateSendState()}
 }
 window.addEventListener('gate-suspend',pausePhotos);
 window.addEventListener('gate-resume',checkPhotos);
@@ -5418,17 +5496,23 @@ async function prepareFiles(files,peer,epoch){
     next.reduce((n,f)=>n+f.size,0)>52428800?'Files exceed 50 MiB total':
     !full&&$('input').value.trimStart().startsWith('/')?'Commands cannot include attachments':'';
   if(error){showSendError(error,true);return}
+  cancelWait('черновик изменён');
   state.pendingFiles=next;
   for(const f of files)queuePhoto(f,peer);
   showSendError('',true);renderChips();updateSendState();
   await decoding;
 }
-// Preview the already decoded, cleaned draft. Never fetch a staged copy.
+// Preview the cleaned image or the actual local movie. Never fetch a
+// staged copy, embed an authenticated URL, or play without a user tap.
 let draftUrl=null;
 function closeDraftPhoto(){
   const dialog=$('draftPhoto');
   if(dialog?.open)dialog.close();
   $('draftImage')?.removeAttribute('src');
+  const video=$('draftVideo');
+  if(video?.hasAttribute('src')){
+    video.onerror=null;video.pause();video.removeAttribute('src');video.load();
+  }
   if(draftUrl)URL.revokeObjectURL(draftUrl);
   draftUrl=null;
 }
@@ -5438,14 +5522,22 @@ function openDraftPhoto(f,i,epoch){
   const j=jobs.get(f),dialog=$('draftPhoto');
   if(!dialog||dialog.open||!j?.blob||!selected(j.peer,epoch)||gateLocked()||document.hidden||
      state.pendingFiles[i]!==f||j.family!==familyForPhoto())return;
-  const img=$('draftImage');
+  const img=$('draftImage'),video=$('draftVideo');
+  endMobileEditing();
+  $('draftFrame').hidden=$('draftZoom').hidden=!!j.video;
+  video.hidden=!j.video;
+  $('draftFallback').hidden=true;
   img.classList.remove('zoom');
   img.style.width='';
   $('draftZoom').textContent='Увеличить';
   $('draftIndex').textContent=(i+1)+' / '+state.pendingFiles.length;
   draftUrl=URL.createObjectURL(j.blob);
-  img.src=draftUrl;
+  if(j.video){
+    video.onerror=()=>{video.hidden=true;$('draftFallback').hidden=false};
+    video.src=draftUrl;
+  }else img.src=draftUrl;
   present(dialog);
+  if(j.video)video.play().catch(()=>{/* retain the native play affordance */});
 }
 function zoomDraft(e){
   const img=$('draftImage'),frame=$('draftFrame');
@@ -5460,78 +5552,79 @@ function zoomDraft(e){
   frame.scrollTop=zoom?y*img.height/r.height-frame.clientHeight/2:0;
 }
 $('draftZoom').onclick=$('draftImage').onclick=zoomDraft;
+// Keep unchanged tiles (including their decoded pixels and touch targets)
+// in place while other attachments are being prepared.
+const draftTiles=new WeakMap();
 function renderChips(){
   const box=$('chips'),left=box.scrollLeft;
-  box.replaceChildren();
+  const caption=state.pendingFiles.length?'Подпись':'Message';
+  $('input').placeholder=caption;
+  $('input').setAttribute('aria-label',caption);
   box.style.display=state.pendingFiles.length?'flex':'none';
   const epoch=generation;
   for(const [i,f] of state.pendingFiles.entries()){
-    const chip=document.createElement('span');
+    const thumb=thumbnails.get(f),j=jobs.get(f),old=box.children[i],saved=draftTiles.get(old);
+    const status=j?.status,video=!!j?.video,media=j&&!['invalid','document'].includes(status);
+    if(saved?.f===f&&saved.epoch===epoch&&saved.thumb===thumb&&saved.j===j&&saved.status===status&&
+        saved.video===video&&saved.blob===j?.blob&&saved.noPreview===j?.noPreview&&saved.checking===checking)continue;
+    const chip=document.createElement('span'),btn=document.createElement('button');
+    draftTiles.set(chip,{f,j,epoch,thumb,status,video,blob:j?.blob,noPreview:j?.noPreview,checking});
     chip.className='chip';
-    chip.innerHTML='<span class="cname">'+esc(f.name)+'</span><span class="csize">'+Math.ceil(f.size/1024)+' KB</span><button type="button" aria-label="Remove attachment '+(i+1)+'">✕</button>';
-    const thumb=thumbnails.get(f),job=jobs.get(f);
-    if(job?.video){
-      chip.dataset.video='1';
-      const tile=document.createElement('span');
-      tile.className='photo-open';tile.textContent=f.name.split('.').pop().toUpperCase();tile.title=f.name;
-      if(thumb){
-        const img=new Image(),url=URL.createObjectURL(thumb);
-        img.alt=f.name;img.onload=img.onerror=()=>URL.revokeObjectURL(url);
-        img.src=url;tile.replaceChildren(img);
-      }
-      const label=document.createElement('span');
-      label.setAttribute('role','status');label.className='video-status';label.textContent=mediaLabel(job);
-      chip.lastElementChild.className='photo-remove';
-      chip.lastElementChild.innerHTML='<span aria-hidden="true">✕</span>';
-      chip.prepend(tile,label);
-      const info=document.createElement('span');info.className='transfer-info';chip.insertBefore(info,chip.lastElementChild);showTransfer(chip,job);
-    }else if(thumb){
-      const img=new Image(),url=URL.createObjectURL(thumb);
-      img.alt=img.title=f.name;
-      img.onload=()=>URL.revokeObjectURL(url);
-      img.onerror=()=>{URL.revokeObjectURL(url);img.remove()};
+    if(j)chip.dataset.photo=status;
+    btn.type='button';btn.setAttribute('aria-label','Remove attachment '+(i+1));
+    if(media){
+      if(video)chip.dataset.video='1';
       const open=document.createElement('button');
-      open.type='button';open.className='photo-open';
-      open.setAttribute('aria-label','Открыть фото '+(i+1));
+      open.type='button';open.className='photo-open';open.disabled=!j.blob;
+      open.setAttribute('aria-label',(video?'Открыть видео ':'Открыть фото ')+(i+1));
       open.onclick=()=>openDraftPhoto(f,i,epoch);
-      img.src=url;open.append(img);
-      chip.lastElementChild.className='photo-remove';
-      chip.lastElementChild.innerHTML='<span aria-hidden="true">✕</span>';
-      chip.prepend(open);
-    }
-    const btn=chip.lastElementChild,j=jobs.get(f);
-    if(j){
-      chip.dataset.photo=j.status;
-      if(j.status==='loading'||j.status==='verifying'||j.status==='paused'){
-        const ring=document.createElement('span');
-        ring.className='photo-progress';
-        ring.setAttribute('role','progressbar');
-        ring.setAttribute('aria-label',(j.status==='loading'?'Загрузка ':'Проверка ')+(j.video?'видео':'фото'));
-        if(j.status==='loading'){
-          ring.setAttribute('aria-valuenow',j.progress);
-          ring.style.setProperty('--sent',j.progress+'%');
-        }
-        chip.insertBefore(ring,btn);
-      }else if(j.status==='failed'||j.status==='expired'){
+      const retained=saved?.f===f&&saved.thumb===thumb&&old.querySelector('img');
+      if(retained)open.append(retained);
+      else if(thumb){
+        const img=new Image(),url=URL.createObjectURL(thumb);
+        img.alt='';img.onload=img.onerror=()=>URL.revokeObjectURL(url);
+        img.src=url;open.append(img);
+      }else if(j.noPreview)open.textContent='Без превью';
+      btn.className='photo-remove';
+      btn.innerHTML='<span class="cross" aria-hidden="true">✕</span>';
+      chip.append(open);
+      if(['failed','expired'].includes(status)){
         const retry=document.createElement('button');
         retry.type='button';retry.className='photo-retry';retry.textContent='Повторить';
         retry.onclick=()=>{
-          if(selected(j.peer,epoch)&&!gateLocked()&&jobs.get(f)===j){
-            transfer(f,j);
-          }
+          if(selected(j.peer,epoch)&&!gateLocked()&&jobs.get(f)===j)transfer(f,j);
         };
-        chip.insertBefore(retry,btn);
+        chip.append(retry);
+      }else{
+        const label=document.createElement('span');
+        label.className='media-badge';chip.append(label);
+        showTransfer(chip,j);
+        if(['loading','verifying','paused'].includes(status)){
+          const ring=document.createElement('span');
+          ring.className='photo-progress';
+          ring.setAttribute('role','progressbar');
+          ring.setAttribute('aria-label',(status==='loading'?'Загрузка ':'Проверка ')+(video?'видео':'фото'));
+          ring.setAttribute('aria-valuenow',j.progress);
+          ring.style.setProperty('--sent',j.progress+'%');
+          btn.prepend(ring);
+        }
       }
+    }else{
+      chip.innerHTML='<span class="cname">'+esc(f.name)+'</span><span class="csize">'+Math.ceil(f.size/1024)+' KB</span>';
+      btn.textContent='✕';
     }
     btn.disabled=checking;
     btn.onclick=()=>{
       if(generation!==epoch||checking||state.pendingFiles[i]!==f)return;
+      cancelWait('черновик изменён');
       forgetPhoto(f);state.pendingFiles.splice(i,1);
       renderChips();updateSendState();
       showSendError(batchError(state.pendingFiles),true);
     };
-    box.append(chip);
+    chip.append(btn);
+    if(old)old.replaceWith(chip);else box.append(chip);
   }
+  while(box.childElementCount>state.pendingFiles.length)box.lastElementChild.remove();
   box.scrollLeft=left;
 }
 // One in-memory decoder. Never point the native media stack at an authenticated URL.
@@ -5545,35 +5638,65 @@ function forgetPrepared(){
 }
 function forgetMovie(){
   if(!movie)return;
-  const {video,url,button}=movie;
-  movie.expand.disabled=true;
+  const {video,url,button,expand,ctl}=movie;
+  ctl.abort();
+  if(downloadJob===ctl)downloadJob=null;
   movie=null;
-  if($('movieViewer').open)$('movieViewer').close();
-  video.onerror=video.onloadedmetadata=video.onseeked=video.ontimeupdate=null;
-  video.pause();
-  video.removeAttribute('src');video.load();video.remove();
-  URL.revokeObjectURL(url);
-  button.hidden=false;
+  if($('movieViewer')?.open)$('movieViewer').close();
+  if(video){
+    video.onerror=video.onloadedmetadata=video.onseeked=video.ontimeupdate=null;
+    video.pause();
+    video.removeAttribute('src');video.load();video.remove();
+    URL.revokeObjectURL(url);
+  }
+  expand.hidden=true;
+  button.parentElement?.classList.remove('playing');
+  if($('downloadMovie'))$('downloadMovie').onclick=null;
+  $('moviePoster')?.removeAttribute('src');
 }
-function showMovie(button,blob){
+function openMovie(button,mid,f,ctl){
   forgetMovie();
+  movie={button,ctl,key:previewKey(state.selected,mid,f),expand:button.parentElement.querySelector('.movieExpand')};
+  $('downloadMovie').hidden=true;
+  $('downloadMovie').onclick=e=>downloadOriginal(e,$('downloadMovie'),mid,f.index);
+  const poster=button.querySelector('img.photo')?.src;
+  $('moviePoster').hidden=!poster;
+  if(poster)$('moviePoster').src=poster;
+  $('movieLoading').hidden=false;
+  $('movieStatus').textContent='Загрузка';
+  $('movieStatus').setAttribute('aria-busy','true');
+  endMobileEditing();
+  present($('movieViewer'));
+}
+function movieNotice(text){
+  $('movieLoading').hidden=!text;
+  $('movieStatus').removeAttribute('aria-busy');
+  $('movieStatus').textContent=text;
+  $('downloadMovie').hidden=!movie.blob;
+}
+function showMovie(button,blob,type){
+  movie.blob=blob;
+  const failed='Не удалось воспроизвести видео';
+  if(!type)return movieNotice(failed);
+  movieNotice('');
   const video=document.createElement('video');
   video.playsInline=true;video.controls=true;video.disablePictureInPicture=true;
+  if($('moviePoster').src)video.poster=$('moviePoster').src;
   video.disableRemotePlayback=true;video.setAttribute('controlslist','nodownload noremoteplayback');
   video.setAttribute('aria-label',button.getAttribute('aria-label'));
-  const url=URL.createObjectURL(blob.slice(0,blob.size,'video/mp4'));
-  const expand=button.closest('.msg').querySelector('.movieExpand[data-index="'+button.dataset.index+'"]');
-  expand.disabled=false;
-  movie={video,url,button,expand};
+  const url=URL.createObjectURL(blob.slice(0,blob.size,type));
+  Object.assign(movie,{video,url});
   // Never fight an intentional scrub or playback change.
   for(const event of ['play','pointerdown','keydown','touchstart']){
     video.addEventListener(event,()=>{if(movie?.video===video)movie.still=null},true);
   }
   video.onerror=()=>{
     if(movie?.video!==video)return;
-    forgetMovie();button.textContent='Cannot play · download original';
+    if(!$('movieViewer').open)return forgetMovie();
+    movieNotice(failed);
+    video.remove();
   };
-  button.hidden=true;button.after(video);
+  $('movieViewer').append(video);
   video.src=url;
   // Some engines require a second gesture after the authenticated fetch.
   video.play().catch(()=>{/* native controls remain available */});
@@ -5609,22 +5732,32 @@ $('log').addEventListener('click',e=>{
   if(!movie||!e.isTrusted||gateLocked()||document.hidden||e.target!==movie.expand)return;
   const {video}=movie,paused=video.paused;
   endMobileEditing();
+  video.controls=true;
   moveMovie($('movieViewer'));
   present($('movieViewer'));
   if(!paused)video.play().catch(()=>{});
 });
 $('movieClose').onclick=()=>$('movieViewer').close();
 $('movieViewer').onclose=()=>{
-  if(!movie||$('movieViewer').open||!$('movieViewer').contains(movie.video))return;
+  if(!movie||$('movieViewer').open)return;
+  if(prepared?.button===$('downloadMovie'))forgetPrepared();
+  if(!movie.video||!$('movieViewer').contains(movie.video)||!movie.button.isConnected)return forgetMovie();
   const playing=!movie.video.paused;
   movie.video.pause();
+  // A phone's two- or three-column tile is too small for native controls.
+  // Leave a paused frame with one hit target to reopen this same decoder.
+  movie.video.controls=movie.button.parentElement.matches(':only-child');
+  movie.button.parentElement.classList.add('playing');
+  movie.expand.hidden=false;
   moveMovie(movie.button.parentElement,playing);
 };
-async function mp4Header(blob){
+async function movieType(blob,ext){
   const bytes=new Uint8Array(await blob.slice(0,16).arrayBuffer());
-  if(bytes.length<16||String.fromCharCode(...bytes.slice(4,8))!=='ftyp')return false;
+  if(bytes.length<16)return '';
+  if(ext==='webm')return new DataView(bytes.buffer).getUint32(0)===0x1a45dfa3?'video/webm':'';
+  if(String.fromCharCode(...bytes.slice(4,8))!=='ftyp')return '';
   const size=new DataView(bytes.buffer).getUint32(0);
-  return size>=16&&size<=blob.size;
+  return size>=16&&size<=blob.size?(ext==='mov'?'video/quicktime':'video/mp4'):'';
 }
 function offerSave(button,label,file){
   forgetPrepared();
@@ -5648,28 +5781,34 @@ function stopDownload(){
   resetIncoming();
 }
 function fileMode(){return !full && feature('files')}
-function boundFiles(m,images){
-  if(!fileMode() || m.peer!==state.selected || !Array.isArray(m.files))return '';
-  return m.files.slice(0,20).map(f=>{
-    const card=boundFile(m,f);
-    if(!card||!images||m.dir!=='in')return card;
-    const tile=cachedTile(m.peer,m.id,f);
-    if(!tile)return card;
-    images.push(tile);
-    return card.replace('class="bound-file"','class="bound-file" hidden');
-  }).join('');
+function grantedFiles(m){
+  if(!feature('files')||!Number.isSafeInteger(m.id)||m.peer!==state.selected||!Array.isArray(m.files)||m.photos?.length)return [];
+  return m.files.slice(0,20).filter(f=>Number.isInteger(f?.index)&&f.index>=0&&f.index<20&&
+    typeof f.name==='string'&&/^[a-f0-9]{64}$/.test(f.token));
 }
-function boundFile(m,f){
-    if(typeof f?.name!=='string'||!Number.isInteger(f.index)||f.index<0||f.index>=20||
-       !/^[a-f0-9]{64}$/.test(f.token)||!Number.isSafeInteger(m.id))return '';
-    const attrs=' data-mid="'+m.id+'" data-index="'+f.index+'"';
-    return fileCard(f.name,attrs);
+function mediaHint(f){
+  const ext=extOf(f.name);
+  return VIDEO_EXT.has(ext)||!!window.IntersectionObserver&&['jpg','jpeg','png'].includes(ext);
+}
+// Stable markup, independent of the transient preview cache. Let the
+// observer fill a slot in place so turn updates never restart playback.
+function boundFiles(m,files,images){
+  function render(f,i){
+    const media=f&&mediaHint(f);
+    if(media){
+      const video=VIDEO_EXT.has(extOf(f.name));
+      images.push({idx:i,video,grant:true});
+      if(video)return '';
+    }
+    // Legacy standalone attachments keep their original controls.
+    if(full&&m.attachments?.[i])return renderAttachment(m,i,images,false,media);
+    return f?fileCard(f.name,(media?' hidden':'')+' data-mid="'+m.id+'" data-index="'+i+'"'):'';
+  }
+  if(full&&m.attachments?.length)return m.attachments.map((_,i)=>render(files.find(f=>f.index===i),i)).join('');
+  return files.map(f=>render(f,f.index)).join('');
 }
 function fileCard(name,attrs){
-    const card=extOf(name)==='mp4'
-      ? '<span class="movieSlot"><button class="videoPlay"'+attrs+' aria-label="Play '+esc(name)+'">MP4</button></span>':'';
-    const save='<button class="bound-file"'+attrs+'>'+ (card?'Download':'Download · '+esc(name)) +'</button>';
-    return card?card+'<bdi class="movieName">'+esc(name)+'</bdi><span class="movieTools">'+save+'<button class="movieExpand"'+(attrs===' disabled'?attrs:attrs+' disabled')+'>Enlarge</button></span>':save;
+  return '<button class="bound-file"'+attrs+'>Download · '+esc(name)+'</button>';
 }
 function originalPath(peer,mid,f){
   return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
@@ -5684,8 +5823,10 @@ async function downloadOriginal(e,button,mid,index){
   const f=m?.files?.find(x=>x.index===index);
   if(!f||!/^[a-f0-9]{64}$/.test(f.token))return;
   const play=button.classList.contains('videoPlay');
-  const mp4=extOf(f.name)==='mp4';
-  if((play&&!mp4)||document.hidden)return;
+  const ext=extOf(f.name),video=VIDEO_EXT.has(ext);
+  if((play&&!video)||document.hidden)return;
+  const saveMovie=button===$('downloadMovie');
+  if(saveMovie&&(!movie?.blob||movie.key!==previewKey(peer,mid,f)||!$('movieViewer').open))return;
   if(prepared?.button===button){
     const {file}=prepared;
     forgetPrepared();
@@ -5699,38 +5840,41 @@ async function downloadOriginal(e,button,mid,index){
     return;
   }
   forgetPrepared();
-  if(play)forgetMovie();
   const ctl=downloadJob=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),210000);
   let failure='Download interrupted · no file saved';
   const label=button.textContent;
-  button.disabled=true;button.textContent=play?'Loading…':'Downloading…';
-  const valid=()=>button.isConnected&&downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked();
+  if(play)openMovie(button,mid,f,ctl);
+  else {button.disabled=true;button.textContent='Downloading…'}
+  const valid=()=>button.isConnected&&downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked()&&
+    (!play||movie?.ctl===ctl&&$('movieViewer').open);
   try{
-    const r=await fetch(originalPath(peer,mid,f),{
-      headers:fileHeaders(peer),redirect:'error',cache:'no-store',signal:ctl.signal
-    });
-    if(r.status===408||r.status===504)failure='Download timed out · no file saved';
-    else if(r.status===429)failure='Download busy · try again later';
-    else if(!r.ok)failure='File unavailable · HTTP '+r.status+' · no file saved';
-    const length=Number(r.headers.get('Content-Length'));
-    if(r.status!==200||r.headers.get('Content-Type')!=='application/octet-stream'||
-       !/^attachment;/.test(r.headers.get('Content-Disposition'))||
-       !Number.isSafeInteger(length)||length<1||length>52428800)throw Error();
-    const blob=await r.blob();
-    if(!valid())return;
-    if(blob.size!==length||ctl.signal.aborted)throw Error();
+    let blob=saveMovie&&movie.blob;
+    if(!blob){
+      const r=await fetch(originalPath(peer,mid,f),{
+        headers:fileHeaders(peer),redirect:'error',cache:'no-store',signal:ctl.signal
+      });
+      if(r.status===408||r.status===504)failure='Download timed out · no file saved';
+      else if(r.status===429)failure='Download busy · try again later';
+      else if(!r.ok)failure='File unavailable · HTTP '+r.status+' · no file saved';
+      const length=Number(r.headers.get('Content-Length'));
+      if(r.status!==200||r.headers.get('Content-Type')!=='application/octet-stream'||
+         !/^attachment;/.test(r.headers.get('Content-Disposition'))||
+         !Number.isSafeInteger(length)||length<1||length>52428800)throw Error();
+      blob=await r.blob();
+      if(!valid())return;
+      if(blob.size!==length||ctl.signal.aborted)throw Error();
+    }
     const name=f.name.replace(/[\p{Cc}\p{Cf}\/\\":]/gu,'_').replace(/^\.+/,'').trim()||'attachment';
-    const safe=/\.(txt|png|jpe?g|webp|gif|mp3|mp4|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
-    const video=mp4&&await mp4Header(blob);
+    const safe=/\.(txt|png|jpe?g|webp|gif|mp3|mp4|mov|m4v|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
+    const type=video&&await movieType(blob,ext);
     if(!valid()||ctl.signal.aborted)return;
     if(play){
-      if(video)showMovie(button,blob);
-      else button.dataset.unsupported='Cannot play · download original';
+      showMovie(button,blob,type);
       return;
     }
-    if(video&&!button.dataset.direct&&navigator.standalone&&navigator.share&&navigator.canShare){
-      const file=new File([blob],safe,{type:'video/mp4'});
+    if(type&&!button.dataset.direct&&navigator.standalone&&navigator.share&&navigator.canShare){
+      const file=new File([blob],safe,{type});
       if(navigator.canShare({files:[file]})){
         offerSave(button,label,file);
         return;
@@ -5738,12 +5882,20 @@ async function downloadOriginal(e,button,mid,index){
     }
     delete button.dataset.direct;
     saveBlob(blob,safe);
-  }catch{if(valid())showSendError(ctl.signal.aborted?'Download timed out after 210 s · no file saved':failure)}
-  finally{button.disabled=false;if(prepared?.button!==button)button.textContent=button.dataset.unsupported||label;clearTimeout(timer);if(downloadJob===ctl)downloadJob=null}
+  }catch{
+    if(valid()){
+      if(play)movieNotice('Не удалось загрузить видео. Закройте и попробуйте ещё раз.');
+      else showSendError(ctl.signal.aborted?'Download timed out after 210 s · no file saved':failure);
+    }
+  }finally{
+    if(!play){button.disabled=false;if(prepared?.button!==button)button.textContent=label}
+    if(play&&movie?.ctl===ctl&&document.hidden)forgetMovie();
+    clearTimeout(timer);if(downloadJob===ctl)downloadJob=null;
+  }
 }
 $('log').addEventListener('click',e=>{
   const button=e.target.closest('.bound-file,.videoPlay');
-  if(button&&feature('files'))downloadOriginal(e,button,Number(button.dataset.mid),Number(button.dataset.index));
+  if(button&&feature('files'))downloadOriginal(e,button,Number(button.closest('.msg').dataset.row),Number(button.dataset.index));
 });
 function makePicker(){
   $('fileInput')?.remove();
@@ -5773,7 +5925,7 @@ $('attachBtn').onclick=()=>{
   if(!document.documentElement.classList.contains('ios'))$('input').blur();
   makePicker().click();
 };
-// Incoming previews use the same opaque grant as an explicit download.
+// Both directions use the same opaque grant as an explicit download.
 // No raw /file URL, path, token or original payload is placed in the album.
 const incomingCache=new Map(),visibleIncoming=new Set();
 let incomingJob=null,incomingTimer=0;
@@ -5813,15 +5965,16 @@ function cachedTile(peer,mid,f){
     v.url=URL.createObjectURL(v.blob);
   }
   incomingCache.delete(key);incomingCache.set(key,v);
-  return {idx:f.index,name:local?'':f.name,src:v.url,local,size:v.size};
+  return {idx:f.index,src:v.url,local,size:v.size,video:VIDEO_EXT.has(extOf(f.name)),grant:true};
 }
 function resetIncoming(forget=false){
   clearTimeout(incomingTimer);
   incomingJob?.abort();incomingJob=null;
   const retain=!forget&&keepPreviews();
   for(const row of incomingRoot.querySelectorAll('.incoming-files.with-album')){
+    for(const cover of row.querySelectorAll('.local-cover'))cover.remove();
     if(!retain){restoreFiles(row);continue}
-    for(const img of row.querySelectorAll('.album img')){
+    for(const img of row.querySelectorAll('.album .granted img')){
       img.alt='';img.removeAttribute('src');img.parentElement.disabled=true;
     }
   }
@@ -5834,15 +5987,18 @@ function resetIncoming(forget=false){
 window.addEventListener('gate-forget-previews',()=>resetIncoming(true));
 function resumeIncoming(){
   if(gateLocked()||pausedTab())return;
-  for(const row of incomingRoot.querySelectorAll('.incoming-files.with-album')){
+  for(const row of incomingRoot.querySelectorAll('.incoming-files')){
     const mid=Number(row.dataset.row);
-    const m=state.messages.find(x=>x.peer===state.selected&&x.dir==='in'&&x.id===mid);
-    if(m?.files)paintIncoming(row,m.files.slice(0,20));
+    const m=state.messages.find(x=>x.peer===state.selected&&x.id===mid);
+    if(m?.files)paintIncoming(row,grantedFiles(m));
   }
   queueIncoming();
 }
 function restoreFiles(row){
-  row.querySelector('.album')?.remove();row.classList.remove('with-album');
+  if(movie&&row.contains(movie.button))forgetMovie();
+  for(const tile of row.querySelectorAll('.album>.granted'))tile.remove();
+  row.querySelector('.album:empty')?.remove();
+  if(!row.querySelector('.album'))row.classList.remove('with-album','photo-time','caption-time');
   for(const el of row.querySelectorAll(':scope > .bound-file,:scope > .att'))el.hidden=false;
 }
 function queueIncoming(delay=100){
@@ -5850,33 +6006,47 @@ function queueIncoming(delay=100){
   incomingTimer=setTimeout(pumpIncoming,delay);
 }
 function paintIncoming(row,files){
-  const images=files.flatMap(f=>f?cachedTile(state.selected,Number(row.dataset.row),f)||[]:[]);
-  const old=row.querySelector('.album');
-  if(!images.length)return;
-  if(old)for(const image of images){
-    const img=old.querySelector('[data-index="'+image.idx+'"] img');
-    if(img&&!img.hasAttribute('src')&&!image.local){
-      img.alt=image.name;img.src=image.src;img.parentElement.disabled=false;
+  const peer=state.selected,mid=Number(row.dataset.row);
+  let grid=row.querySelector('.album'),changed=false;
+  // Fill the original slots. A file without a photo suffix can still
+  // have a valid raster, and an alleged photo can fail verification.
+  for(const f of files){
+    const image=cachedTile(peer,mid,f);
+    const video=VIDEO_EXT.has(extOf(f.name));
+    const wanted=image||video||(mediaHint(f)&&!incomingCache.has(previewKey(peer,mid,f)));
+    let tile=grid?.querySelector(':scope > .granted[data-index="'+f.index+'"]');
+    if(!!tile!==!!wanted){
+      if(!changed)syncReading();
+      changed=true;
+      if(tile){tile.remove();continue}
+      if(!grid){grid=document.createElement('div');grid.className='album';row.prepend(grid)}
+      const template=document.createElement('template');
+      template.innerHTML=album([image||{idx:f.index,video,grant:true}]);
+      tile=template.content.firstElementChild.firstElementChild;
+      grid.insertBefore(tile,[...grid.children].find(el=>+el.dataset.index>f.index)||null);
     }
-  }
-  if(old?.children.length===images.length)return;
-  syncReading();
-  // Keep the active tile connected when another index finishes loading.
-  if(!old)row.insertAdjacentHTML('afterbegin',album(images));
-  else{
-    const template=document.createElement('template');
-    template.innerHTML=album(images);
-    const tiles=template.content.firstElementChild;
-    for(const tile of [...tiles.children]){
-      const current=old.querySelector('[data-index="'+tile.dataset.index+'"]');
-      if(current)current.className=tile.className;
-      else old.insertBefore(tile,[...old.children].find(el=>+el.dataset.index>+tile.dataset.index)||null);
+    if(!tile)continue;
+    const img=tile.querySelector('img.photo');
+    if(image?.src&&!image.local&&!img.hasAttribute('src')){
+      img.src=image.src;
+      img.parentElement.disabled=false;
     }
+    if(video)img.parentElement.disabled=gateLocked()||pausedTab();
   }
-  row.classList.add('with-album');
+  if(!changed)return;
+  if(grid?.childElementCount){
+    const paired=[0,4,2][grid.childElementCount%3];
+    [...grid.children].forEach((tile,i)=>tile.classList.toggle('pair',i<paired));
+  }else grid?.remove();
+  row.classList.toggle('with-album',!!grid?.childElementCount);
+  let stamp=grid?.childElementCount&&row.classList.contains('out')&&!row.querySelector('.mtopic');
   for(const el of row.querySelectorAll(':scope > .bound-file,:scope > .att')){
-    el.hidden=images.some(im=>im.idx===Number(el.dataset.index));
+    el.hidden=!!grid?.querySelector(':scope > .granted[data-index="'+el.dataset.index+'"]');
+    if(!el.hidden)stamp=false;
   }
+  const caption=!!row.querySelector('.mtext:not(:empty)');
+  row.classList.toggle('caption-time',!!stamp&&caption);
+  row.classList.toggle('photo-time',!!stamp&&!caption);
   preserveReading();
 }
 function trimIncoming(reserve=0){
@@ -5886,7 +6056,7 @@ function trimIncoming(reserve=0){
     if(bytes+reserve<=40*1024*1024&&incomingCache.size<100)break;
     if(v.url&&$('viewerPhoto')?.getAttribute('src')===v.url)continue;
     const row=v.peer===state.selected&&incomingRoot.querySelector('.incoming-files[data-row="'+v.mid+'"]');
-    if(row&&visibleIncoming.has(row))continue;
+    if(row&&(visibleIncoming.has(row)||movie&&row.contains(movie.button)))continue;
     if(v.blob){
       if(v.url)URL.revokeObjectURL(v.url);
       bytes-=v.bytes;
@@ -5903,12 +6073,11 @@ function pumpIncoming(){
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
     const mid=Number(row.dataset.row);
-    const m=state.messages.find(x=>x.peer===peer&&x.id===mid&&x.dir==='in');
+    const m=state.messages.find(x=>x.peer===peer&&x.id===mid);
     if(!Number.isSafeInteger(mid)||!Array.isArray(m?.files))continue;
-    const files=m.files.slice(0,20).filter(f=>Number.isInteger(f?.index)&&f.index>=0&&f.index<20&&
-      typeof f.name==='string'&&/^[a-f0-9]{64}$/.test(f.token));
+    const files=grantedFiles(m);
     paintIncoming(row,files);
-    const f=files.find(x=>extOf(x.name)!=='mp4'&&!incomingCache.has(previewKey(peer,mid,x)));
+    const f=files.find(x=>!incomingCache.has(previewKey(peer,mid,x)));
     if(f){fetchIncoming(peer,epoch,family,mid,f);return}
   }
 }
@@ -5958,10 +6127,19 @@ function album(images,size){
   if(!images.length)return '';
   // Leading pairs leave complete rows of three, with no orphan tile.
   const paired=[0,4,2][images.length%3];
-  return '<div class="album">'+images.map(({idx,name,src,local,size:ratio=size},i)=>
-    '<button type="button" class="open-photo'+(i<paired?' pair':'')+'" data-index="'+idx+'"'+(local?' disabled':'')+'>'+
-    '<img class="photo" '+(ratio?'style="aspect-ratio:'+ratio.w+'/'+ratio.h+'" ':'')+(local||localOnly()?'':'src="'+esc(src)+'" ')+'alt="'+esc(name)+'" referrerpolicy="no-referrer" loading="lazy"></button>'
-  ).join('')+'</div>';
+  return '<div class="album">'+images.map(({idx,name,src,local,size:ratio=size,video,grant},i)=>{
+    const pair=(i<paired?' pair':'')+(grant?' granted':'');
+    const index=' data-index="'+idx+'"';
+    const img='<img class="photo" '+(ratio?'style="aspect-ratio:'+ratio.w+'/'+ratio.h+'" ':'')+
+      (!src||local||localOnly()?'':'src="'+esc(src)+'" ')+'alt="'+esc(name||'')+'" referrerpolicy="no-referrer" loading="lazy">';
+    if(video)return '<span class="movieSlot'+pair+'"'+index+'>'+
+      '<button type="button" class="videoPlay"'+index+(local?' disabled':'')+' aria-label="Play video '+(idx+1)+'">'+img+
+      SVG_('<path fill="currentColor" d="M6 4l14 8-14 8z"/>')+'</button>'+
+      '<button type="button" class="movieExpand" hidden aria-label="Enlarge video">'+
+      SVG_('<path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>')+'</button></span>';
+    return '<button type="button" class="open-photo'+pair+'"'+index+
+      (local||!src?' disabled':'')+' aria-label="Open photo '+(idx+1)+'">'+img+'</button>';
+  }).join('')+'</div>';
 }
 $('log').addEventListener('error',e=>{
   const img=e.target;
@@ -5971,22 +6149,23 @@ $('log').addEventListener('error',e=>{
   if(!row||!row.isConnected)return;
   for(const v of incomingCache.values())if(v.url===img.src){
     URL.revokeObjectURL(v.url);delete v.url;delete v.blob;delete v.bytes;
-    restoreFiles(row);queueIncoming();break;
+    img.removeAttribute('src');queueIncoming();break;
   }
 },true);
 $('log').addEventListener('click',e=>{
   const el=e.target.closest('.open-photo');
   if(!el||!el.isConnected)return;
   const img=el.querySelector('.photo');
-  if(gateLocked()||document.hidden)return;
+  if(gateLocked()||document.hidden||!img.src||el.disabled)return;
   // The lazy thumbnail may still be loading on the first tap.
+  endMobileEditing();
   $('viewerPhoto').alt='Loading photo…';
   $('viewerPhoto').src=img.src;
   $('downloadPhoto').hidden=true;
   $('downloadPhoto').onclick=null;
   $('savePhoto').hidden=true;
   $('savePhoto').removeAttribute('href');
-  const row=el.closest('.incoming-files');
+  const row=el.classList.contains('granted')&&el.closest('.incoming-files');
   if(row){
     const button=$('downloadPhoto'),mid=Number(row.dataset.row),index=Number(el.dataset.index);
     button.hidden=false;
@@ -7135,6 +7314,7 @@ $('log').addEventListener('scroll', () => {
   }
 });
 $('input').addEventListener('input', () => {
+  cancelWait('черновик изменён');
   autosize(); updateSendState();
   if(gateLocked())return;
   pinTypedAlias();showCommands();

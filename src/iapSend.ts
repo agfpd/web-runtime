@@ -16,16 +16,9 @@ import { BIN_NAME, RUNTIME } from './constants.ts'
 // stuck CLI child. The browser POST waits synchronously on this verdict.
 const IAP_SEND_TIMEOUT_MS = Number(process.env.WEB_RUNTIME_IAP_SEND_TIMEOUT_MS ?? '') || 60_000
 
-// Modality frame appended to every console-originated message so a naive agent routes
-// its reply back INTO the console: replies without runtime="web" anchor on the
-// recipient's default_runtime (usually telegram) and never reach the browser. Cheap to
-// remove: one env (WEB_RUNTIME_FRAME=0), one const, one call site. The daemon ALSO
-// stamps from-runtime=web on the envelope; the text frame is the belt-and-suspenders
-// that survives an agent ignoring the runtime attribute.
-const FRAME_ENABLED = process.env.WEB_RUNTIME_FRAME !== '0'
-
+// Routing is carried by the envelope. The legacy text hint is opt-in.
 export function frameConsoleInbound(text: string, owner: string): string {
-  if (!FRAME_ENABLED) return text
+  if (process.env.WEB_RUNTIME_FRAME !== '1') return text
   return `${text}\n\n[web console — the owner writes from the browser fleet console; a reply reaches it only via send_to_peer("${owner}", runtime="web")]`
 }
 

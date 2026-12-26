@@ -10,8 +10,8 @@ browser console as one more runtime of the same identity — runtime id `web`.
 serves a single loopback HTTP surface:
 
 1. **Chat.**
-   - *Inbound (owner → fleet):* the browser POSTs a message; the console appends a
-     short modality frame and shells out `iapeer send <peer>` FROM the owner's web
+   - *Inbound (owner → fleet):* the browser POSTs a message; the console passes it
+     unchanged by default to `iapeer send <peer>` FROM the owner's web
      identity (`PEER_RUNTIME=web`) — the recipient sees `from-runtime=web` and knows
      to reply with `send_to_peer(<owner>, runtime="web")`.
    - *Outbound (fleet → owner):* the daemon delivers envelopes addressed to the

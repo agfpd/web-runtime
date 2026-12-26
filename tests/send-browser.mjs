@@ -17,7 +17,7 @@ function mock(){
   const ok=body=>new Response(JSON.stringify(body))
   const rows=JSON.parse(sessionStorage.getItem('fixture')||'[]')
   switch(url.pathname){
-   case '/api/meta':return ok({owner:'demo',sessionFamily:sessionStorage.getItem('family')||'a'.repeat(32)})
+   case '/api/meta':return ok({owner:'demo',accessProfile:'console-v1'})
    case '/api/fleet/snapshot':return ok({peers:['blue','green'].map(personality=>({personality,intelligence:'artificial',runtimes:[]}))})
    case '/api/turns':return ok({turns:[],hasOlder:false})
    case '/api/messages':return ok({hasOlder:false,messages:rows.filter(x=>!peer||x.peer===peer)})
@@ -46,7 +46,7 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
   p.setDefaultTimeout(3500)
   await p.addInitScript(mock)
   await p.route('**/*',r=>r.request().url()==='https://chat.invalid/'?r.fulfill({contentType:'text/html',body:html}):r.abort())
-  const peer=async id=>{await p.locator('[data-peer='+id+']').click();await p.waitForFunction(()=>!!state.historyLoaded[state.selected])}
+  const peer=async id=>{await p.locator('#peers [data-peer='+id+']').click();await p.waitForFunction(()=>!!state.historyLoaded[state.selected])}
   const input=p.locator('#input'), pend=p.locator('.msg.pending')
   const send=async text=>{await input.fill(text);await p.click('#sendBtn')}
   await p.goto('https://chat.invalid/')

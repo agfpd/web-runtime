@@ -36,7 +36,7 @@ export function rasterHeader(b:Buffer){
 
 // Even a freshly encoded image can carry EXIF or a source colour profile.
 // Admit only the pixel stream, palette and transparency from the encoder.
-function pixels(b:Buffer){
+export function pixels(b:Buffer){
   if(!b.subarray(0,8).equals(signature))return
   const chunks:Buffer[]=[signature]
   let data=false

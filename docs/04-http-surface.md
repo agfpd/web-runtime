@@ -14,6 +14,7 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/send` | POST | JSON `{ peer, message, topic? }` **or** multipart (`peer`, `message`, `topic?`, `files`×N) → deliver from the owner's web identity; slash commands intercepted (below) |
 | `/api/photo-part`, `/api/photo-check`, `/api/photo-cancel` | POST | Temporary photo bytes, readiness or discard; no message, history, inbox or peer delivery |
 | `/api/file/<msgId>/<idx>` | GET | download a RECORDED attachment; `?download=1` forces attachment disposition |
+| `/api/owner-file/<peer>/<msgId>/<idx>/<token>` | GET | single verified original or `?preview=1` for a PNG preview only |
 | `/api/peer/<p>/commands` | GET | composer menu: `{ control:[{name,hint}], aliases:[{name,preview}], activity }` |
 | `/api/peer/<p>/command` | POST | `{ command }` → daemon control verb via Fleet API |
 | `/api/activity?peer=<p>` | GET | SSE: live turn events for one peer (replays the current turn on connect) |
@@ -94,6 +95,25 @@ design: full bodies are owner-only behind the tunnel gate. The `/activity off` t
 disables a peer's stream. Live runtime resolution: `iapeer live-runtime` verb
 (TTL-cached) with a pane-mtime fallback.
 
+Codex activity, history windows, previews, action replay and quota use the
+root CLI rollout, never a helper with the same cwd and session ID. Explicit
+non-CLI sources are excluded. Legacy roots without source tags are supported.
+Discovery uses the initial cwd and file modification time (resume can append
+to an old session). If several recent roots compete and a supervisor PID
+record exists, activity waits for a unique open root in its sole child,
+checking process start tokens before and after asynchronous descriptor lookup.
+Without a supervisor record, initial discovery still uses the newest eligible
+root; unrelated CLI instances with identical cwd are not distinguishable by
+metadata alone. An observed open turn stays on its reader. Native task
+boundaries reset context and pending calls even within one poll.
+
+Parent-owned helper start and completion markers appear as short timeline
+comments. Completion may include counts of action types, only for a uniquely
+matched helper file, matching parent, session, root turn and completed child
+turn. This optional enrichment is bounded to one discovery pass, 16 files and
+4 MiB per displayed batch. It projects no child content, identifiers, tool
+detail capabilities or tokens. Existing durable history is not rewritten.
+
 Direct native shell calls to `iapeer self-fresh` are session maintenance, not
 activity steps. The console hides the call and its paired result before SSE and
 turn storage. It matches the structured command of the native shell tool, not
@@ -142,10 +162,15 @@ infer the type from old trailing markers or rewrite already persisted turns.
 
 ## Attachments
 
-The current client re-encodes JPEG and PNG pixels locally (up to 16 MP)
-before staging. Unsupported images block the draft until removed. A new
-click or Enter is required after all parts are acknowledged; no deferred send.
+The client re-encodes JPEG and PNG pixels locally (up to 16 MP) before staging;
+unsupported images block the draft until removed. Videos are staged as originals.
+Draft previews use local pixels only; decoding failure does not transcode a video.
 Documents stay local until submission. Text edits do not upload another photo.
+Send during staging arms **one** submission of the visible draft for the same
+recipient, selection, family, text and files. This wait is in memory, cancellable,
+and cannot dispatch from a hidden page. Editing, changing chats, interrupted
+access, upload failure or the 30-minute deadline disarms it. Retrying an upload
+does not repeat a send. An uncertain commit requires receipt reconciliation.
 
 The direct server and Gate each implement staging independently. A 512 KiB
 part carries an offset, total length, SHA-256, random photo UUID, peer and
@@ -157,7 +182,7 @@ checks expiry on access and sweeps every 15 s. Removal cancels best-effort;
 expiry covers a closed or offline client. A restart loses temporary bytes.
 
 After explicit send, ordered multipart files can contain single-use
-`.stage-<uuid>.jpg` or `.png` markers (one ASCII `1`). Direct uses `stagePeer`
+`.stage-<uuid>.jpg`, `.png` or `.video-<name>` markers (one ASCII `1`). Direct uses `stagePeer`
 instead of `peer` and a tab scope header; Gate resolves references before
 forwarding normal multipart. Old servers must not deliver a placeholder.
 A missing reference (410) restores the draft, never resubmits the message.
@@ -165,12 +190,32 @@ Old direct browser tabs cannot distinguish a cleaned image from a chosen
 original: reject image batches with an editable receipt, not a silent conversion.
 Use a fresh tab, preserving unsent drafts first.
 
+For messages with `files`, each index has a separate opaque, process-local
+grant bound to its owner, peer, recorded message and verified content. Both
+directions use the same grant for an explicitly requested original and for
+visible thumbnails. Web requires the matching `X-Iapeer-Peer` (set by Gate
+on the authenticated path); range requests are not accepted. A preview is
+always a new PNG (`X-Photo-Preview: png`, octet-stream, attachment, no-store)
+or an error, **never** a fallback to the original. The previous Gate `photos`
+projection is still supported. Only one preview and two total file reads
+can be in progress. Playback loads only the tapped video; seeking uses
+the local Blob. Hiding the viewer does not authorize any new file fetch.
+
+In addition to JPEG/PNG on macOS, a local FFmpeg 8+ can extract one oriented
+video frame (up to 640 px) for MP4/M4V/MOV or WebM. The input must match both
+signature and extension. The decoder receives a seekable anonymous copy of
+the hash-checked snapshot, not a filename, URL or inherited credentials.
+Only fd input, a fixed demuxer and selected codecs are enabled; external tracks
+are not enabled. Decoding has a 6.5 s deadline, a 16 Mi-pixel input limit,
+and a 2 MiB output limit. Only pixel chunks survive. Unsupported formats,
+missing decoder or timeouts leave the original available on demand.
+
 - **Browser → peer**: multipart `files` are persisted into
   `<IAPEER_ROOT>/runtimes/web/inbox/YYYY-MM/` (0600, sanitized basename) and delivered
   as `iapeer send --attachment <abs>` (≤ 20 files, per-file cap
   `WEB_RUNTIME_MAX_UPLOAD_MB`, default 50 MB).
 - **Peer → browser**: envelope `<attachments>` paths are recorded on the message;
-  the client renders/downloads them via `/api/file/<msgId>/<idx>`.
+  direct clients also support legacy `/api/file/<msgId>/<idx>` attachments.
 - **Allowlist invariant**: `/api/file` serves ONLY paths recorded inside console
   messages — there is deliberately no free-form path parameter; the console must never
   become an arbitrary file-read oracle. Inline `content-type` is limited to a media
@@ -416,7 +461,7 @@ Windows are the last measurement of the current supervised session, not a
 query to a provider or proof of the current billing account. The server
 checks Fleet live status, supervisor PID and start token, a unique child,
 working directory and sample time since process start. Codex requires one
-open rollout under `CODEX_HOME/sessions` (default `~/.codex/sessions`) via
+open root rollout under `CODEX_HOME/sessions` (default `~/.codex/sessions`) via
 macOS lsof, matching session metadata and a Codex token-count event.
 Claude requires `CLAUDE_CONFIG_DIR/sessions/<pid>.json` (default `~/.claude`)
 and the matching optional statusline-injector `state-<session_id>.json`

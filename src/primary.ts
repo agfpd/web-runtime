@@ -1,6 +1,7 @@
 import {actionInput,actionResult,nativeFields,type ActionFields} from './actionFields.ts'
 import {fields,restricted} from './visibility.ts'
-import {sessionMeta} from './sessionHead.ts'
+import {codexRoot,codexSessions,sessionMeta} from './sessionHead.ts'
+import {CodexScope} from './codexScope.ts'
 // On-demand replay only. No client-supplied locator, no network, no raw row
 // leaves this module. Match immutable row commitments, not "latest session".
 import {constants} from 'node:fs'
@@ -142,7 +143,7 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
   if(oc){
     if(!journal)return unavailable('missing')
     for(let i=4;i>=0;i--)files.push(journal+(i?'.'+i:''))
-  }else if(codex)await walk(join(home,'.codex','sessions'),3)
+  }else if(codex)await walk(codexSessions(env),3)
   else await walk(join(home,'.claude','projects',claudeProjectDirName(cwd)),0)
   const reducer=newOpencodeReducer()
   const calls:Call[]=[], byId=new Map<string,Call>()
@@ -168,8 +169,8 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
       let sid=basename(path,'.jsonl')
       if(codex){
         const meta=await sessionMeta(fd,st.size)
-        if(meta.type!=='session_meta'||meta.payload?.cwd!==cwd)continue
-        sid=meta.payload.id
+        if(meta.type!=='session_meta'||meta.payload?.cwd!==cwd||!codexRoot(meta.payload))continue
+        sid=meta.payload.id??meta.payload.session_id
         if(typeof sid!=='string'||!sid||!path.endsWith(sid+'.jsonl'))throw 'incomplete'
         if(sessions.has(sid))return unavailable('ambiguous')
         sessions.add(sid)
@@ -187,7 +188,8 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
       const first=calls.length
       budget-=st.size;guard()
       let turn:string|undefined
-      const parse=nativeParser(runtime,undefined,undefined,sid)
+      const scope=codex?new CodexScope(sid):undefined
+      const parse=nativeParser(runtime,undefined,undefined,sid,scope)
       for await(const lines of batches(fd,st.size,guard))for(const line of lines){
         if(!line)continue
         if(++parsed%200===0){await new Promise<void>(r=>setImmediate(r));guard()}
@@ -196,16 +198,17 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
         if(oc){
           if(o.identity!=='opencode-'+peer)throw 'incomplete'
           sid=JSON.stringify([o.launchID,o.sessionID])
-        }else if(codex){
-          if(p?.thread_id&&p.thread_id!==sid)continue
-          if(o.type==='event_msg'&&p?.type==='task_started')turn=p.turn_id
-        }else if(o.sessionId!==sid||o.cwd&&o.cwd!==cwd)continue
+        }else if(!codex&&(o.sessionId!==sid||o.cwd&&o.cwd!==cwd))continue
         // Only reparse a matched row, preserving numeric tokens outside
         // IEEE-754 precision in nested arguments and structured results.
         const exact=()=>JSON.parse(line,(_key,value,ctx?:{source:string})=>
           typeof value==='number'&&ctx&&JSON.stringify(value)!==ctx.source
             ? (JSON as any).rawJSON(ctx.source):value)
         const raw=parse?parse(o):reducer.visible(o) as ReturnType<NonNullable<ReturnType<typeof nativeParser>>>
+        if(scope){
+          if(!scope.accepted)continue
+          turn=scope.turn
+        }
         if(owner&&codex&&o.type==='event_msg'&&p?.type==='item_completed'&&
           (['CommandExecution','McpToolCall'].includes(p.item?.type)||externalItem(p.item))&&p.thread_id===sid&&turn&&p.turn_id===turn){
           const direct=byId.get(JSON.stringify([sid,p.item.id]))

@@ -41,7 +41,10 @@ test('incoming preview is a narrower use of an existing per-index download grant
     expect(tokensIn[0]).not.toEqual(tokensIn[2])
     for(const r of [await get(2,tokensIn[0]),await get(0,undefined,'?preview=1','other'),
       await get(0,undefined,'?preview=1&preview=1'),await get(1),await get(3),
-      await get(0,tokens(out)[0],'?preview=1','echo',13)])expect(r.status).toBe(404)
+      await get(0,tokensIn[0],'?preview=1','echo',13)])expect(r.status).toBe(404)
+    const sent=await get(0,tokens(out)[0],'?preview=1','echo',13)
+    expect(sent.status).toBe(process.platform==='darwin'?200:404)
+    if(sent.ok)expect(sent.headers.get('X-Photo-Preview')).toBe('png')
     const pending=get(0)
     expect((await get(2)).status).toBe(429)
     expect(await (await get(1,undefined,'')).text()).toContain('<svg')

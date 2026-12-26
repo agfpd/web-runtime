@@ -13,14 +13,15 @@ browser one more runtime of the owner's single identity:
   envelope and is pushed live into the open browser page (SSE). Both directions carry
   attachments: uploads (button / drag&drop / paste) travel as `iapeer send
   --attachment`; downloads use allowlisted endpoints. History is durable (JSONL,
-  survives restarts). For visible incoming messages, a verified owner-file handle
+  survives restarts). For visible messages in either direction, a verified owner-file handle
   can also return a PNG preview (`?preview=1`), never an original as fallback.
   On macOS this uses local ImageIO via a fixed, non-interactive osascript program
   with bytes on stdin. Single-frame JPEG/PNG only, up to 16 MiB and 32 MP input;
-  preview edge up to 2048 px with a shared 5 MP target per message. Other systems,
-  missing decoder, unsupported media and preview failures retain file downloads.
-  Open the image to download its original. Direct audio/video controls remain
-  available where supported.
+  preview edge up to 2048 px with a shared 5 MP target per message. Video posters
+  (MP4, MOV, M4V, WebM up to 50 MiB) use a local FFmpeg 8+ process to extract one
+  oriented frame up to 640 px from a verified, anonymous snapshot. Missing
+  decoders and unsupported media retain file downloads. Open an album tile
+  to view a photo or fetch and play that video, or save its original.
 - **Slash commands.** `/new` `/compact` `/stop` (+ `/wake`, `/refresh`) go to the
   daemon's Fleet control endpoint — never as chat text; `/activity on|off|status` is a
   console-level per-peer toggle; the peer's own `/alias_*` expansions work exactly as
@@ -57,7 +58,8 @@ The foundation hosts `web-runtime run` as the always-on session `web-<owner>`.
 | Console port | `--port` flag > `WEB_RUNTIME_PORT` env > `interfaces.web.port` | `8787` |
 | Daemon discovery | `<IAPEER_ROOT>/state/iapeer/router.json` (fleet marker) | — |
 | `iapeer` binary | `WEB_RUNTIME_IAP_BIN` > `IAP_BIN` | `iapeer` on PATH |
-| Modality frame | `WEB_RUNTIME_FRAME=0` disables | enabled |
+| Legacy reply hint | `WEB_RUNTIME_FRAME=1` appends to the message | disabled |
+| Video posters | `WEB_RUNTIME_FFMPEG` absolute executable path or `0` to disable | local FFmpeg if available |
 | Upload cap (per file) | `WEB_RUNTIME_MAX_UPLOAD_MB` | 50 MB (≤ 20 files/message) |
 
 Set the port persistently with `web-runtime interface --port <n>` (writes

@@ -22,7 +22,7 @@ export function discover(peers:string[],env:NodeJS.ProcessEnv):Promise<Starts>{
     const timer=setTimeout(()=>finish(new Map()),1800)
     worker.onerror=()=>finish(new Map())
     worker.onmessage=e=>finish(e.data)
-    worker.postMessage({env:{HOME:env.HOME,IAPEER_ROOT:env.IAPEER_ROOT},peers:peers.map(p=>[p,opencodeJournalPath(p)])})
+    worker.postMessage({env:{HOME:env.HOME,IAPEER_ROOT:env.IAPEER_ROOT,CODEX_HOME:env.CODEX_HOME},peers:peers.map(p=>[p,opencodeJournalPath(p)])})
   })
 }
 export function previewService(env:NodeJS.ProcessEnv,store?:HistoryStore,lookup?:(peer:string,count:number,env:NodeJS.ProcessEnv)=>number[]){

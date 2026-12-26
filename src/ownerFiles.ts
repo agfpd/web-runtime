@@ -7,6 +7,7 @@ import { resolveIapeerRoot } from './manifest.ts'
 import { inboxDir, sanitizeFilename } from './uploads.ts'
 import type { ConsoleMessage } from './server.ts'
 import { rasterHeader, rasterPreview } from './rasterPreview.ts'
+import { movieDecoder, movieFormat, moviePreview } from './moviePreview.ts'
 
 const sha = /^[a-f0-9]{64}$/
 const max = 50 * 1024 * 1024
@@ -57,7 +58,7 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
     if (!match || req.method!=='GET' || (url.search&&!preview) || req.headers.has('range') ||
         match[1]!==req.headers.get('x-iapeer-peer') || !Number.isSafeInteger(Number(match[2]))) return miss()
     const m=lookup(Number(match[2]))
-    if (!m || m.peer!==match[1] || m.id!==Number(match[2]) || (preview&&m.dir!=='in')) return miss()
+    if (!m || m.peer!==match[1] || m.id!==Number(match[2])) return miss()
     const file=resolve(m,Number(match[3]))
     if (!file || file.handle.token!==match[4]) return miss()
     if (active>=2 || (preview&&previewing)) return new Response(null,{status:429,headers:{'cache-control':'no-store'}})
@@ -70,10 +71,16 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
         const stat=await fh.stat()
         if(!stat.isFile() || stat.nlink!==1 || stat.size>max || stat.size<=0)return miss()
         // Only return the immutable verified snapshot, never reopen by path.
+        let movie:{format:'mov'|'matroska',bin:string}|undefined
         if(preview){
-          if(stat.size>16*1024*1024)return miss()
-          const prefix=Buffer.alloc(8)
-          if((await fh.read(prefix,0,8,0)).bytesRead!==8||!rasterHeader(prefix))return miss()
+          const prefix=Buffer.alloc(12)
+          if((await fh.read(prefix,0,12,0)).bytesRead!==12)return miss()
+          const format=movieFormat(file.handle.name,prefix)
+          if(format){
+            const bin=movieDecoder(env)
+            if(!bin)return miss()
+            movie={format,bin}
+          }else if(stat.size>16*1024*1024||!rasterHeader(prefix))return miss()
           if(req.signal.aborted)return miss()
         }
         const bytes=new Uint8Array(stat.size)
@@ -86,7 +93,10 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
         }
         if(createHash('sha256').update(bytes).digest('hex')!==file.hash || lookup(m.id)!==m)return miss()
         if(preview){
-          const image=await rasterPreview(Buffer.from(bytes.buffer),req.signal,m.attachments!.length)
+          const count=m.attachments!.length
+          const image=movie
+            ?await moviePreview(movie.bin,movie.format,Buffer.from(bytes.buffer),req.signal,count)
+            :await rasterPreview(Buffer.from(bytes.buffer),req.signal,count)
           if(!image||req.signal.aborted||lookup(m.id)!==m)return miss()
           return new Response(new Uint8Array(image),{headers:{
             'content-length':String(image.length),'content-type':'application/octet-stream','cache-control':'private, no-store',

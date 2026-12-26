@@ -29,7 +29,8 @@ foundation.
 | `WEB_RUNTIME_PORT` | console port (see order above) | `8787` |
 | `WEB_RUNTIME_IAP_BIN` / `IAP_BIN` | the `iapeer` binary used for chat delivery | `iapeer` |
 | `WEB_RUNTIME_IAP_SEND_TIMEOUT_MS` | delivery timeout for one send | `60000` |
-| `WEB_RUNTIME_FRAME` | `0` disables the modality frame on console messages | enabled |
+| `WEB_RUNTIME_FRAME` | `1` appends the legacy reply hint; omitted or `0` sends no hint, including after upgrades | disabled |
+| `WEB_RUNTIME_FFMPEG` | Absolute path to a trusted FFmpeg 8+ binary for video posters; `0` disables. No PATH lookup. | first installed in /opt/homebrew/bin, /usr/local/bin, /usr/bin |
 | `WEB_RUNTIME_MAX_UPLOAD_MB` | per-file upload cap (≤20 files/message) | `50` |
 | `WEB_RUNTIME_ACTIVITY_POLL_MS` | transcript tail cadence per watched peer | `500` |
 | `WEB_RUNTIME_ACTIVITY_SCAN_MS` | panel summary scan cadence (all peers, stat-only) | `2000` |

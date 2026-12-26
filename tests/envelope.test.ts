@@ -1,5 +1,23 @@
 import { describe, expect, test } from 'bun:test'
 import { extractIapEnvelopes, parseIapEnvelope } from '../src/envelope.ts'
+import { frameConsoleInbound, iapEnv } from '../src/iapSend.ts'
+
+test('web origin is in the sender identity; legacy body hint only on explicit opt-in',()=>{
+  const old=process.env.WEB_RUNTIME_FRAME
+  const text='Текст\n[сохраняется]'
+  try{
+    delete process.env.WEB_RUNTIME_FRAME
+    expect(frameConsoleInbound(text,'demo')).toBe(text)
+    expect(iapEnv('demo')).toMatchObject({PEER_PERSONALITY:'demo',PEER_IDENTITY:'web-demo',PEER_RUNTIME:'web'})
+    process.env.WEB_RUNTIME_FRAME='0'
+    expect(frameConsoleInbound(text,'demo')).toBe(text)
+    process.env.WEB_RUNTIME_FRAME='1'
+    expect(frameConsoleInbound(text,'demo')).toContain(text+'\n\n[web console')
+  }finally{
+    if(old===undefined)delete process.env.WEB_RUNTIME_FRAME
+    else process.env.WEB_RUNTIME_FRAME=old
+  }
+})
 
 const wire = (body: string, extra = '') =>
   `<iap from-personality="boris" from-runtime="claude" from-intelligence="artificial"${extra}>` +

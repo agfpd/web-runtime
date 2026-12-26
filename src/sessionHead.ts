@@ -2,15 +2,34 @@
 // multi-GB transcript. Cache identity, not prompts or whole metadata objects.
 import {closeSync,openSync,readSync,statSync} from 'node:fs'
 import type {FileHandle} from 'node:fs/promises'
+import {homedir} from 'node:os'
+import {join,basename} from 'node:path'
 
 const MAX=1024*1024
-const cache=new Map<string,{stamp:string,cwd?:string}>()
-export function sessionCwd(path:string):string|undefined {
+export const codexSessions=(env:NodeJS.ProcessEnv)=>join(env.CODEX_HOME||join(env.HOME||homedir(),'.codex'),'sessions')
+
+// A spawned thread shares both its cwd AND its session_id with the TUI.
+// "id" is the native thread; only a root belongs to this console. Older
+// CLI journals lack source/lineage tags. Never reinterpret an explicit
+// non-TUI source (including a new object-shaped source) as a legacy one.
+export function codexRoot(p:any){
+  return !!p&&typeof p==='object'&&
+    (p.source==null||p.source==='cli')&&(p.thread_source==null||p.thread_source==='user')&&
+    p.parent_thread_id==null&&(p.agent_path==null||p.agent_path==='/root')&&
+    (p.id==null||p.session_id==null||p.id===p.session_id)
+}
+export function rolloutId(path:string){
+  return basename(path,'.jsonl').match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i)?.[0]
+}
+
+type Head={cwd?:string,id?:string,started?:number,root:boolean}
+const cache=new Map<string,{stamp:string,head?:Head}>()
+export function sessionHead(path:string):Head|undefined {
   const st=statSync(path)
   if(!st.isFile())return
   const stamp=[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs].join(':')
   const hit=cache.get(path)
-  if(hit?.stamp===stamp)return hit.cwd
+  if(hit?.stamp===stamp)return hit.head
   const fd=openSync(path,'r')
   try{
     const buf=Buffer.allocUnsafe(Math.min(MAX,st.size))
@@ -23,11 +42,21 @@ export function sessionCwd(path:string):string|undefined {
       n+=count
     }
     const meta=JSON.parse(buf.toString('utf8',0,n))
-    const cwd=meta?.payload?.cwd??meta?.cwd
+    const p=meta?.payload,id=p?.id??p?.session_id,fileId=rolloutId(path)
+    const head=meta?.type==='session_meta'?{
+      cwd:typeof p?.cwd==='string'?p.cwd:undefined,id:typeof id==='string'?id:undefined,
+      started:Date.parse(meta.timestamp??p?.timestamp),
+      root:codexRoot(p)&&(!fileId||!id||fileId===id)
+    }:undefined
     if(cache.size>=4096)cache.delete(cache.keys().next().value!)
-    cache.set(path,{stamp,cwd:typeof cwd==='string'?cwd:undefined})
-    return cache.get(path)?.cwd
+    cache.set(path,{stamp,head})
+    return head
   }finally{closeSync(fd)}
+}
+
+export function sessionCwd(path:string){
+  const head=sessionHead(path)
+  return head?.root?head.cwd:undefined
 }
 
 export async function sessionMeta(fd:FileHandle,size:number){

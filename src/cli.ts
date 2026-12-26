@@ -12,7 +12,7 @@
 //     and pushes it to the connected browser clients over SSE (+ a bounded in-memory
 //     history ring for page loads).
 //   • INBOUND (owner → fleet): the browser POSTs to the loopback HTTP API; the
-//     console frames the message (modality frame) and delivers it to the target peer
+//     console delivers the message to the target peer
 //     through the daemon (`iapeer send`) FROM the owner's identity
 //     (PEER_RUNTIME=web) — so recipients see from-runtime=web.
 //

@@ -56,8 +56,8 @@ for the strict verification flags.
   web identity (`from-runtime=web`).
 - A peer's reply addressed with `send_to_peer(<owner>, runtime="web")` appears in the
   open page live. Replies without `runtime="web"` go to the owner's default runtime
-  (usually telegram) — the appended modality frame tells peers how to reach the
-  console.
+  (usually telegram). The web origin is in the envelope, not appended to your text.
+  Set `WEB_RUNTIME_FRAME=1` only to restore the legacy reply hint.
 
 ## Dev loop (from a source tree)
 
