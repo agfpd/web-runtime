@@ -197,6 +197,9 @@ export interface StoredToolStep {
  *  выглядел пустым блоком: работа была, а что сказано — нигде. */
 export interface StoredComment {
   kind: 'text'
+  /** Explicit native role, not inferred from text, position or lack of tools.
+   * Older ledgers and providers can legitimately have no role. */
+  phase?: 'commentary' | 'final_answer' | 'helper'
   /** Истинное время реплики — см. StoredToolStep.at. */
   at?: number
   text: string

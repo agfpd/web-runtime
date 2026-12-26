@@ -1,6 +1,7 @@
 import {externalType} from './external.ts'
 import {identifier} from './mcp.ts'
 import {directMcp} from './mcp.ts'
+import {candidate,type Confirmation} from './answer.ts'
 // OpenCode source for the activity engine — CONSUMER of the core-owned
 // observability ABI (iapeer docs/20-opencode.md, «Observability ABI»):
 //
@@ -128,6 +129,7 @@ export type OpencodeRawEvent =
   | { kind: 'tool-result'; at?: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; at?: number; chars?: number }
   | { kind: 'text'; at?: number; text: string; textTruncated?: boolean }
+  | Confirmation
   | { kind: 'tokens'; at?: number; tokens: number }
   | { kind: 'inbound-step'; at?: number; boundary?: boolean; [k: string]: unknown }
   /** Turn boundary without an IAP envelope (owner typed into the attached TUI). */
@@ -191,6 +193,7 @@ export class OpencodeReducer {
   private openMessages = new Set<string>()
   private openTools = new Set<string>()
   private lastTokens = 0
+  private speech?: {id:string; session:string; digest:string}
   /** Assistant messages that are a context compaction (native summary), not a reply. */
   private compactions = new Set<string>()
   private compactShown = false
@@ -212,6 +215,7 @@ export class OpencodeReducer {
   /** A process death leaves incomplete native records forever: forget them so the
    *  stale snapshot cannot hold a turn open. */
   private closeAllOpen(): void {
+    this.speech=undefined
     this.openMessages.clear()
     this.openTools.clear()
   }
@@ -300,8 +304,15 @@ export class OpencodeReducer {
     }
     if (info.role === 'assistant') {
       if (info.summary === true || info.mode === 'compaction' || info.agent === 'compaction') this.compactions.add(info.id)
-      if (info.time && typeof info.time.completed === 'number') this.openMessages.delete(info.id)
-      else this.openMessages.add(info.id)
+      if (info.time && typeof info.time.completed === 'number') {
+        this.openMessages.delete(info.id)
+        const speech=this.speech
+        if(speech&&speech.id===info.id&&speech.session===this.sessionID){
+          this.speech=undefined
+          if(info.finish==='stop'&&!info.error&&!this.compactions.has(info.id))
+            out.push({kind:'confirm-final',at,digest:speech.digest})
+        }
+      } else this.openMessages.add(info.id)
       const t = info.tokens
       if (t && typeof t === 'object') {
         const n = (v: unknown): number => (typeof v === 'number' && v > 0 ? v : 0)
@@ -341,6 +352,7 @@ export class OpencodeReducer {
       if (part.type !== 'text' || part.synthetic || part.ignored || seen.user) return []
       if (typeof part.text !== 'string') return []
       seen.user = true
+      this.speech=undefined
       this.errorsThisTurn.clear()
       this.trace.input(part.text, at, part.messageID)
       if (this.trace.id) return [{ kind: 'boundary', assessment: true, ...stamp }]
@@ -362,7 +374,10 @@ export class OpencodeReducer {
       if (typeof part.text !== 'string' || !part.text.trim()) return []
       seen.text = true
       const capped = this.deps.capBody(part.text)
-      return [{ kind: 'text', ...stamp, text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}) }]
+      const step={kind:'text' as const,...stamp,text:capped.text,...(capped.truncated?{textTruncated:true}:{})}
+      const digest=candidate(step)
+      this.speech=digest&&this.sessionID?{id:part.messageID,session:this.sessionID,digest}:undefined
+      return [step]
     }
     if (part.type === 'reasoning') {
       if (seen.thinking || !part.time || typeof part.time.end !== 'number') return []

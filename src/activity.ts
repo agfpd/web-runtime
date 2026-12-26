@@ -5,6 +5,7 @@ import {restricted} from './visibility.ts'
 import {turnStarts} from './panel.ts'
 import {codexSessions,sessionCwd,sessionHead} from './sessionHead.ts'
 import {CodexScope} from './codexScope.ts'
+import {candidate,CodexAnswer,type Confirmation} from './answer.ts'
 import {HelperSummaries} from './codexHelpers.ts'
 import {supervisedRoot} from './supervised.ts'
 // ActivityEngine — the live "what is the peer doing" channel (веха 2 of the
@@ -52,7 +53,7 @@ import {
   readJournalTail,
   readOpencodeState,
 } from './opencode.ts'
-import type { StoredInbound, StoredStep, StoredToolStep, StoredTurn } from './history.ts'
+import type { StoredComment, StoredInbound, StoredStep, StoredToolStep, StoredTurn } from './history.ts'
 
 // ── tunables (env-overridable, web-namespaced) ─────────────────────────────────
 
@@ -123,9 +124,9 @@ export type ActivityEvent =
   | (StoredToolStep & { kind: 'tool'; peer: string; ts: string; seq: number; turnId: string; callId?: string })
   | { kind: 'tool-result'; resultHash?:string; peer: string; ts: string; seq: number; turnId: string; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; peer: string; ts: string; seq: number; turnId: string; chars?: number }
-  | { kind: 'text'; peer: string; ts: string; seq: number; turnId: string; at?: number; text: string; textTruncated?: boolean }
+  | (StoredComment & { peer: string; ts: string; seq: number; turnId: string })
   | { kind: 'tokens'; peer: string; ts: string; seq: number; turnId: string; tokens: number }
-  | { kind: 'turn-end'; peer: string; ts: string; seq: number; turnId: string; durationMs: number; tokens: number | null; steps: number }
+  | { kind: 'turn-end'; peer: string; ts: string; seq: number; turnId: string; durationMs: number; tokens: number | null; steps: number; finalSeq?: number }
 
 export interface PeerActivitySummary {
   peer: string
@@ -262,7 +263,8 @@ type RawEvent =
   | (StoredToolStep & { kind: 'tool'; callId?: string })
   | { kind: 'tool-result'; resultHash?:string; at?: number; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; at?: number; chars?: number }
-  | { kind: 'text'; at?: number; text: string; textTruncated?: boolean }
+  | StoredComment
+  | Confirmation
   | { kind: 'tokens'; at?: number; tokens: number }
   /** Входящий IAP в транскрипте хода. `boundary` — конверт лежит на строке-границе
    *  хода (может оказаться ПРИЧИНОЙ хода); конверт из очереди занятого пира
@@ -324,7 +326,9 @@ export function claudeRichEvents(obj: unknown, hiddenCalls?: Set<string>): RawEv
           out.push({ kind: 'thinking', ...(typeof c.thinking === 'string' ? { chars: c.thinking.length } : {}) })
         } else if (c.type === 'text' && typeof c.text === 'string' && c.text.trim()) {
           const capped = capBody(c.text)
-          out.push({ kind: 'text', text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}) })
+          const done = o.message.stop_reason === 'end_turn' && !o.isApiErrorMessage && !o.message.error
+          out.push({ kind: 'text', text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}),
+            ...(done ? {phase:'final_answer'} : o.message.stop_reason === 'tool_use' ? {phase:'commentary'} : {}) })
         }
       }
     }
@@ -460,8 +464,12 @@ function codexRichEventsRaw(obj: unknown, hiddenCalls?: Set<string>): RawEvent[]
   if (t === 'reasoning') return [{ kind: 'thinking' }]
   const reply = codexEventMessage(obj, 'AgentMessage')
   if (reply.trim()) {
+    const phase = t === 'item_completed' ? p.item.phase : p.phase
+    // Only the public agent event can supply text. Never render a model
+    // context copy, the terminal payload, or an unknown explicit channel.
+    if (phase != null && phase !== 'commentary' && phase !== 'final_answer') return []
     const capped = capBody(reply)
-    return [{ kind: 'text', text: capped.text, ...(capped.truncated ? { textTruncated: true } : {}) }]
+    return [{ kind: 'text', text: capped.text, ...(phase ? {phase} : {}), ...(capped.truncated ? { textTruncated: true } : {}) }]
   }
   const inbound = inboundFromNativeInput(codexEventMessage(obj, 'UserMessage'))
   if (inbound) return [{ kind: 'inbound-step', boundary: true, ...inbound }]
@@ -677,6 +685,8 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
   scope=new CodexScope(session),helpers?:HelperSummaries): ((obj: unknown) => RawEvent[]) | null {
   if (runtime !== 'codex' && runtime !== 'claude') return null
   const completed = new Set<string>()
+  const messages = new Set<string>()
+  const answer = new CodexAnswer()
   const direct = new Set<string>()
   const requests=new Set<string>()
   const failed = new Set<string>()
@@ -689,7 +699,10 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
       const p = o.payload
       const {turn}=scope
       trace.bind(scope.session)
-      if(scope.started){ completed.clear(); direct.clear(); failed.clear(); requests.clear() }
+      if(scope.started){
+        completed.clear(); direct.clear(); failed.clear(); requests.clear()
+        messages.clear(); answer.reset(turn)
+      }
       const key = p?.turn_id ?? turn
       const text = codexEventMessage(o, 'UserMessage')
       if (text) trace.input(text, at, key)
@@ -715,7 +728,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
         if(p.item.type==='SubAgentActivity'){
           completed.add(id)
           const text=helpers?.project(p.thread_id,turn,p.item)
-          return text?stampTime([{kind:'text',text}],at):[]
+          return text?stampTime([{kind:'text',phase:'helper',text}],at):[]
         }
         if (['failed','error'].includes(p.item.status)||p.item.failure!=null||p.item.error!=null||p.item.result?.isError === true) failed.add(id)
         if(requests.has(id)&&(externalItem(p.item)||p.item.type==='CommandExecution'||p.item.type==='McpToolCall'&&!direct.has(id))){completed.add(id);return []}
@@ -728,7 +741,13 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
         completed.add(id)
         return stampTime([event], at)
       }
+      if(o.type==='event_msg'&&p.type==='item_completed'&&p.item?.type==='AgentMessage'&&typeof p.item.id==='string'&&p.item.id){
+        if(messages.has(p.item.id))return []
+        messages.add(p.item.id)
+      }
       const events = codexRichEvents(o, hiddenCalls)
+      const correction=answer.observe(o,turn,at,events[0]?.kind==='text'?events[0]:undefined)
+      if(correction)return [correction]
       if (events[0]?.kind === 'tool-result' && failed.delete(p.call_id)) events[0].isError = true
       return events
     }
@@ -1383,6 +1402,9 @@ interface Watcher {
   /** Собираемый ход (правка владельца: история ходов переживает перезагрузку) —
    *  движок на сервере единственный, кто видит ход целиком, он же его и пишет. */
   turnSteps: StoredStep[]
+  /** Last public speech in this accumulator. Neither a model message ID
+   * nor a fingerprint is exposed to the client or saved in the ledger. */
+  speech?: {step:StoredComment; seq:number; confirmed?:true}
   /** Только шаги-инструменты: результат прилетает по callId и дописывается в них.
    *  Реплики агента callId не имеют и сюда не попадают. */
   turnByCall: Map<string, StoredToolStep>
@@ -1392,6 +1414,9 @@ interface Watcher {
   awaitingOwnMsg: boolean
   /** Конверт-причина хода (входящий IAP). null — ещё не найден или хода без IAP. */
   inbound: StoredInbound | null
+  /** The owner's Web message is outside the activity trace, but still occupies
+   * its cause slot. Later peer envelopes must stay between their neighbours. */
+  ownerCause?: boolean
   /** Сколько раз пытались достать конверт (транскрипт мог отстать от pane-busy). */
   inboundTries: number
   /** Нижняя граница доверия для поиска конверта-причины (мс; 0 — опоры нет →
@@ -1708,6 +1733,7 @@ export class ActivityEngine {
         kind: 'text',
         ...(raw.at !== undefined ? { at: raw.at } : {}),
         text: raw.text,
+        ...(raw.phase ? {phase:raw.phase} : {}),
         ...(raw.textTruncated ? { textTruncated: true } : {}),
       })
     }
@@ -1809,9 +1835,12 @@ export class ActivityEngine {
     const { kind: _k, boundary, at, ...inb } = raw
     // Своё сообщение владельца через ЭТУ консоль уже стоит в ленте пузырём —
     // и причиной, и шагом оно было бы вторым экземпляром (правило 0.15.3).
-    if (isOwnConsoleEnvelope(inb, this.ownerPersonality)) return 'drop'
+    if (isOwnConsoleEnvelope(inb, this.ownerPersonality)) {
+      if (boundary && !watcher.inbound) watcher.ownerCause = true
+      return 'drop'
+    }
     if (watcher.inbound && this.sameInbound(watcher.inbound, inb)) return 'drop'
-    if (boundary && !watcher.inbound) {
+    if (boundary && !watcher.inbound && !watcher.ownerCause) {
       if (watcher.causeFloor > 0 && at !== undefined && at >= watcher.causeFloor) return 'cause'
       return 'drop'
     }
@@ -1822,6 +1851,14 @@ export class ActivityEngine {
    *  одинаково (конверты маршрутизируются, остальное — шаг как есть). */
   private ingest(watcher: Watcher, raw: RawEvent): void {
     if (raw.kind === 'boundary') return // delimiter only, never a step
+    if(raw.kind==='confirm-final'){
+      const spoken=watcher.speech
+      if(spoken&&candidate(spoken.step)===raw.digest){
+        spoken.step.phase='final_answer'
+        spoken.confirmed=true
+      }
+      return
+    }
     // The browser and durable store can only attach a result to a visible tool.
     // In particular, do not send orphan output over SSE after EOF attach, a
     // bounded backfill or a transcript rebind omitted the tool gesture.
@@ -1842,6 +1879,10 @@ export class ActivityEngine {
     }
     const step = this.absorbStep(watcher, raw)
     this.emit(watcher, raw, step)
+    if(raw.kind==='text'){
+      const spoken=watcher.turnSteps.at(-1)
+      if(spoken?.kind==='text')watcher.speech={step:spoken,seq:watcher.seq}
+    }
   }
 
   /** ПЕРЕПРИВЯЗКА посреди хода: появился более свежий транскрипт (свежая сессия
@@ -1855,9 +1896,11 @@ export class ActivityEngine {
     watcher.steps = 0
     watcher.tokens = null
     watcher.turnSteps = []
+    watcher.speech = undefined
     watcher.turnByCall = new Map()
     watcher.turnRing = []
     watcher.inbound = null
+    watcher.ownerCause = false
     watcher.inboundTries = 0
     // Живой файл начинается со своей сессии — его первая строка и есть граница
     // доверия: конверт старше начала файла принадлежать этому ходу не может.
@@ -1875,7 +1918,7 @@ export class ActivityEngine {
    *  событие `inbound` (оно же уедет в replay-кольцо и в durable-ход). Идемпотентно и
    *  ограничено по попыткам: транскрипт может отстать от pane-busy на пару тиков. */
   private captureInbound(watcher: Watcher): void {
-    if (watcher.inbound || watcher.inboundTries >= INBOUND_MAX_TRIES) return
+    if (watcher.inbound || watcher.ownerCause || watcher.inboundTries >= INBOUND_MAX_TRIES) return
     // Конверт читаем из файла, за которым СЛЕДИМ (ридер), и только если файл живой:
     // у мёртвого файла прошлой сессии на последней границе лежит ПРОШЛЫЙ конверт —
     // так владельцу утёк конверт от 14.07 в сегодняшнем ходе (17.07). Попытки при
@@ -1892,6 +1935,7 @@ export class ActivityEngine {
     // ИСТОЧНИКА: не в durable-ход, не в SSE, не в вид. Конверты от остальных пиров
     // (и его же из telegram, которых в web-ленте нет) остаются нетронутыми.
     if (isOwnConsoleEnvelope(inbound, this.ownerPersonality)) {
+      watcher.ownerCause = true
       watcher.inboundTries = INBOUND_MAX_TRIES // нашли и осознанно подавили — не искать заново
       return
     }
@@ -2038,6 +2082,7 @@ export class ActivityEngine {
 
   private consume(watcher:Watcher,events:RawEvent[],latest:boolean,cursor?:number){
     if (!watcher.turnActive) {
+      if(events.length&&events.every(e=>e.kind==='confirm-final'))return
       watcher.turnActive = true
       watcher.turnStartedAt = Math.max(Date.now(),watcher.turnStartedAt+1)
       watcher.steps = 0
@@ -2047,10 +2092,12 @@ export class ActivityEngine {
       // Если своё сообщение ещё не записано (демон не вернул вердикт) — пометим
       // ожидание, noteOwnerMessage переякорит на него, когда запись случится.
       watcher.turnSteps = []
+      watcher.speech = undefined
       watcher.turnByCall = new Map()
       watcher.turnAfterId = this.lastMessageId(watcher.peer)
       watcher.awaitingOwnMsg = true
       watcher.inbound = null
+      watcher.ownerCause = false
       watcher.inboundTries = 0
       // Опора поиска конверта-причины: живой старт хода ограничен точно (конверт
       // ложится за секунды до pane-busy) + конец последнего записанного хода
@@ -2113,6 +2160,7 @@ export class ActivityEngine {
     const durationMs = endedAt - watcher.turnStartedAt
     this.emit(watcher, {
       kind: 'turn-end',
+      ...(watcher.speech?.confirmed ? {finalSeq:watcher.speech.seq} : {}),
       durationMs,
       tokens: watcher.tokens,
       steps: watcher.steps,

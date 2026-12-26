@@ -28,8 +28,10 @@ function inbound(s:{body:string;topic?:string;attachments?:string[]}){
     body:correspondence(s.body),...(topic&&!restricted(topic)?{topic}:{}),
     ...(attachments?.length?{attachments:attachments.map(()=> 'file')}:{})}
 }
-function comment(s:{text:string}){
-  return {...pick(s,[...eventKeys,'textTruncated']),text:publicText(s.text)}
+function comment(s:{text:string;phase?:unknown}){
+  const phase=s.phase
+  return {...pick(s,[...eventKeys,'textTruncated']),text:publicText(s.text),
+    ...(phase==='commentary'||phase==='final_answer'||phase==='helper'?{phase}:{})}
 }
 function status(value:unknown){
   return typeof value==='string'&&(/^exit -?[0-9]{1,10}$/.test(value)||['accepted','queued','pending','failed','unknown','finished'].includes(value))?value:undefined
@@ -152,6 +154,8 @@ export class ToolDetails{
     }
     if(e.kind==='text')return comment(e)
     if(e.kind==='inbound'||e.kind==='inbound-step')return this.receive(e,e.peer,e.turnId,'l'+e.seq,this.owner.enabled)
+    if(e.kind==='turn-end'&&e.finalSeq!==undefined&&Number.isSafeInteger(e.finalSeq)&&e.finalSeq>0&&e.finalSeq<e.seq)
+      return {...pick(e,[...eventKeys,'durationMs','steps','tokens']),finalSeq:e.finalSeq}
     return pick(e,[...eventKeys,'runtime','afterId','durationMs','steps','tokens','chars'])
   }
   private message(opts:ConsoleServerOptions,peer:string,turn:string,id:string){

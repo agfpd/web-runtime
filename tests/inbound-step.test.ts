@@ -299,7 +299,7 @@ describe('клиент — конверт-шаг: тот же вид, не в с
   const harness = [
     'const RUNTIME_COLOR = {};',
     "const esc = s => String(s).replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));",
-    extract('runtimeColor'), extract('fmtDur'), extract('fmtTokens'),
+    'let clockFormatter;',extract('fmtTs'),extract('actionCount'),extract('runtimeColor'), extract('fmtDur'), extract('fmtTokens'),
     extract('inboundCardHtml'), extract('renderCommentHtml'), extract('renderStepHtml'), extract('turnInfo'),
     'return { renderStepHtml, turnInfo }',
   ].join('\n')
@@ -316,6 +316,12 @@ describe('клиент — конверт-шаг: тот же вид, не в с
     expect(got).toContain('◂')
     expect(got).toContain('doc')
     expect(got).toContain('попап закрыт')
+    expect(got).toContain('Получено ')
+    expect(got).not.toContain('>19:10:22<')
+    const bare=renderStepHtml({...s,at:undefined},3,'boris:100')
+    expect(bare).toContain('19:10:22 · без часового пояса')
+    const sentAt='2026-12-26T17:01:00Z'
+    expect(renderStepHtml({...s,sentAt},3,'boris:100')).toContain('>'+new Intl.DateTimeFormat([],{hour:'2-digit',minute:'2-digit'}).format(new Date(sentAt))+'<')
   })
 
   test('счётчик «N steps» — только ДЕЙСТВИЯ: конверт и реплика не считаются', () => {
@@ -325,6 +331,6 @@ describe('клиент — конверт-шаг: тот же вид, не в с
       { step: { kind: 'inbound', from: 'doc', body: 'x' }, idx: 1 },
       { step: { kind: 'text', text: 'реплика' }, idx: 2 },
     ] }
-    expect(turnInfo(t, block, false)).toBe(' · 1 step') // Bash — единственное действие
+    expect(turnInfo(t, block, false)).toBe(' · 1 действие') // Bash — единственное действие
   })
 })

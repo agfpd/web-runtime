@@ -539,54 +539,7 @@
   /* ── activity turn block (веха 2) ── */
   .peer .act { color: var(--tint); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
   /* GPT-эталон: работа — тонкие сворачиваемые строки, без рамок и панелей */
-  .turn { align-self: stretch; max-width: 72ch; font-size: 13px; padding: 2px 0; }
-  .turn .thead {
-    color: var(--secondary-label); font-size: 13px; display: flex; gap: 7px;
-    align-items: center; cursor: pointer; min-height: 28px; user-select: none;
-  }
-  .turn .thead .tstate { font-weight: 590; color: var(--label); }
-  .turn .thead .tinfo { color: var(--secondary-label); }
-  .turn .thead .chev { color: var(--tertiary-label); font-size: 12px; transition: transform .15s ease-out; }
-  .turn.collapsed .thead .chev { transform: rotate(-90deg); }
-  @media (prefers-reduced-motion: reduce) { .turn .thead .chev { transition: none; } }
-  .turn.collapsed .tlist > * { display: none; }
-  .turn.collapsed .tlist > :is(.outbound, .err, .wrapper:not(.done), .tcard:nth-last-child(1 of .tcard:not(.wrapper, .outbound))),
-  .turn.collapsed .tlist:not(:has(.tcard:not(.wrapper))) > .wrapper:nth-last-child(1 of .wrapper) { display: block; }
-  .turn .thead { flex-wrap: wrap; }
-  .script-toggle { background: none; border: none; color: var(--tint); padding: 5px 0 5px 15px; cursor: pointer; font-size: 12px; }
-  .turn:not(.collapsed) .script-toggle[aria-expanded="false"] ~ .tlist > .script-detail { display: none; }
-  .turn .tlist { margin-left: 3px; border-left: 1px solid var(--separator); padding-left: 12px; }
-  .turn.live .thead .pulse {
-    display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: none;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .turn.live .thead .pulse { animation: pulse 1.2s ease-in-out infinite; }
-    @keyframes pulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
-  }
-  .tcard { margin: 0; }
-  .tcard .thdr {
-    cursor: pointer; display: flex; gap: 7px; align-items: center; min-height: 26px;
-    font-size: 12.5px; user-select: none;
-  }
-  .tcard .thdr .tglyph { flex: none; width: 13px; text-align: center; color: var(--tertiary-label); font-size: 11px; }
-  .tcard.err .thdr .tglyph { color: var(--stopped); }
-  .tcard.done .thdr .tglyph { color: var(--live); }
-  .tcard .thdr .tname { font-weight: 590; color: var(--label); flex: none; }
-  .tcard .thdr .web-caption { display:block; white-space:pre-wrap; font-weight:400; color:var(--secondary-label); overflow-wrap:anywhere; }
-  .tcard .thdr .web-title .web-caption:not(:empty) {
-    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
-    overflow:hidden; white-space:normal; text-overflow:ellipsis;
-  }
-  .tcard .thdr .mcp-title,.tcard .thdr .web-title,.tcard .thdr .action-title { min-width:0; overflow-wrap:anywhere; font-weight:590; color:var(--label); }
-  .tcard .thdr .tlabel { color: var(--secondary-label); overflow-wrap: anywhere; min-width: 0; }
-  .tcard.outbound { background: var(--chip-bg); border-right: 3px solid var(--tint); border-radius: 7px; padding: 3px 8px; margin: 4px 0; }
-  .tcard.outbound .thdr .tname { color: var(--tint); }
-  .tcard.outbound.err { border-color: var(--stopped); }
-  .tcard .thdr .chev { color: var(--tertiary-label); font-size: 11px; opacity: 0; transition: opacity .15s; margin-left: auto; }
-  .tcard .thdr:hover .chev { opacity: 1; }
-  .tcard.open .thdr .chev { opacity: 1; transform: rotate(180deg); }
-  .tcard .tbody { display: none; }
-  .tcard.open .tbody { display: block; }
+
   .diff-add {background:color-mix(in srgb,var(--live) 22%,transparent)}
   .diff-del {background:color-mix(in srgb,var(--stopped) 21%,transparent)}
   .diff-file {font-weight:650;color:var(--tint)}
@@ -596,17 +549,13 @@
     font: 11.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--label);
   }
   pre.io .iolabel { display: block; color: color-mix(in srgb,var(--label) 75%,var(--bg2)); font-weight:600; font-size: 11px; margin-bottom: 3px; }
-  .turn .thead .tinfo, .tcard .thdr .tlabel, .tcard .thdr .chev, .thinkrow, #chatPeer:after {
+  #chatPeer:after {
     color: color-mix(in srgb,var(--label) 75%,var(--bg2));
   }
   .ttext { margin-top: 7px; white-space: pre-wrap; word-break: break-word; }
   .thinkrow { margin-top: 7px; font-style: italic; font-size: 12px; }
   /* ── входящий конверт (причина хода) ── */
-  .turn .thead .chev { margin-left: auto; }
-  /* Шапка-причина у свёрнутого блока: кто дёрнул пира — виден всегда. */
-  .tcause { color: var(--secondary-label); font-size: 12px; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis; max-width: 22ch; flex: none; }
-  .tcause::first-letter { color: var(--tint); }
+
   .inbound { margin: 2px 0 6px; padding: 7px 9px; background: var(--bg2);
     border-left: 2px solid var(--tint); border-radius: 6px; }
   .inmeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
@@ -630,22 +579,13 @@
   .inmore { margin-top: 4px; padding: 2px 0; background: none; border: 0; cursor: pointer;
     color: var(--tint); font-size: 12px; font-weight: 590; }
   .intrunc { margin-top: 4px; color: var(--tertiary-label); font-size: 11px; font-style: italic; }
-  /* ── реплика агента внутри хода («комментарий») ── */
-  .tcomment { display: flex; gap: 6px; align-items: flex-start; margin: 5px 0; font-size: 12.5px;
-    line-height: 1.42; color: var(--secondary-label); }
-  .tcomment .cglyph { flex: none; color: var(--tertiary-label); font-size: 13px; line-height: 1.3; }
-  .tcomment .ctext { white-space: pre-wrap; word-break: break-word; min-width: 0; }
-  /* Потолок: длинная реплика не растягивает блок; полный текст остаётся в DOM. */
-  .tcomment.clamp .ctext { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
-    overflow: hidden; }
-  .tcomment .cmore { flex: none; background: none; border: 0; padding: 0; cursor: pointer;
-    color: var(--tint); font-size: 11.5px; font-weight: 590; }
+
   /* ── mobile ── */
   .att audio { max-width: min(280px, 100%); }
   .msg { max-width: min(72ch, 100%); }
   .turn { max-width: min(72ch, 100%); }
   #chips .chip { max-width: min(260px, 100%); }
-  #chat .tcard .thdr .tname { min-width: 0; flex-shrink: 1; max-width: 52%; }
+
   #sidebar, #peers { min-height: 0; }
   #sidebar { overflow-y: auto; overscroll-behavior-y: contain; }
   #peers { flex: 1 0 100px; }
@@ -1170,14 +1110,69 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 #composer #input {min-height:var(--tap);font:400 16px/22px system-ui}
 #composer #attachBtn svg:first-child {display:none}
 #composer #attachBtn svg.clipIcon,#composer #micBtn svg,#composer #sendBtn svg {display:block;width:24px;height:24px}
-#log .turn {min-width:0;max-width:min(72ch,100%);padding-inline:0}
-#log .turn .thead,#log .tcard .thdr {min-height:var(--tap);gap:6px;font:400 14px/19px system-ui}
-#log .tcard .thdr .tname {max-width:48%;overflow-wrap:anywhere}
-#log .tcard .thdr .chev {flex:none}
-#log .inbound,#log .tcard.outbound {border-radius:12px;overflow-wrap:anywhere}
-#log pre.io {font-size:12px;line-height:17px}
-#log .script-toggle {min-height:var(--tap);font-size:13px;padding-inline:0 8px;text-align:left}
-#log .turn .thead .tinfo {min-width:0;overflow-wrap:anywhere}
+/* One axis for the public transcript, action lines and the final answer. */
+#log .turn {
+  --muted:color-mix(in srgb,var(--label) 61%,var(--bg));
+  --action-height:32px; --branch:18px;
+  min-width:0;align-self:stretch;max-width:100%;padding:2px 0;overflow-wrap:anywhere;
+  font:400 16px/1.55 system-ui;color:var(--label)
+}
+#log .turn.collapsed .tlist > :not(.turn-answer,.unresolved),
+#log .turn.collapsed:not(:has(.thead,.turn-answer,.unresolved)),
+#log .turn:empty {display:none}
+#log .turn :is(.thead,.group-toggle,.thdr) {
+  margin:0; padding:3px 0; min-height:var(--action-height); max-width:100%; box-sizing:border-box;
+  display:flex; align-items:center; gap:8px; border:0; color:var(--muted); background:none;
+  overflow-wrap:anywhere; text-align:left; font:400 14px/1.45 system-ui;
+}
+#log .turn :is(.thead,.group-toggle,.thdr[role=button]) {cursor:pointer; user-select:none}
+#log .turn :is(.thead,.group-toggle,.thdr):focus-visible {outline:2px solid var(--tint);outline-offset:1px;border-radius:5px}
+#log .turn :is(.thead,.group-toggle,.thdr[role=button]):is(:hover,:focus-visible){color:var(--label)}
+#log .turn .thead {gap:6px;flex-wrap:wrap;width:fit-content}
+#log .turn .tinfo {font-variant-numeric:tabular-nums}
+#log .turn .ints {color:var(--muted)}
+#log .turn .verified-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#chat:has(#log > .turn.live) #chatPeer::after {content:"Работает";color:var(--tint)}
+#log .turn .stats {color:var(--muted);font:400 12px/20px system-ui; margin-top:4px}
+#log .turn .tcomment {margin:9px 0; min-width:0;user-select:text;-webkit-user-select:text}
+#log .turn .tcomment a {color:var(--tint)}
+#log .turn .action-icon {flex:0 0 16px;align-self:flex-start;margin-top:calc((var(--action-height) - 22px)/2)}
+#log .turn .chev {display:inline-block;flex:none;width:6px;height:6px;border:solid currentColor;border-width:1.3px 1.3px 0 0;transform:rotate(45deg);margin:0 5px 0 1px}
+#log .turn [aria-expanded=true] > .chev {transform:rotate(135deg) translate(-1px,1px)}
+#log .turn .group-toggle[aria-expanded=false]+.group-body {display:none}
+#log .turn :is(.group-body,.tbody:not(:empty)) {margin:3px 0 6px 7px;padding-left:var(--branch);border-left:1px solid var(--separator);min-width:0}
+#log .turn .tbody {font:400 13px/20px system-ui;color:var(--secondary-label)}
+#log .turn .tcard:not(.open) .tbody {display:none}
+#log .turn pre.io {font-size:12px;line-height:18px;overscroll-behavior:contain;max-height:min(42vh,360px);user-select:text;-webkit-user-select:text}
+#log .turn :is(.tname,.web-caption) {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#log .turn .action-label:has(+.web-caption .verified-title) {display:none}
+#log .turn .err .web-caption:has(.verified-title)::after {content:" · ошибка"}
+#log .turn .unresolved:not(.err,.uncertain) .web-caption:has(.verified-title)::after {content:" · ожидает подтверждения"}
+#log .turn .uncertain .web-caption:has(.verified-title)::after {content:" · результат неизвестен"}
+#log .turn :is(.inbound,.outbound) {
+  margin:6px 0; padding:4px 10px; border-radius:10px; font-size:14px;
+  background:color-mix(in srgb,var(--tint) 7%,var(--bg));overflow-wrap:anywhere
+}
+#log .turn .inbound {padding-block:8px}
+#log .turn .outbound {border-right:2px solid var(--tint)}
+#log .turn .outbound .thdr {color:var(--tint)}
+#log .turn .iap-slot {font:400 14px/21px system-ui;white-space:pre-wrap}
+#log .turn .inbody {font:inherit}
+#log .turn .unresolved .thdr {color:var(--label);font-weight:500}
+#log .turn .err .thdr {color:var(--stopped)}
+#log .turn .pulse {height:7px;width:7px;flex:none;background:var(--tint);border-radius:50%;margin-right:2px}
+@media (prefers-reduced-motion:no-preference) {
+  #log .turn .pulse {animation:pulse 1.5s ease-in-out infinite}
+  @keyframes pulse {0%,100%{opacity:.4} 50%{opacity:1}}
+}
+@media (hover:hover) and (pointer:fine) {
+  #log .turn :is(.thdr,.group-toggle)[aria-expanded=false]:not(:hover,:focus-visible) > .chev {opacity:0}
+}
+@media (pointer:coarse),(max-width:720px) {
+  #log .turn {--action-height:40px;--branch:12px}
+}
+#log .turn .flat .thdr, body:not(.detailed) #log .turn .private .thdr {cursor:default}
+body:not(.detailed) #log .turn .private .thdr .chev {display:none}
 #older {min-height:var(--tap)}
 @media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
   #peerPill {grid-template-columns:minmax(0,1fr) min(45vw,178px) minmax(0,1fr)}
@@ -2564,24 +2559,22 @@ async function loadPeerTurns(peer, older, gap) {
   for (const t of restored) {
     const prior=merged.get(t.key);
     if(gap){
-      // Sealed turns are immutable. Keep the actual objects: open DOM
-      // disclosures, selection and timers are bound to object identity.
       if(prior&&!prior.live&&!prior.incomplete)continue;
       gap.changed=true;
-      if(prior){
-        t.collapsed=prior.collapsed;t.inboundOpen=prior.inboundOpen;
-        t.scriptBlocks=prior.scriptBlocks;
-        for(const d of disclosures.values())if(d.t===prior){
-          const step=t.steps.find(s=>s.detailId&&s.detailId===d.s.detailId);
-          if(step){
-            disclosures.delete(d.s);
-            d.t=t;d.s=step;
-            disclosures.set(step,d);
-          }
-        }
-      }
     }
     if(prior){
+      // A first load of "older" after an initially empty session can
+      // include the entire just-completed turn. Treat that overlap just
+      // like gap repair, keeping only disclosures with the same grant.
+      t.groups=prior.groups;t.manual=prior.manual;t.inboundOpen=prior.inboundOpen;
+      if(t.manual||t.groups?.size||prior.keepIap||!prior.live&&!prior.incomplete)t.collapsed=prior.collapsed;
+      for(const d of [...disclosures.values()])if(d.t===prior){
+        const step=t.steps.find(s=>s.detailId&&s.detailId===d.s.detailId&&s.tool===d.s.tool);
+        if(!step){dropDetail(d);continue}
+        disclosures.delete(d.s);
+        d.t=t;d.s=step;t.collapsed=false;
+        disclosures.set(step,d);
+      }
       t.pauseIap=prior.pauseIap;t.expiredIap=prior.expiredIap;
       if(prior.keepIap){t.keepIap=true;t.collapsed=false}
     }
@@ -2696,7 +2689,7 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   const d=new Date(m.ts);
   const time=Number.isFinite(d.getTime())?String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
   const checks=confirmed?'<svg class="confirmed" role="img" aria-label="Confirmed by server, not a read receipt" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><title>Confirmed by server, not a read receipt</title><path d="M1 5l3 3 6-7M7 7l1 1 6-7"/></svg>':attempt?'<svg class="sending-check" role="img" aria-label="Sending, not confirmed" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5l3 3 6-7"/></svg>':'';
-  const via=source?'<span class="sourceText"> · via '+esc(m.runtime)+'</span>':'';
+  const via=source?'<span class="sourceText"> · через '+esc(m.runtime)+'</span>':'';
   metaBits.push((source&&compact?'<button type="button" class="sourceToggle" aria-expanded="false" title="Message source">'+time+via+'</button>':time+via)+checks);
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
@@ -3414,7 +3407,7 @@ function renderLog(keepScroll,reuse) {
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
   const older = state.historyLoading[sel]||state.historyLoadError[sel]?'': ((!state.showAll[sel] && hiddenByCutoff > 0) || hasOlderHistory(sel))
-    ? '<button id="older">' + (state.historyError[sel] ? 'could not load earlier history · retry' : 'show earlier') + '</button>' : '';
+    ? '<button id="older">' + (state.historyError[sel] ? 'Не удалось загрузить историю · повторить' : 'Показать предыдущее') + '</button>' : '';
   // Лента = сообщения И блоки ходов в одной хронологии (правка владельца п.4):
   // ход стоит на СВОЁМ месте — сразу за сообщением, на которое отвечает (afterId),
   // и остаётся там навсегда; завершённые ходы не исчезают и не срываются вниз.
@@ -3427,7 +3420,7 @@ function renderLog(keepScroll,reuse) {
     for (const st of starts) {
       if (!marked.has(st) && at >= st) {
         marked.add(st);
-        divider = '<div class="sdiv"><span>session · ' + fmtTs(new Date(st).toISOString()) + '</span></div>';
+        divider = '<div class="sdiv"><span>Сеанс · ' + fmtTs(new Date(st).toISOString()) + '</span></div>';
       }
     }
     if(divider)dividers.set(m.id,divider);
@@ -3451,7 +3444,10 @@ function renderLog(keepScroll,reuse) {
     const id=Number(row.dataset.row);
     if(msgHtml.has(id) && paintedRows.get(row)===msgHtml.get(id))stable.set(id,row);
     const ref=row.dataset.block;
-    if(ref&&row.classList.contains('collapsed')&&blockMarkup.has(ref)&&paintedBlocks.get(row)===blockMarkup.get(ref))stable.set(ref,row);
+    if(ref&&blockMarkup.has(ref)){
+      updateBlock(row,blockMarkup.get(ref));
+      stable.set(ref,row);
+    }
   }
   let cursor=log.firstElementChild, gap=older;
   function spliceUntil(stop){
@@ -3483,7 +3479,7 @@ function renderLog(keepScroll,reuse) {
     const m=rows.find(x=>x.dir==='out'&&x.chatId===previous.dataset.chatId);
     if(m)keepTiles(previous,log.querySelector('.msg[data-row="'+m.id+'"]'));
   }
-  for(const row of log.querySelectorAll(':scope > .turn.collapsed')){
+  for(const row of log.querySelectorAll(':scope > .turn')){
     const html=blockMarkup.get(row.dataset.block);
     if(html)paintedBlocks.set(row,html);
   }
@@ -3497,7 +3493,7 @@ function renderLog(keepScroll,reuse) {
 
   if(state.recovery.get(sel)?.failed){
     const retry=document.createElement('button');
-    retry.textContent='Recent messages unavailable · retry';
+    retry.textContent='Последние сообщения недоступны · повторить';
     retry.onclick=()=>recoverChat(sel);
     log.append(retry);
   }
@@ -3924,107 +3920,322 @@ function fmtDur(ms) {
   if (s >= 60) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
   return s + 's';
 }
-function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + 'k' : String(n); }
-
-// Счётчики блока: шаги — СВОИ (кусок показывает свою работу), длительность и токены —
-// хода целиком, поэтому только у последнего куска: они не делятся между кусками.
-function turnInfo(t, block, isLast) {
-  const bits = [];
-  if (t.live && isLast) {
+// BEGIN ACTION METRICS
+function fmtTokens(n) {
+  return n>=1000 ? (n/1000).toFixed(n>=100000?0:1).replace('.',',')+' тыс. токенов':
+    actionCount(n,'токен','токена','токенов');
+}
+function turnInfo(t,block,isLast) {
+  const bits=[];
+  if(t.live&&isLast){
     const panel=state.activitySummary?.[t.peer];
-    const start=panel?.runtime===t.runtime && Date.parse(panel?.since);
-    if(start)bits.push(fmtDur(Date.now()-start));
-    else if(!state.peers?.some(p=>p.personality===t.peer))bits.push(fmtDur(Date.now()-t.startedAt));
+    const start=panel?.runtime===t.runtime&&Date.parse(panel?.since);
+    bits.push(workDuration(Date.now()-(start||t.startedAt)));
+  }else{
+    const steps=block.steps.filter(x=>!x.step.kind||x.step.kind==='tool').length;
+    if(steps)bits.push(actionCount(steps,'действие','действия','действий'));
   }
-  // «Шаги» — это ДЕЙСТВИЯ: реплики агента и mid-turn конверты в счёт не идут,
-  // иначе «2 steps» у хода без единого тула читалось бы как работа, которой не было.
-  const tools=block.steps.filter(x => !x.step.kind || x.step.kind === 'tool');
-  const scripts=tools.some(x=>x.step.outcome)?tools.filter(x=>scriptDetail(x.step)).length:0;
-  const steps=tools.length-scripts;
-  if (!(t.live && isLast) && steps) bits.push(steps + (steps === 1 ? ' step' : ' steps'));
-  if (!(t.live && isLast) && scripts) bits.push(scripts+(scripts===1?' script':' scripts'));
-  if (isLast && t.tokens) bits.push(fmtTokens(t.tokens) + ' tokens');
-  return bits.length ? ' · ' + bits.join(' · ') : '';
+  if(isLast&&t.tokens)bits.push(fmtTokens(t.tokens));
+  return bits.length?' · '+bits.join(' · '):'';
 }
+// END ACTION METRICS
 
-// Реплика агента внутри хода («комментарий» в терминах владельца): видно, что она
-// есть, и читается целиком. Длинная — под тем же клэмпом, что и тело конверта:
-// полный текст всегда в DOM, «…» без доступа к остальному не делаем.
+// BEGIN ACTION HISTORY
+// BEGIN ACTION PHRASES
+// One optical grid for all rows. Neither paths nor labels interpolate tool data.
+const actionPaths={
+  book:'M8 4C6 2.5 4 2 1.5 2v10c2.5 0 4.5.5 6.5 2 2-1.5 4-2 6.5-2V2C12 2 10 2.5 8 4v10',
+  search:'M11.5 6.75a4.75 4.75 0 1 1-9.5 0 4.75 4.75 0 1 1 9.5 0ZM10.25 10.25 14 14',
+  terminal:'M4 2.5h8a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1-2.5 2.5H4A2.5 2.5 0 0 1 1.5 11V5A2.5 2.5 0 0 1 4 2.5ZM4.75 6 7 8l-2.25 2M8.75 10h2.5',
+  pencil:'M2 14l1-4 8-8a2.12 2.12 0 0 1 3 3l-8 8-4 1ZM9.5 3.5l3 3',
+  globe:'M14.5 8a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM1.5 8h13M8 1.5C4.5 5 4.5 11 8 14.5 11.5 11 11.5 5 8 1.5Z',
+  images:'M5 3.5V3a1.5 1.5 0 0 1 1.7-1.5l6.7 1a1.5 1.5 0 0 1 1.2 1.7l-.8 5.3M2 12.8l-.7-5.5a1.5 1.5 0 0 1 1.3-1.7l7-1a1.5 1.5 0 0 1 1.7 1.3l.7 5.5a1.5 1.5 0 0 1-1.3 1.7l-7 1A1.5 1.5 0 0 1 2 12.8ZM2.2 12.6 5 9.5l2 1.6 2.5-2.7 2 1.7',
+  monitor:'M4 2h8a2.5 2.5 0 0 1 2.5 2.5V9a2.5 2.5 0 0 1-2.5 2.5H4A2.5 2.5 0 0 1 1.5 9V4.5A2.5 2.5 0 0 1 4 2ZM8 11.5V14m-3 0h6',
+  folder:'M1.5 5a2 2 0 0 1 2-2h2l2 2h5a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2Z',
+  users:'M8.5 5.25a2.75 2.75 0 1 1-5.5 0 2.75 2.75 0 1 1 5.5 0ZM1.25 13.25a4.5 3.25 0 0 1 9 0M11 2.75a2.75 2.75 0 0 1 0 5M12.25 10.25a3.5 3 0 0 1 2.5 3',
+  hourglass:'M3 1.75h10M3 14.25h10M4 1.75v1.5C4 5.5 6 7 7 8c-1 1-3 2.5-3 4.75v1.5m8-12.5v1.5C12 5.5 10 7 9 8c1 1 3 2.5 3 4.75v1.5',
+  chip:'M3 5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM6 1v2m4-2v2M6 13v2m4-2v2M1 6h2m-2 4h2m10-4h2m-2 4h2M6.25 6.25h3.5v3.5h-3.5Z',
+  'arrow-in':'M14 8H2m5-5L2 8l5 5',
+  'arrow-out':'M2 8h12m-5-5 5 5-5 5',
+};
+function actionIcon(name){
+  const path=Object.hasOwn(actionPaths,name)?actionPaths[name]:actionPaths.chip;
+  return '<svg class="action-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="'+path+'"/></svg>';
+}
+function actionCount(n,one,few,many){
+  const tail=n%10;
+  return n+' '+(n%100>=11&&n%100<=14?many:tail===1?one:tail>=2&&tail<=4?few:many);
+}
+function actionTimes(n){return actionCount(n,'раз','раза','раз')}
+
+// Each count refers to observed operations, not a guessed number of files,
+// matches or pages. Only completed rows with an explicit plural may group.
+// [icon, in progress, finished, neutral, optional group]
+const actionPhrases={
+  shell:['terminal','Выполняю команду','Выполнил команду','Команда',n=>'Выполнил '+actionCount(n,'команду','команды','команд')],
+  read:['book','Читаю файл','Прочитал файл','Чтение файла',n=>'Читал файлы '+actionTimes(n)],
+  explore:['book','Читаю и ищу в файлах','Читал и искал в файлах','Чтение и поиск'],
+  browse:['book','Просматриваю и читаю файлы','Просматривал и читал файлы','Просмотр и чтение файлов'],
+  search:['search','Ищу в файлах','Искал в файлах','Поиск в файлах',n=>'Искал в файлах '+actionTimes(n)],
+  list:['folder','Просматриваю файлы','Просмотрел список файлов','Список файлов',n=>'Просматривал файлы '+actionTimes(n)],
+  edit:['pencil','Редактирую файлы','Внёс изменения','Изменения',n=>'Редактировал файлы '+actionTimes(n)],
+  add:['pencil','Добавляю файлы','Добавил файлы','Добавление файлов',n=>'Добавлял файлы '+actionTimes(n)],
+  remove:['pencil','Удаляю файлы','Удалил файлы','Удаление файлов',n=>'Удалял файлы '+actionTimes(n)],
+  write:['pencil','Записываю файл','Записал файл','Запись файла',n=>'Записывал файлы '+actionTimes(n)],
+  patch:['pencil','Запрашиваю изменения','Запросил изменения','Запрос изменений'],
+  webSearch:['search','Ищу в интернете','Искал в интернете','Поиск в интернете',n=>'Искал в интернете '+actionTimes(n)],
+  webOpen:['globe','Открываю страницу','Открыл страницу','Открытие страницы',n=>'Открыл '+actionCount(n,'страницу','страницы','страниц')],
+  webFind:['search','Ищу на странице','Искал на странице','Поиск на странице',n=>'Искал на странице '+actionTimes(n)],
+  web:['globe','Работаю с сайтом','Работал с сайтом','Работа с сайтом'],
+  view:['images','Просматриваю изображение','Просмотрел изображение','Просмотр изображения',n=>'Просмотрел '+actionCount(n,'изображение','изображения','изображений')],
+  draw:['images','Создаю изображение','Создал изображение','Создание изображения',n=>'Создавал изображения '+actionTimes(n)],
+  script:['terminal','Выполняю сценарий','Выполнил сценарий','Сценарий',n=>'Выполнил '+actionCount(n,'сценарий','сценария','сценариев')],
+  wait:['hourglass','Жду результат','Получил результат','Ожидание результата'],
+  pause:['hourglass','Жду','Сделал паузу','Пауза'],
+  permission:['hourglass','Жду подтверждения','Получил ответ на запрос','Запрос разрешения'],
+  input:['terminal','Обращаюсь к процессу','Обратился к процессу','Обращение к процессу'],
+  computer:['monitor','Работаю в приложении','Работал в приложении','Работа в приложении'],
+  memory:['search','Ищу в памяти','Искал в памяти','Поиск в памяти',n=>'Искал в памяти '+actionTimes(n)],
+  tools:['search','Ищу инструмент','Искал инструмент','Поиск инструмента',n=>'Искал инструмент '+actionTimes(n)],
+  helper:['users','Запрашиваю помощь','Запросил помощь','Запрос помощи'],
+  consult:['users','Обращаюсь к помощнику','Обратился к помощнику','Работа с помощником'],
+  message:['arrow-out','Отправляю сообщение','Отправил сообщение','Отправка сообщения'],
+  compact:['book','Сжимаю контекст','Сжал контекст','Сжатие контекста'],
+  integration:['chip','Использую интеграцию','Использовал интеграцию','Вызов интеграции'],
+  generic:['chip','Выполняю действие','Выполнил действие','Действие'],
+};
+function actionType(s){
+  const tool=s.tool, kinds=Array.isArray(s.actionKinds)?s.actionKinds:[];
+  if(s.outbound||tool==='send_to_peer')return 'message';
+  if(tool==='Computer Use'||s.mcpServer==='cua_repl'&&s.mcpTool==='js')return 'computer';
+  if(tool==='MCP'||s.mcpServer||s.mcpTool)return s.mcpServer==='iapeer_memory'&&s.mcpTool==='memory_search'?'memory':'integration';
+  if(tool==='Web'){
+    if(s.webAction==='openPage')return 'webOpen';
+    if(s.webAction==='findInPage')return 'webFind';
+    return s.webAction==='search'?'webSearch':'web';
+  }
+  if(tool==='Shell'){
+    if(kinds.includes('read'))return kinds.includes('search')?'explore':kinds.includes('list_files')?'browse':'read';
+    if(kinds.includes('search'))return 'search';
+    if(kinds.includes('list_files'))return 'list';
+    return 'shell';
+  }
+  if(tool==='Patch'){
+    if(kinds.length===1&&kinds[0]==='add')return 'add';
+    if(kinds.length===1&&kinds[0]==='delete')return 'remove';
+    return 'edit';
+  }
+  switch(tool==='Action'?s.actionName:tool){
+    case 'Read':case 'read':return 'read';
+    case 'Grep':case 'grep':case 'file_search_call':return 'search';
+    case 'Glob':case 'glob':case 'list':return 'list';
+    case 'Write':case 'write':return 'write';
+    case 'Edit':case 'edit':case 'NotebookEdit':case 'patch':return 'edit';
+    case 'apply_patch':return 'patch';
+    case 'Bash':case 'bash':case 'shell':case 'exec_command':return 'shell';
+    case 'write_stdin':return 'input';
+    case 'exec':case 'js':return 'script';
+    case 'sleep':case 'clock.sleep':return 'pause';
+    case 'wait':case 'wait_agent':return 'wait';
+    case 'permission':return 'permission';
+    case 'tool_search':case 'ToolSearch':return 'tools';
+    case 'WebSearch':case 'websearch':case 'web_search_call':return 'webSearch';
+    case 'WebFetch':case 'webfetch':return 'webOpen';
+    case 'ImageView':case 'view_image':return 'view';
+    case 'image_generation':case 'image_generation_call':return 'draw';
+    case 'spawn_agent':return 'helper';
+    case 'Task':case 'task':case 'Agent':case 'send_message':case 'followup_task':return 'consult';
+    case 'compact':return 'compact';
+    default:return 'generic';
+  }
+}
+function actionState(s,live){
+  if(s.isError||s.outcome==='failed')return 'error';
+  if(s.outcome==='pending'||s.outcome==='queued')return 'pending';
+  if(s.outcome==='unknown')return 'unknown';
+  // A patch request result is not evidence of a successful FileChange.
+  if(s.tool==='apply_patch')return 'unknown';
+  if(s.outcome==='finished'||s.outcome==='accepted')return 'done';
+  if(s.tool==='Patch')return 'unknown';
+  if(s.outbound||s.tool==='send_to_peer')return live&&!s.completed?'pending':'unknown';
+  // The wrapper can return a background handle without finishing the script.
+  if((s.tool==='exec'||s.tool==='wait')&&!s.mcpTool&&!s.mcpServer){
+    if(s.scriptCompleted||s.output?.startsWith('Script completed\n'))return 'done';
+  }else if(s.completed||s.output!==undefined)return 'done';
+  return live?s.tool==='permission'?'pending':'running':'unknown';
+}
+function helperPhrase(text){
+  if(text==='Помощник · Запущен')return 'Запустил помощника';
+  if(!text?.startsWith('Помощник · Завершено'))return 'Действие помощника';
+  const counts=[];
+  for(const item of (text.split(' · ')[2]||'').split(', ')){
+    const m=/^(JavaScript|Shell|MCP|Web|Patch|Action)(?: ×([1-9]\d{0,5}))?$/.exec(item);
+    if(!m)continue;
+    const units={JavaScript:['сценарий','сценария','сценариев'],Shell:['команда','команды','команд'],
+      MCP:['вызов интеграции','вызова интеграций','вызовов интеграций'],Web:['веб-запрос','веб-запроса','веб-запросов'],
+      Patch:['правка','правки','правок'],Action:['действие','действия','действий']};
+    counts.push(actionCount(Number(m[2]||1),...units[m[1]]));
+  }
+  return 'Помощник завершил работу'+(counts.length?' · '+counts.join(', '):'');
+}
+function actionView(s,live){
+  if(s.kind==='text'&&s.phase==='helper')return {icon:'users',label:helperPhrase(s.text),state:'done',family:''};
+  if(s.tool==='interrupt')return {icon:'hourglass',label:'Работа прервана',state:'unknown',family:''};
+  if(s.tool==='session.error')return {icon:'terminal',label:'Ошибка сеанса',state:'error',family:''};
+  const type=actionType(s), state=actionState(s,live);
+  const [icon,running,done,neutral,group]=actionPhrases[type];
+  let label=state==='running'?running:state==='done'?done:neutral;
+  if(state==='error')label+=' · ошибка';
+  if(state==='unknown')label+=type==='patch'?' · применение не подтверждено':' · результат неизвестен';
+  if(state==='pending')label=type==='permission'?running:label+(s.outcome==='queued'?' · в очереди':' · жду подтверждения');
+  if(type==='integration'&&['Edge','Figma','Chrome','Safari','GitHub','Gmail','Slack','Notion','Excel','Outlook','Drive','Calendar'].includes(s.appName)){
+    label=state==='running'?'Работаю в '+s.appName:state==='done'?'Работал в '+s.appName:label+' · '+s.appName;
+  }
+  return {icon,label,state,family:state==='done'&&group?type:''};
+}
+function localActivity(family){
+  return ['read','list','search','shell','edit','write','add','remove'].includes(family);
+}
+function groupView(steps,live){
+  const first=actionView(steps[0],live);
+  if(localActivity(first.family)){
+    const types=new Set(steps.map(s=>actionView(s,live).family));
+    if(types.size>1){
+      // No unique-file counts or object names can be inferred from this
+      // projection. Use a short list of observed kinds in encounter order.
+      const parts=[];
+      const studied=['read','list','search'].some(type=>types.has(type));
+      const edited=['edit','add','remove','write'].some(type=>types.has(type));
+      if(studied||edited)parts.push(studied&&edited?'Изучал и редактировал файлы':studied?'Изучал файлы':'Редактировал файлы');
+      const commands=steps.filter(s=>actionView(s,live).family==='shell').length;
+      if(commands)parts.push(commands===1?'выполнил команду':'выполнил '+actionCount(commands,'команду','команды','команд'));
+      return {icon:edited?'pencil':'book',label:parts.join(' и ')};
+    }
+  }
+  const count=actionPhrases[first.family]?.[4];
+  return {icon:first.icon,label:count&&steps.length>1?count(steps.length):first.label};
+}
+// END ACTION PHRASES
+
 function renderCommentHtml(s, i, tkey) {
-  const long = s.text.length > 180 || s.text.split('\n').length > 4;
-  const cls = 'tcomment' + (s.open ? ' open' : (long ? ' clamp' : ''));
-  return '<div class="' + cls + '" data-turn="' + tkey + '" data-step="' + i + '">' +
-    '<span class="cglyph">‟</span>' +
-    '<span class="ctext">' + esc(s.text) + (s.textTruncated ? ' …' : '') + '</span>' +
-    (long ? '<button class="cmore" type="button">' + (s.open ? 'less' : 'more') + '</button>' : '') +
-    '</div>';
+  if(!s.text?.trim())return '';
+  return '<div class="tcomment md'+(s.phase==='final_answer'?' turn-answer':'')+'" data-turn="'+esc(tkey)+'" data-step="'+i+'">'+
+    renderMarkdown(s.text)+(s.textTruncated?' …':'')+'</div>';
 }
 
-function scriptDetail(s) {
-  return !s.mcpServer && !s.mcpTool && (s.tool === 'exec' || s.tool === 'wait') && !s.isError && (s.scriptCompleted||s.output?.startsWith('Script completed\n'));
+const actionChevron='<span aria-hidden="true" class="chev"></span>';
+function iapTitle(s){
+  const status=s.isError?'failed':s.outcome;
+  const verb=({accepted:'Отправил',queued:'В очереди',pending:'Ждёт подтверждения',failed:'Ошибка отправки'})[status]||'Статус неизвестен';
+  return 'IAP · '+(s.label||'пир')+' · '+verb;
 }
-
-// No parent call ID on nested native actions. Offer the original script
-// chronology at block level instead of attributing any event to a neighbour.
-function scriptToggle(t, block) {
-  if (!block.steps.some(x => x.step.outcome)) return '';
-  const count = block.steps.filter(x => scriptDetail(x.step)).length;
-  if (!count) return '';
-  const open = !t.collapsed && t.scriptBlocks?.has(block.ref);
-  return '<button type="button" class="script-toggle" aria-expanded="' + !!open + '">' +
-    (open ? 'Hide' : 'Show') + ' script details · ' + count + (count === 1 ? ' call' : ' calls') +
-    (open ? '' : ' hidden') + '</button>';
+function ownerReply(s,tkey){
+  // Only a real chat message renders the delivered body/album. This
+  // action still has its own receipt, position and on-demand details.
+  if(!s.outbound||s.outcome!=='accepted'||s.label!==state.meta?.owner+' · web'||!s.input||s.inputTruncated)return false;
+  return deliveredCopy(tkey,s.input,s.at);
 }
-
-function renderStepHtml(s, i, tkey) {
-  if (s.kind === 'text') return renderCommentHtml(s, i, tkey);
-  if (s.kind === 'inbound') return inboundCardHtml(s, s.open, ' data-turn="' + esc(tkey) + '" data-step="' + i + '"');
-  const running = s.output?.startsWith('Script running with cell ID ');
-  const done = s.tool==='Patch' ? s.outcome==='finished' : s.tool!=='apply_patch' &&
-    (s.outcome ? ['accepted', 'finished'].includes(s.outcome) : !running && (s.completed || s.output !== undefined));
-  const glyph = s.isError ? '✗' : s.tool==='apply_patch' ? '?' : done ? '✓' : s.outcome === 'unknown' ? '?' : s.outcome ? '◷' : '▸';
-  const mcp = !s.outbound && (s.mcpServer || s.mcpTool);
-  const wrapper = !mcp && (s.tool === 'exec' || s.tool === 'wait');
-  const cls = 'tcard' + (wrapper ? ' wrapper' : '') + (scriptDetail(s) ? ' script-detail' : '') +
-    (s.outbound ? ' outbound' : '') + (s.isError ? ' err' : done ? ' done' : '') + (s.open ? ' open' : '');
-  let name = s.outbound ? 'IAP →' : s.tool;
-  let label = s.label;
-  if(s.tool==='Patch')label=patchStatus(s);
-  if(s.tool==='apply_patch')label=s.isError?'Failed':'Request · application not confirmed here';
-  const compact = s.outbound && s.outcome === 'accepted' && !s.isError;
-  if (s.outbound && !compact) label += ' · ' + (s.isError ? 'failed' :
-    s.outcome === 'pending' ? 'confirmation pending' : s.outcome || 'unknown');
-  if (s.tool === 'exec') { name = 'JavaScript'; label = s.isError ? 'Script failed' : running ? 'Started in background' :
-    done ? 'Script completed' : ''; }
-  if (s.tool === 'wait') { name = 'Wait'; label ||= 'Collect script output'; }
-  if (s.tool === 'js' && !label) {
-    name = 'JavaScript';
-    try {
-      const args = JSON.parse(s.input);
-      if (typeof args.title === 'string') label = args.title.slice(0, 180);
-    } catch {}
+function deliveredCopy(tkey,text,at){
+  if(!text||!Number.isFinite(at)||text==='[restricted]')return false;
+  const peer=tkey.split(':')[0];
+  const turns=state.turns[peer]||[];
+  const index=turns.findIndex(t=>t.key===tkey);
+  if(index<0)return false;
+  const t=turns[index],next=turns[index+1];
+  return ledgerMessages(peer).some(m=>{
+    if(m.dir!=='in'||m.text!==text||m.id<=t.afterId)return false;
+    const ms=Date.parse(m.ts);
+    return Math.abs(ms-at)<60000&&(!next||ms<next.startedAt);
+  });
+}
+function renderStepHtml(s, i, tkey, live=false) {
+  if(s.kind==='inbound')return inboundCardHtml(s,s.open,' data-turn="'+esc(tkey)+'" data-step="'+i+'"');
+  if(s.kind==='text'&&s.phase!=='helper'){
+    if(s.phase==='final_answer'&&!s.textTruncated&&deliveredCopy(tkey,s.text,s.at))return '';
+    return renderCommentHtml(s,i,tkey);
   }
-  let body = '';
-  if ((s.open || s.outbound) && s.input) {
-    body += '<pre class="io"><span class="iolabel">' + (s.outbound ? 'message' : 'input') + (s.inputTruncated ? ' (truncated)' : '') +
-      '</span>' + esc(s.input) + '</pre>';
-  }
-  if (s.open && s.output) {
-    body += '<pre class="io"><span class="iolabel">result' + (s.outputTruncated ? ' (truncated)' : '') +
-      '</span>' + esc(s.output) + '</pre>';
-  }
-  if(s.outbound&&s.messageId)body=iapSlot(s,body);
+  const v=actionView(s,live);
+  const problem=v.state==='error'||s.isError||v.state==='pending'||s.outbound&&s.outcome!=='accepted'||s.tool==='interrupt';
+  const privateStep=!!s.detailId;
+  const inline=!privateStep&&!s.outbound&&(s.input!=null||s.output!=null);
+  const flat=!privateStep&&!inline;
+  const open=privateStep?disclosures.has(s):s.open;
+  const cls='tcard'+(s.outbound?' outbound':'')+(problem?' unresolved':'')+(v.state==='unknown'?' uncertain':'')+
+    (v.state==='error'||s.isError?' err':v.state==='done'?' done':'')+(open?' open':'')+
+    (privateStep?' private':flat?' flat':'');
+  // Signed captions use the existing short-lived owner channel. No
+  // guessing subjects from arguments or requests for tool details here.
   const caption=/^[a-f0-9]{32}$/.test(s.webTitleId)&&['MCP','Computer Use','Web'].includes(s.tool)
     ? '<span class="web-caption" data-caption="'+esc(s.tool)+'" data-iap-id="'+s.webTitleId+'"></span>':'';
-  const category=s.webAction?'web-title':mcp?'mcp-title':s.actionName||s.actionKinds?'action-title':'';
-  const title=mcp?'MCP'+(s.mcpServer?' · '+s.mcpServer:'')+(s.mcpTool?' → '+s.mcpTool:'')+
-    (s.appName&&s.appName!==s.mcpServer?' · '+s.appName:'')+(s.actionName&&s.actionName!==s.mcpTool?' · '+s.actionName:''):
-    name+(s.webAction?' · '+s.webAction:s.actionName?' · '+s.actionName:s.actionKinds?' · '+s.actionKinds.join(' · '):'');
-  return '<div class="' + cls + (s.outbound?s.detailId?' private':' flat open':s.input||s.output?'':' private') + '" data-turn="' + esc(tkey) + '" data-step="' + i + '">' +
-    '<div class="thdr" role="button" tabindex="0" aria-expanded="'+!!(s.open||s.outbound&&!s.detailId)+'">' + (compact ? '' : '<span class="tglyph">' + glyph + '</span>') +
-    '<span class="'+(category||'tname')+'">'+esc(title)+caption+'</span>' +
-    (!mcp && label ? '<span class="tlabel">' + esc(label) + '</span>' : '') + '<span class="chev">⌄</span></div>' +
-    (s.outbound&&s.detailId?body+'<div class="tbody"></div>':'<div class="tbody">' + body + '</div>')+'</div>';
+  const label=s.outbound?iapTitle(s):v.label;
+  let message='',body='';
+  if(s.outbound&&!ownerReply(s,tkey)){
+    message=s.input?'<div class="inbody">'+esc(s.input)+(s.inputTruncated?' …':'')+'</div>':'';
+    if(s.messageId)message=iapSlot(s,message);
+  }
+  if(inline&&open)for(const key of ['input','output']){
+    if(s[key]===undefined)continue;
+    body+='<pre class="io" data-field="'+key+'"><span class="iolabel">'+(key==='input'?'Ввод':'Результат')+
+      (s[key+'Truncated']?' · фрагмент':'')+'</span>'+esc(s[key])+'</pre>';
+  }
+  return '<div class="'+cls+'" data-turn="'+esc(tkey)+'" data-step="'+i+'">'+
+    '<div class="thdr"'+(flat?'':' role="button" tabindex="0" aria-expanded="'+!!open+'"')+'>'+
+    actionIcon(v.icon)+'<span class="tname"><span class="action-label">'+esc(label)+'</span>'+caption+'</span>'+
+    (flat?'':actionChevron)+'</div>'+message+(flat?'':'<div class="tbody">'+body+'</div>')+'</div>';
+}
+
+// Group consecutive *observed* operations, never infer that a particular
+// script caused its neighbour. The disclosure retains exact source order,
+// including wrappers. A message, helper, pending result or error is a fence.
+function actionRows(t,block){
+  const runs=[];
+  const focused=document.activeElement?.closest('.tcard');
+  const focusIdx=focused?.dataset.turn===t.key&&!focused.closest('.action-group')?Number(focused.dataset.step):-1;
+  const push=(entry,family,wrappers=[])=>{
+    let run=runs.at(-1);
+    if(!family||family!==run?.family){
+      run={family,entries:[],actions:[]};
+      runs.push(run);
+    }
+    run.entries.push(...wrappers,entry);
+    run.actions.push(entry.step);
+  };
+  let wrappers=[];
+  const flush=()=>{
+    for(const entry of wrappers)push(entry,'script');
+    wrappers=[];
+  };
+  for(const entry of block.steps){
+    const s=entry.step;
+    // Do not reparent a standalone control while its command is being
+    // inspected (including the transition from running to completed).
+    const inspected=disclosures.get(s)?.card;
+    if((!s.kind||s.kind==='tool')&&entry.idx!==focusIdx&&
+       (!inspected||inspected.closest('.action-group'))){
+      const v=actionView(s,t.live);
+      if(v.state==='done'&&s.scriptCompleted&&(s.tool==='exec'||s.tool==='wait')&&!s.mcpServer){
+        wrappers.push(entry);
+        continue;
+      }
+      if(v.family&&!s.webTitleId){
+        push(entry,localActivity(v.family)?'local':v.family,wrappers);
+        wrappers=[];
+        continue;
+      }
+    }
+    flush();
+    push(entry,'');
+  }
+  flush();
+  return runs.map(({entries,actions})=>{
+    const inner=entries.map(({step,idx})=>renderStepHtml(step,idx,t.key,t.live)).join('');
+    if(entries.length===1)return inner;
+    const key=String(entries[0].idx);
+    const v=groupView(actions,t.live);
+    const open=!!t.groups?.has(key)||entries.some(({step})=>disclosures.has(step)||step.open);
+    return '<div class="action-group" data-group="'+key+'"><button type="button" class="group-toggle" aria-expanded="'+open+'">'+
+      actionIcon(v.icon)+'<span>'+esc(v.label)+'</span>'+actionChevron+'</button><div class="group-body">'+inner+'</div></div>';
+  }).join('');
 }
 
 // Карточка входящего IAP-конверта. Дизайн ЗАФИКСИРОВАН владельцем (17.07:
@@ -4036,18 +4247,23 @@ function renderStepHtml(s, i, tkey) {
 function inboundCardHtml(inb, open, attrs) {
   const rt = inb.fromRuntime || '';
   const meta = [];
-  if (inb.sentAt) meta.push('<span class="ints">' + esc(inb.sentAt) + '</span>');
+  const wire=inb.sentAt||'';
+  const absolute=/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.test(wire)&&Number.isFinite(Date.parse(wire));
+  // A bare IAP wall clock is not UTC. Prefer an actual receipt instant
+  // where available, without assigning the envelope an invented offset.
+  const stamp=absolute?fmtTs(wire):Number.isSafeInteger(inb.at)?'Получено '+fmtTs(inb.at):wire&&wire+' · без часового пояса';
+  if(stamp)meta.push('<span class="ints" title="'+esc(wire)+'">'+esc(stamp)+'</span>');
   if (inb.topic) meta.push('<span class="intopic">' + esc(inb.topic) + '</span>');
   if (inb.attachments && inb.attachments.length) meta.push('<span class="inatt">📎 ' + inb.attachments.length + '</span>');
   const longBody = inb.body.length > 180 || inb.body.split('\n').length > 4;
   const bodyCls = 'inbody' + (open ? ' open' : (longBody ? ' clamp' : ''));
   const more = longBody
-    ? '<button class="inmore" type="button">' + (open ? 'less' : 'more') + '</button>' : '';
+    ? '<button class="inmore" type="button">' + (open ? 'Свернуть' : 'Читать целиком') + '</button>' : '';
   const trunc = inb.bodyTruncated
-    ? '<div class="intrunc">body truncated by the engine (32KB safety cap)</div>' : '';
+    ? '<div class="intrunc">Показана часть сообщения · лимит 32 КБ</div>' : '';
   const preview='<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more;
   return '<div class="inbound"' + attrs + '>' +
-    '<div class="inmeta"><span class="incaret">◂</span>' +
+    '<div class="inmeta"><span class="incaret">◂ IAP</span>' +
     '<span class="infrom">' + esc(inb.from) + '</span>' +
     (rt ? '<span class="inrt" style="color:' + runtimeColor(rt) + '">' + esc(rt) + '</span>' : '') +
     meta.join('') + '</div>' +
@@ -4057,73 +4273,77 @@ function renderInboundHtml(t) {
   return t.inbound ? inboundCardHtml(t.inbound, t.inboundOpen, '') : '';
 }
 
-// Блок = подряд идущий во ВРЕМЕНИ кусок хода (между сообщениями). Ход, разорванный
-// отправкой ответа, даёт два блока; ход без отправок — один, как и раньше.
-function renderTurnHtml(block) {
-  const t = block.turn;
-  const isFirst=block.startsTurn,isLast=block.endsTurn;
-  const live = t.live && isLast; // пульс — только у куска, который идёт прямо сейчас
-  const state_ = live ? '<span class="pulse"></span><span class="tstate">Working</span>'
-                      : '<span class="tstate">Worked' + (isLast && !t.live ? ' ' + fmtDur(t.durationMs || 0) : '') + '</span>';
-  // Шапка-причина: кто дёрнул пира — видна и у свёрнутого блока. Только у ПЕРВОГО
-  // куска: причина породила ход целиком, а не каждый его кусок.
-  const cause = isFirst && t.inbound ? '<span class="tcause" title="incoming IAP">◂ ' + esc(t.inbound.from) + '</span>' : '';
-  const empty = !block.steps.length && !(isLast && t.thinking) && !(isFirst && t.inbound);
-  const hasSteps = block.steps.length || (isLast && t.thinking);
-  const stepsInner = hasSteps
-    ? block.steps.map(({ step, idx }) => renderStepHtml(step, idx, t.key)).join('') +
-      (isLast && t.thinking ? '<div class="thinkrow">⋯ thinking</div>' : '')
-    : '<div class="thinkrow">' + (t.live ? 'no steps yet' : 'no tool calls') + '</div>';
-  const inner = (isFirst ? renderInboundHtml(t) : '') + stepsInner;
-  return '<div class="turn' + (live ? ' live' : '') + (t.collapsed ? ' collapsed' : '') +
-    (empty ? ' empty' : '') + '" data-turn="' + t.key + '" data-block="' + esc(block.ref) + '">' +
-    '<div class="thead" tabindex="0" role="button" aria-expanded="' + !t.collapsed + '" title="' + esc(t.runtime || '') + '">' + state_ +
-    '<span class="tinfo">' + turnInfo(t, block, isLast) + '</span>' + cause +
-    (empty ? '' : '<span class="chev">⌄</span>') + '</div>' +
-    scriptToggle(t, block) + '<div class="tlist">' + inner + '</div></div>';
+// A turn can be split by several real messages. Only the first segment
+// owns the disclosure, and the last owns the final count. All segments
+// occupy their actual ledger positions, including any confirmed answer.
+function workDuration(ms){
+  return fmtDur(ms).replace('h',' ч').replace('m',' мин').replace('s',' с');
 }
+function renderTurnHtml(block) {
+  const t=block.turn, first=block.startsTurn, last=block.endsTurn;
+  const work=!!(t.live||t.inbound||t.steps.some(s=>
+    s.kind!=='text'||s.phase!=='final_answer'&&s.text?.trim()));
+  const collapsed=work&&t.collapsed;
+  const title=t.live?'<span class="pulse"></span>Работает':
+    t.incomplete?'Выполнение прервано':'Работал '+workDuration(t.durationMs||0);
+  const head=first&&work?'<div class="thead" tabindex="0" role="button" aria-expanded="'+!collapsed+'">'+
+    title+(t.live?'<span class="tinfo">'+turnInfo(t,block,true)+'</span>':'')+actionChevron+'</div>':'';
+  let body=(first?renderInboundHtml(t):'')+actionRows(t,block);
+  if(last&&!t.live&&t.tokens)body+='<div class="stats">'+esc(t.runtime||'')+' · '+fmtTokens(t.tokens)+'</div>';
+  return '<div class="turn'+(t.live?' live':'')+(collapsed?' collapsed':'')+'" data-turn="'+esc(t.key)+'" data-block="'+esc(block.ref)+'">'+
+    head+(body?'<div class="tlist">'+body+'</div>':'')+'</div>';
+}
+// END ACTION HISTORY
 
-// Точечный патч кусков ОДНОГО хода — лента вокруг не трогается (никаких дёрганий).
-// Если состав кусков изменился (пир отправил ответ → ход разорвался, появился новый
-// кусок), точечным патчем не обойтись: пересобираем ленту целиком.
-function patchTurn(t, change, step) {
-  if (t.peer !== state.selected) return;
-  const log = $('log');
-  const blocks = blocksForTurn(t);
-  const nodes = blocks.map(b => log.querySelector('.turn[data-block="' + b.ref + '"]'));
-  if (nodes.some(n => !n) || nodes.length !== log.querySelectorAll('.turn[data-turn="' + t.key + '"]').length) {
-    renderLog(true);
+// Reconcile one activity block without replacing an unchanged paragraph,
+// focused button, signed caption, selected range or an open detail node.
+// Keys are scoped by the server turn, never by tool, label or contents.
+function historyKey(n){
+  if(n.nodeType!==1)return n.nodeName;
+  const d=n.dataset;
+  return n.localName+':'+(n.classList[0]||'')+':'+(d.step??d.group??d.iapId??'');
+}
+function patchHistoryNode(node,next){
+  if(node.nodeType!==1){
+    if(node.nodeValue!==next.nodeValue)node.nodeValue=next.nodeValue;
     return;
   }
-  const nearBottom = syncReading();
-  // Fast path only for a stable single live block. Splits, out-of-order
-  // insertions and placeholder transitions still use the full ledger render.
-  let patched = false;
-  if (change && t.live && blocks.length === 1 && !nodes[0].querySelector('.thinkrow')) {
-    const b = blocks[0], list = nodes[0].querySelector('.tlist');
-    if (change === 'tokens') patched = true;
-    if (change === 'append' && b.steps.at(-1)?.step === step && b.steps.length > 1 &&
-        Number(list.lastElementChild?.dataset.step) === b.steps.at(-2).idx) {
-      list.insertAdjacentHTML('beforeend', renderStepHtml(step, t.steps.length - 1, t.key));
-      patched = true;
-    }
-    if (change === 'result') {
-      const index = t.steps.indexOf(step);
-      const card = list.querySelector('.tcard[data-step="' + index + '"]');
-      if (card) { card.outerHTML = renderStepHtml(step, index, t.key); patched = true; }
-    }
-    if (patched) {
-      nodes[0].querySelector('.tinfo').textContent = turnInfo(t, b, true);
-      if (step?.outcome || (change === 'result' && scriptDetail(step))) {
-        const toggle = scriptToggle(t, b), old = nodes[0].querySelector('.script-toggle');
-        if (old) old.outerHTML = toggle;
-        else if (toggle) list.insertAdjacentHTML('beforebegin', toggle);
-      }
-    }
+  if(node.hasAttribute('data-iap-id')&&iapBodies.get(node.dataset.iapId)?.slot===node)return;
+  if(node.classList.contains('tbody')&&node.closest('.private.open'))return;
+  if(node.isEqualNode(next))return;
+  for(const a of [...node.attributes])if(!next.hasAttribute(a.name))node.removeAttribute(a.name);
+  for(const a of next.attributes)if(node.getAttribute(a.name)!==a.value)node.setAttribute(a.name,a.value);
+  let cur=node.firstChild;
+  for(const fresh of [...next.childNodes]){
+    if(cur&&historyKey(cur)===historyKey(fresh)){
+      patchHistoryNode(cur,fresh);cur=cur.nextSibling;
+    }else node.insertBefore(fresh,cur);
   }
-  if (!patched) blocks.forEach((b, i) => { nodes[i].outerHTML = renderTurnHtml(b); });
-  if(!patched || change!=='tokens')reconcileIap();
-  if(!nearBottom || !t.scriptBlocks?.size || disclosures.size)preserveReading();else notePosition();
+  while(cur){const n=cur.nextSibling;cur.remove();cur=n}
+}
+function updateBlock(node,html){
+  if(!html||paintedBlocks.get(node)===html)return;
+  const tpl=document.createElement('template');
+  tpl.innerHTML=html;
+  patchHistoryNode(node,tpl.content.firstElementChild);
+  paintedBlocks.set(node,html);
+}
+function patchTurn(t,change) {
+  if(t.peer!==state.selected)return;
+  const blocks=blocksForTurn(t);
+  const nodes=blocks.map(b=>chatLog.querySelector('.turn[data-block="'+CSS.escape(b.ref)+'"]'));
+  if(nodes.some(n=>!n)||nodes.length!==chatLog.querySelectorAll('.turn[data-turn="'+CSS.escape(t.key)+'"]').length){
+    renderLog(true);return;
+  }
+  if(change==='tokens'&&nodes.length){
+    const clock=nodes[0].querySelector('.tinfo');
+    if(clock)clock.textContent=turnInfo(t,blocks[0],true);
+    return;
+  }
+  syncReading();
+  blocks.forEach((b,i)=>updateBlock(nodes[i],renderTurnHtml(b)));
+  reconcileIap();
+  preserveReading();
 }
 
 // Ход по его СЕРВЕРНОЙ идентичности (turnId = id durable-записи). Ищем с конца:
@@ -4176,7 +4396,7 @@ function handleActivity(e) {
       // МЕСТЕ, второй объект не плодим; начало хода — истинное, прежнее.
       fresh.key = prev.key;
       fresh.startedAt = prev.startedAt;
-      fresh.scriptBlocks = prev.scriptBlocks;
+      fresh.groups=prev.groups;fresh.manual=prev.manual;
       fresh.collapsed = prev.collapsed;
       fresh.keepIap = prev.keepIap;
       fresh.expiredIap = prev.expiredIap;
@@ -4209,7 +4429,7 @@ function handleActivity(e) {
     // Конверт-причина хода: кто дёрнул пира и о чём. Кладём на ход целиком —
     // рендерится шапкой-причиной (◂ from) + разворачиваемой карточкой конверта.
     t.inbound = {
-      messageId:e.messageId, from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence,
+      messageId:e.messageId, at:e.at, from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence,
       sentAt: e.sentAt, topic: e.topic, body: e.body,
       bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [],
     };
@@ -4231,7 +4451,9 @@ function handleActivity(e) {
   }
   if (e.kind === 'text') {
     // Реплика агента встаёт в ленту хода на своё место, рядом с действиями.
-    t.steps.push({ kind: 'text', at: e.at, text: e.text, textTruncated: !!e.textTruncated, open: false });
+    if(typeof e.text!=='string'||!e.text.trim())return;
+    t.steps.push({kind:'text',at:e.at,text:e.text,textTruncated:!!e.textTruncated,open:false,
+      seq:ordered?e.seq:undefined,phase:['commentary','final_answer','helper'].includes(e.phase)?e.phase:undefined});
     t.thinking = false;
     patchTurn(t);
     return;
@@ -4242,6 +4464,7 @@ function handleActivity(e) {
     if(e.detailId)s.detailId=e.detailId;
     if(e.messageId)s.messageId=e.messageId;
     s.completed=e.completed;s.scriptCompleted=e.scriptCompleted;
+    if(e.isError)s.isError=true;
     if (e.outcome) Object.assign(s, { outcome: e.outcome, outbound: e.outbound,
       isError: e.isError, output: e.output, outputTruncated: e.outputTruncated });
     if (e.label !== undefined) s.label = e.label;
@@ -4282,23 +4505,24 @@ function handleActivity(e) {
     t.thinking = false;
     t.durationMs = e.durationMs;
     if (e.tokens) t.tokens = e.tokens;
-    t.collapsed = !t.keepIap && !hasDisclosure(t) && !t.scriptBlocks?.size && !(peer===state.selected && !followTail && readingAnchor?.attr==='block' && blocksForTurn(t).some(b=>b.ref===readingAnchor.id));
+    if(Number.isSafeInteger(e.finalSeq)&&e.finalSeq>0&&ordered&&e.finalSeq<e.seq){
+      const final=t.steps.find(s=>s.kind==='text'&&s.seq===e.finalSeq);
+      if(final&&!final.phase&&!final.textTruncated)final.phase='final_answer';
+    }
+    if(!t.manual)t.collapsed=!t.keepIap&&!hasDisclosure(t)&&!t.groups?.size&&
+      !(peer===state.selected&&readingTurn(t));
     patchTurn(t);
     return;
   }
 }
 
-// Тикер живого хода правит только счётчик в шапке ПОСЛЕДНЕГО куска (идущего прямо
-// сейчас) — не перерисовывает ленту.
+// One live clock on the single disclosure control, even across messages.
 setInterval(() => {
   if (!state.selected) return;
   const t = liveTurn(state.selected);
   if (!t) return;
-  const blocks = blocksForTurn(t);
-  const last = blocks[blocks.length - 1];
-  if (!last) return;
-  const node = document.querySelector('#log .turn[data-block="' + last.ref + '"] .tinfo');
-  if (node) node.textContent = turnInfo(t, last, true);
+  const node=chatLog.querySelector('.turn.live[data-turn="'+CSS.escape(t.key)+'"] .tinfo');
+  if(node){const info=turnInfo(t,null,true);if(node.textContent!==info)node.textContent=info}
 }, 1000);
 
 // ── activity summary (панель: «чем занят») ─────────────────────────────────────
@@ -4351,7 +4575,7 @@ function iapSlot(s,preview){
   if(!/^[0-9a-f]{32}$/.test(id))return preview;
   const restricted=!preview||/^\[restricted\]$/i.test(s.outbound?s.input:s.body);
   return '<div class="iap-slot" data-iap-id="'+id+'">'+
-    (restricted?'<button type="button" class="iap-read">Open turn to read message</button>':preview)+'</div>';
+    (restricted?'<button type="button" class="iap-read">Открыть и прочитать</button>':preview)+'</div>';
 }
 function iapActive(d){
   return iapBodies.get(d.id)===d&&d.slot.isConnected&&d.slot.closest('.turn:not(.collapsed)')&&
@@ -4369,7 +4593,7 @@ function dropIap(d,expired=false){
   if(expired){
     (d.t.expiredIap??=new Set()).add(d.id);
     const btn=document.createElement('button');
-    btn.type='button';btn.className='iap-read';btn.textContent=d.caption?'Show title':'Message expired · read again';
+    btn.type='button';btn.className='iap-read';btn.textContent=d.caption?'Показать подпись':'Срок истёк · прочитать снова';
     d.slot.replaceChildren(btn);
     const card=d.slot.closest('.tcard');
     if(card)for(const job of disclosures.values())if(job.card===card)dropDetail(job);
@@ -4414,16 +4638,19 @@ async function fetchIap(d){
   if(d.caption){
     const ok=result?.tool===d.caption&&Object.keys(q).every(k=>result[k]===q[k])&&
       !result.unavailable&&!result.inputTruncated&&result.output===undefined&&typeof result.input==='string';
-    keepIapPosition(d.slot,()=>{d.node.textContent=ok?result.input:'Title unavailable'});
+    keepIapPosition(d.slot,()=>{
+      d.node.textContent=ok?result.input:'';
+      d.node.classList.toggle('verified-title',!!(ok&&result.input.trim()));
+    });
     return;
   }
   const valid=result?.tool==='IAP'&&Object.keys(q).every(k=>result[k]===q[k])&&result.output===undefined;
   const complete=valid&&typeof result.input==='string'&&!result.unavailable&&!result.inputTruncated;
-  const why=valid?({missing:'Original message not recorded.',incomplete:'Original message incomplete.',
-    ambiguous:'No unique message.',restricted:'Message not accessible.',limit:'Message lookup limit reached.'})[result.unavailable]:null;
+  const why=valid?({missing:'Исходное сообщение не записано.',incomplete:'Сообщение записано не полностью.',
+    ambiguous:'Нет однозначного совпадения.',restricted:'Нет доступа к сообщению.',limit:'Достигнут лимит поиска сообщений.'})[result.unavailable]:null;
   keepIapPosition(d.slot,()=>{
     d.node.className=complete?'iap-full inbody open':'intrunc';
-    d.node.textContent=complete?result.input:why||(d.status===404?'Original message unavailable. Reload history.':'Message unavailable. Reopen turn to retry.');
+    d.node.textContent=complete?result.input:why||(d.status===404?'Сообщение недоступно. Обновите историю.':'Сообщение недоступно. Сверните и снова раскройте ход.');
   });
 }
 // Queue order is DOM order, not arrival order. At each free channel
@@ -4461,13 +4688,14 @@ function reconcileIap(){
   iapQueue.length=0;
   const keep=new Set();
   for(const slot of chatLog.querySelectorAll('.turn:not(.collapsed) [data-iap-id]')){
+    if(slot.closest('.group-body')?.previousElementSibling?.getAttribute('aria-expanded')==='false')continue;
     const id=slot.dataset.iapId,block=slot.closest('.turn');
     const t=turnById(state.selected,block.dataset.turn);
     if(!t||t.collapsed||keep.has(id))continue;
     if(t.pauseIap||t.expiredIap?.has(id)){
       if(!slot.querySelector('.iap-read')){
         const btn=document.createElement('button');
-        btn.type='button';btn.className='iap-read';btn.textContent=slot.dataset.caption?'Show title':'Read message';
+        btn.type='button';btn.className='iap-read';btn.textContent=slot.dataset.caption?'Показать подпись':'Прочитать сообщение';
         slot.replaceChildren(btn);
       }
       continue;
@@ -4589,7 +4817,7 @@ function showCommand(line,label,tool,value){
     if(JSON.stringify(record)!==value.replace(/"(?:[^"\\]|\\.)*"|\s+/g,m=>m[0]==='"'?m:''))return false;
   }catch{return false}
   const array=Array.isArray(record);
-  const shell=label.textContent==='input'&&['Shell','shell','exec_command','Bash','bash'].includes(tool);
+  const shell=line.dataset.field==='input'&&['Shell','shell','exec_command','Bash','bash'].includes(tool);
   const argv=shell&&array&&record.every(v=>typeof v==='string');
   const command=argv||shell&&['cmd','command'].some(k=>typeof record[k]==='string');
   if(!Object.keys(record).length)return false;
@@ -4600,16 +4828,16 @@ function showCommand(line,label,tool,value){
   list.className='argv';
   const simple=argv&&record.length===3&&/^(?:\/(?:usr\/)?bin\/)?(?:zsh|bash|sh|dash)$/.test(record[0])&&
     ['-c','-lc'].includes(record[1])&&record[2]!=='';
-  if(command)label.textContent='Command';
+  if(command)label.textContent='Команда';
   if(simple){
     const command=document.createElement('span');
     command.className='shell-line';list.append(command);
-    label.textContent='Shell';
+    label.textContent='Команда';
   }
   for(const [key,v] of args){
     const arg=document.createElement('span'),name=document.createElement('span');
     name.className='arg-name';
-    name.textContent=(argv?'argv['+key+']':array?'['+key+']':key)+(v===''?' · empty string':typeof v==='string'?'':' · JSON');
+    name.textContent=(argv?'argv['+key+']':array?'['+key+']':key)+(v===''?' · пустая строка':typeof v==='string'?'':' · JSON');
     arg.className='arg-value';
     arg.textContent=typeof v==='string'?v:JSON.stringify(v,null,2);
     if(!simple)list.append(name,arg);
@@ -4642,8 +4870,8 @@ function patchRows(value){
   return value.split('\n');
 }
 function patchStatus(s){
-  return s.isError||s.outcome==='failed'?'Failed · attempted changes':
-    s.outcome==='finished'?'Applied':'Attempt · outcome unknown';
+  return s.isError||s.outcome==='failed'?'Ошибка изменения':
+    s.outcome==='finished'?'Изменения применены':'Результат изменения неизвестен';
 }
 function usableDetail(){
   return modeVisible() && detailMode?.enabled && Date.now()<detailLease;
@@ -4673,26 +4901,33 @@ async function disclose(card,s,t,refresh=false){
     body.textContent=text;
     preserveReading();
   };
-  if(!detailId){show('Details unavailable for this source or restricted step.');return}
-  if(!refresh)show('Loading details…');
+  if(!detailId){show('Нет доступа к деталям этого шага.');return}
+  if(!refresh)show('Загружаю подробности…');
   const result=await detailRequest('/api/tool-detail',{peer,turnId,detailId,revision},job.controller,job);
+  // A page that overlaps this request may have adopted the exact same
+  // scoped detail handle into its durable record.
+  t=job.t;s=job.s;
   if(disclosures.get(s)!==job||Date.now()>=job.expires||!card.isConnected||!usableDetail()||detailMode.revision!==revision||
     state.selected!==peer||!allowed(peer)||turnById(peer,turnId)!==t||t.steps[Number(card.dataset.step)]!==s)return;
   if(!result||result.peer!==peer||result.turnId!==turnId||result.detailId!==detailId||result.tool!==s.tool||result.revision!==revision){
     if([401,403,409].includes(job.status)){applyMode(null);readMode();return}
-    show(({404:'Exact invocation no longer available. Reload history.',403:'Access denied.',409:'Mode or session changed.',200:'Detail response did not match this step.'})[job.status]||'Could not load details. Close and reopen to retry.');
+    show(({404:'Действие недоступно. Обновите историю.',403:'Нет доступа.',409:'Режим или сеанс изменился.',200:'Ответ не соответствует этому действию.'})[job.status]||'Не удалось получить данные. Сверните и снова раскройте шаг.');
     readMode();return;
   }
   syncReading();
   body.replaceChildren();
   if(result.unavailable){
-    show(({missing:'Primary event not found or rotated.',incomplete:'Primary record incomplete.',ambiguous:'No unique match in primary records.',restricted:'Restricted source or step.',limit:'Primary lookup limit reached.'})[result.unavailable]||'Details unavailable.')
+    show(({missing:'Запись не найдена.',incomplete:'Запись неполная.',ambiguous:'Нет однозначного совпадения.',restricted:'Доступ к записи ограничен.',limit:'Достигнут лимит поиска.'})[result.unavailable]||'Подробности недоступны.')
     return
   }
-  const status=s.tool==='Patch'?patchStatus({outcome:result.outcome||s.outcome,isError:result.isError||s.isError}):s.tool==='apply_patch'?(s.isError?'Failed':'Request · application not confirmed here'):
-    result.isError||s.isError?'Error':result.outcome||s.outcome||
-    (result.completed||s.completed||result.output!==undefined?'Completed':t.live?'No result yet':'Result not recorded');
-  body.append(document.createTextNode((result.source?'Source: '+result.source+' · ':'')+status));
+  const outcome=result.outcome||s.outcome;
+  const failed=result.isError||s.isError||outcome==='failed';
+  const status=s.tool==='Patch'?patchStatus({outcome,isError:failed}):failed?'Ошибка':
+    s.tool==='apply_patch'?'Запрос · применение не подтверждено':
+    ({accepted:'Принято',pending:'Ждёт подтверждения',queued:'В очереди',unknown:'Результат неизвестен',finished:'Выполнено'})[outcome]||
+    (result.completed||s.completed||result.output!==undefined?'Выполнено':t.live?'В процессе':'Результат не записан');
+  const technical=[s.tool,s.mcpServer,s.mcpTool,s.actionName].filter(Boolean).join(' · ');
+  body.append(document.createTextNode(technical+' · '+(result.source?result.source+' · ':'')+status));
   for(const key of ['label','input','output']){
     let value=result[key];
     const truncated=result[key+'Truncated'];
@@ -4710,10 +4945,10 @@ async function disclose(card,s,t,refresh=false){
     if(value===undefined&&!truncated&&!reason)continue;
     const line=document.createElement('pre'),label=document.createElement('span');
     line.dataset.field=key;line.className='io';label.className='iolabel';
-    label.textContent=(key==='output'&&result.isError?'error':key)+(truncated?' (truncated)':'');
+    label.textContent=(key==='output'&&result.isError?'Ошибка':({input:'Ввод',output:'Вывод',label:'Описание'})[key])+(truncated?' · фрагмент':'');
     line.append(label);
     if(s.tool==='Patch'&&key==='input'&&!reason&&typeof value==='string'){
-      label.textContent=(result.source==='codex'?'Changes':'Files · diff not recorded')+(truncated?' (truncated)':'');
+      label.textContent=(result.source==='codex'?'Изменения':'Файлы · изменения не записаны')+(truncated?' · фрагмент':'');
       const rows=value.length<500000?patchRows(value):null;
       if(!rows||rows.length>10000)line.append(document.createTextNode(value));
       else for(let i=0;i<rows.length;i++){
@@ -4723,7 +4958,7 @@ async function disclose(card,s,t,refresh=false){
         line.append(span);
       }
     }else if(key==='label'||truncated||reason||!showCommand(line,label,s.tool,value))
-      line.append(document.createTextNode(reason?'Unavailable: '+reason:typeof value==='string'?value:'Unavailable'));
+      line.append(document.createTextNode(reason?'Недоступно: '+reason:typeof value==='string'?value:'Недоступно'));
     body.append(line);
   }
   if(!body.childElementCount)body.append(document.createTextNode(' · Not recorded or no result yet.'));
@@ -7235,20 +7470,27 @@ $('log').addEventListener('click', e => {
     }
   }
   if(read){if(!detailMode)readMode();else if(!detailMode.enabled)$('detailBtn').click();return}
-  const toggle = e.target.closest('.script-toggle');
-  if (toggle) {
-    const block = toggle.closest('.turn');
-    const t = turnById(state.selected, block.dataset.turn);
-    if (!t) return;
-    t.scriptBlocks ||= new Set();
-    if (toggle.getAttribute('aria-expanded') === 'true') t.scriptBlocks.delete(block.dataset.block);
-    else t.scriptBlocks.add(block.dataset.block);
-    t.collapsed = false;
+  const toggle=e.target.closest('.group-toggle');
+  if(toggle){
+    const row=toggle.closest('.turn'),group=toggle.closest('.action-group');
+    const t=turnById(state.selected,row.dataset.turn);
+    if(!t)return;
+    const y=toggle.getBoundingClientRect().top,key=group.dataset.group;
+    t.groups ||= new Set();
+    if(toggle.getAttribute('aria-expanded')==='true'){
+      t.groups.delete(key);
+      for(const card of group.querySelectorAll('.tcard')){
+        const step=t.steps[Number(card.dataset.step)];
+        if(!step)continue;
+        step.open=false;
+        const d=disclosures.get(step);
+        if(d)dropDetail(d);
+      }
+    }else t.groups.add(key);
     t.keepIap=true;t.pauseIap=false;
-    const top = toggle.getBoundingClientRect().top;
     patchTurn(t);
-    const next = $('log').querySelector('.turn[data-block="' + block.dataset.block + '"] .script-toggle');
-    if (next) $('log').scrollTop += Math.round(next.getBoundingClientRect().top - top);
+    chatLog.scrollTop+=Math.round(toggle.getBoundingClientRect().top-y);
+    notePosition();
     return;
   }
   const btn = e.target.closest('.spk');
@@ -7270,23 +7512,23 @@ $('log').addEventListener('click', e => {
     if (t) { t.inboundOpen = !t.inboundOpen; patchTurn(t); }
     return;
   }
-  const cmore = e.target.closest('.cmore');
-  if (cmore) {
-    // Разворот реплики — в состоянии хода, а не в DOM: patchTurn перерисовывает
-    // блок на каждом шаге и схлопнул бы его обратно.
-    const card = cmore.closest('.tcomment');
-    const t = (state.turns[state.selected] || []).find(x => x.key === card.dataset.turn);
-    const s = t && t.steps[Number(card.dataset.step)];
-    if (s) { s.open = !s.open; patchTurn(t); }
-    return;
-  }
-  const stepHdr = e.target.closest('.tcard > .thdr');
-  if (stepHdr && !stepHdr.parentElement.classList.contains('flat')) {
-    const card = stepHdr.parentElement;
-    const t = (state.turns[state.selected] || []).find(x => x.key === card.dataset.turn);
-    const s = t && t.steps[Number(card.dataset.step)];
-    if(s&&card.classList.contains('private')){disclose(card,s,t);return}
-    if (s) { syncReading(); s.open = !s.open; card.outerHTML = renderStepHtml(s, Number(card.dataset.step), t.key); if (!followTail) preserveReading(); else notePosition(); }
+  const stepHdr=e.target.closest('.tcard > .thdr[role=button]');
+  if(stepHdr){
+    const card=stepHdr.parentElement,t=turnById(state.selected,card.dataset.turn);
+    const s=t?.steps[Number(card.dataset.step)];
+    if(!s)return;
+    if(card.classList.contains('private')){
+      if(!usableDetail())return;
+      t.keepIap=true;
+      disclose(card,s,t);
+    }else{
+      t.keepIap=true;
+      const y=stepHdr.getBoundingClientRect().top;
+      s.open=!s.open;
+      patchTurn(t);
+      chatLog.scrollTop+=Math.round(stepHdr.getBoundingClientRect().top-y);
+      notePosition();
+    }
     return;
   }
   const turnHead = e.target.closest('.turn > .thead');
@@ -7294,10 +7536,10 @@ $('log').addEventListener('click', e => {
     const block = turnHead.parentElement;
     const t = (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
     if (t) {
-      clearDisclosure(t);
-      t.collapsed=!t.collapsed;t.keepIap=!t.collapsed;
-      t.pauseIap=false;t.expiredIap?.clear();
       const top=turnHead.getBoundingClientRect().top;
+      clearDisclosure(t);
+      t.manual=true;t.collapsed=!t.collapsed;t.keepIap=!t.collapsed;
+      t.pauseIap=false;t.expiredIap?.clear();
       patchTurn(t);
       const next=chatLog.querySelector('.turn[data-block="'+CSS.escape(block.dataset.block)+'"] .thead');
       if(next){chatLog.scrollTop+=Math.round(next.getBoundingClientRect().top-top);notePosition()}
@@ -7485,6 +7727,14 @@ let followTail = true;
 let viewportFrame = 0;
 let readingAnchor = null;
 let lastTop=0;
+function readingTurn(t){
+  syncReading();
+  const within=n=>n?.parentElement?.closest('.turn')?.dataset.turn===t.key;
+  const selection=window.getSelection();
+  if(!selection?.isCollapsed&&(within(selection?.anchorNode)||within(selection?.focusNode)))return true;
+  if(document.activeElement?.closest('.turn')?.dataset.turn===t.key)return true;
+  return !followTail&&readingAnchor?.attr==='block'&&readingAnchor.id.startsWith(t.key+'#');
+}
 function readPosition(){
   const rows=chatLog.children, top=chatLog.getBoundingClientRect().top;
   const y=Math.max(top,$('chatHeader').getBoundingClientRect().bottom)+6;
@@ -7496,7 +7746,15 @@ function readPosition(){
   for(let i=lo;i<rows.length;i++){
     const node=rows[i], d=node.dataset;
     const attr=['row','block','chatId'].find(k=>d[k]!=null);
-    if(attr)return {attr,id:d[attr],offset:node.getBoundingClientRect().top-top};
+    if(attr){
+      if(attr==='block'){
+        for(const step of node.querySelectorAll('[data-step]')){
+          const r=step.getBoundingClientRect();
+          if(r.height&&r.bottom>=y)return {attr,id:d[attr],step:step.dataset.step,offset:r.top-top};
+        }
+      }
+      return {attr,id:d[attr],offset:node.getBoundingClientRect().top-top};
+    }
   }
   return null;
 }
@@ -7582,7 +7840,11 @@ function preserveReading(){
   if(readingAnchor){
     const {attr,id,offset}=readingAnchor;
     const field=attr==='chatId'?'chat-id':attr;
-    const node=chatLog.querySelector('[data-'+field+'="'+CSS.escape(id)+'"]');
+    let node=chatLog.querySelector('[data-'+field+'="'+CSS.escape(id)+'"]');
+    if(readingAnchor.step!=null){
+      const step=chatLog.querySelector('[data-turn="'+CSS.escape(id.split('#')[0])+'"][data-step="'+CSS.escape(readingAnchor.step)+'"]');
+      if(step?.getClientRects().length)node=step;
+    }
     // WebKit truncates fractional assignments. Repeated restore/patch
     // cycles otherwise drift up a pixel on every negative fractional delta.
     if(node){

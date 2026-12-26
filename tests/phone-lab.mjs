@@ -133,13 +133,13 @@ esac
   }
   await page.goto(origin)
   await openPeer('delta')
-  await page.waitForFunction(()=>document.querySelector('.live .tinfo')?.textContent.includes('199k'))
+  await page.waitForFunction(()=>document.querySelector('.live .tinfo')?.textContent.match(/199(?:k| тыс\.)/))
   const samples=[]
   const sample=async id=>{
     await wait(840)
     const info=await page.evaluate(()=>{
       const live=document.querySelector('.turn.live')
-      return {labels:live?.querySelector('.tinfo')?.textContent.match(/[.\d]+k tokens/)?.[0],
+      return {labels:live?.querySelector('.tinfo')?.textContent.match(/[.,\d]+(?:k tokens| тыс\. токенов)/)?.[0],
         cards:live?.querySelectorAll('.tcard').length,top:live?.getBoundingClientRect().top}
     })
     samples.push(info);await shot('idle-'+id)
@@ -156,7 +156,7 @@ esac
     await sample('back'+i)
   }
   console.log('idle without touch',samples)
-  if(!before)assert(samples.every(s=>s.labels==='199k tokens'&&s.cards===samples[0].cards&&s.top===samples[0].top))
+  if(!before)assert(samples.every(s=>['199k tokens','199 тыс. токенов'].includes(s.labels)&&s.cards===samples[0].cards&&s.top===samples[0].top))
   else assert(samples.some(s=>s.labels==='73.7k tokens'))
   await page.tap('#back');await openPeer('alpha')
   if(manual){

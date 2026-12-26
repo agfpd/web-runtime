@@ -114,6 +114,40 @@ turn. This optional enrichment is bounded to one discovery pass, 16 files and
 4 MiB per displayed batch. It projects no child content, identifiers, tool
 detail capabilities or tokens. Existing durable history is not rewritten.
 
+#### Work history and answers
+
+Text steps in activity SSE and history can include an optional public
+`phase`: `commentary`, `helper` or `final_answer`. No private reasoning
+or other message carrier is rendered to derive this text. A later
+`turn-end.finalSeq`, when present, is a positive safe integer pointing back
+to a public unclassified text event of the same turn. For Codex this late
+binding requires the same text in a public event, an assistant final-answer
+record and a nonempty matching terminal result. For OpenCode the matching
+assistant message must complete successfully with a stop. Claude uses
+the explicit end-turn stop reason. Older unmarked speech is not promoted
+based on position. Existing stored turns are not rewritten.
+
+One disclosure controls the intermediate activity of a turn, even if real
+messages split the turn into multiple chronological blocks. Public final
+answers and actual chat messages, including media, are not inside the
+fold. A matching delivered reply can replace duplicate displayed text, but
+the corresponding IAP receipt is retained. Owner web input occupies the
+cause position even when its envelope is omitted as a duplicate. Later
+incoming IAP remains a step. A wall-clock-only stamp has no implied time
+zone: show local receipt time when known, otherwise mark it unzoned.
+
+The client groups adjacent completed actions from the same block, using
+public categories, not arguments. A mixed local group can summarize file
+inspection, changes and commands. Expanding restores the precise sequence
+including script wrappers, not a guessed invocation tree. User input,
+comments, receipts, unconfirmed outcomes and private title handles break
+runs. Pending and failed actions remain visible when the turn is folded.
+Authorized signed titles replace the generic heading; commands and outputs
+still require their own disclosure. User-opened details and reading
+position survive a turn finishing and overlapping history loads; closing
+discards private detail DOM. Test with `tests/history-lab.mjs` and
+`tests/history-reading.mjs` using synthetic journals and a local fake IAP.
+
 Direct native shell calls to `iapeer self-fresh` are session maintenance, not
 activity steps. The console hides the call and its paired result before SSE and
 turn storage. It matches the structured command of the native shell tool, not
@@ -397,7 +431,7 @@ has a 160 MiB journal budget and a 2.4 s cooperative deadline. Use a paired
 gateway with the correct HTML digest and explicit route support.
 
 Codex Patch: enable Detailed before the edit, expand the turn and select
-Patch. Only an exact FileChange commitment can disclose a diff; the file
+the change action. Only an exact FileChange commitment can disclose a diff; the file
 itself is never read. The entire batch is checked before truncation.
 Unbound entries retain names only. Applied requires completed FileChange;
 failed and unknown rows show attempted changes, not a claim about disk

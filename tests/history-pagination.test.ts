@@ -266,7 +266,7 @@ describe('client history pagination', () => {
 
 test('turn catch-up commits all pages or none, retaining disclosures and older cursor', async()=>{
   const prior={key:'boris:1',startedAt:1,collapsed:false}
-  const open={detailId:'same'}
+  const open={detailId:'same',tool:'Read'}
   const pending={key:'boris:3',live:true,startedAt:3,steps:[open]}
   const disclosures=new Map([[open,{s:open,t:pending}]])
   const state:any={turns:{boris:[prior,pending]},meta:{turnPage:12},olderTurnsBefore:{boris:1},olderTurnsBeforeId:{boris:'boris:1'}}
@@ -284,6 +284,23 @@ test('turn catch-up commits all pages or none, retaining disclosures and older c
   expect(state.turns.boris[2].live).toBe(false)
   expect(disclosures.get(state.turns.boris[2].steps[0])?.t).toBe(state.turns.boris[2])
   expect(state.olderTurnsBefore.boris).toBe(1)
+})
+
+test('overlap: only an exact tool and handle can keep an open body',async()=>{
+  const open={tool:'Shell',detailId:'same'}
+  const prior={key:'boris:3',startedAt:3,collapsed:false,steps:[open]}
+  const pinned={s:open,t:prior}
+  const disclosures=new Map([[open,pinned]])
+  const state:any={turns:{boris:[prior]},noOlderTurns:{},olderTurnsBefore:{},olderTurnsBeforeId:{},meta:{}}
+  const steps=[{tool:'Read',detailId:'same'},{tool:'Shell',detailId:'other'}]
+  const fetchJson=async()=>({status:200,body:{turns:[{...turn(3),steps}],hasOlder:false}})
+  const dropped:any[]=[]
+  const read=new Function('state','fetchJson','disclosures','liveTurn','dropDetail',
+    extract('restoreTurn')+extract('loadPeerTurns')+';return loadPeerTurns')(
+      state,fetchJson,disclosures,()=>null,(d:any)=>dropped.push(d))
+  expect(await read('boris',true)).toBe(true)
+  expect(dropped).toEqual([pinned])
+  expect(pinned.t).toBe(prior)
 })
 
 test('turn head matches subscription and changes with sessions or a late completion, not a different peer',async()=>{

@@ -1,35 +1,68 @@
-// Offline replay. Run from the checkout under test, with a local Playwright Core.
-// bun tests/actions-replay.mjs <rollout> <playwright-core-directory> <chrome> [screenshot-prefix]
+// Offline replay. No console, Fleet, live profiles or IAP required.
+// bun tests/actions-replay.mjs --synthetic <playwright-core-directory> <chrome> [screenshot-prefix]
+// To explicitly replay the original narrow clip instead, substitute its local
+// rollout path for --synthetic. Screenshots are opt-in and may contain text.
+import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, basename, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createReadStream } from 'node:fs'
 const [, , source, pw, executablePath, prefix] = process.argv
+if (!source || !pw || !executablePath) throw Error('Specify --synthetic or an explicit local clip, Playwright Core and Chrome')
 process.umask(0o077)
 const { chromium } = await import(resolve(pw, 'index.mjs'))
 const { createRichReader, ActivityEngine } = await import(resolve('src/activity.ts'))
 const { TurnStore } = await import(resolve('src/history.ts'))
-const lines = []
-const input = createInterface({ input: createReadStream(source) })
-for await (const line of input) {
-  const n = Number(line.slice(0, 100).match(/"ordinal":(\d+)/)?.[1])
-  if (n < 3521 || !n) continue
-  if (n > 3609) break
-  if (!/^\{"timestamp":"2026-12-16T10:/.test(line)) throw Error('Wrong recording')
-  // Only visible action carriers. No reasoning or model messages.
-  if (/"type":"(?:custom_tool_call(?:_output)?|function_call(?:_output)?|task_started|token_count|item_completed)"/.test(line.slice(0, 130))
-      && !line.slice(0, 400).includes('"type":"Reasoning"')) lines.push(line)
+const { ToolDetails } = await import(resolve('src/toolDetails.ts'))
+const synthetic=source==='--synthetic'
+const recipient=synthetic?'demo':'arthur'
+async function originalClip() {
+  const lines=[]
+  const input = createInterface({ input: createReadStream(source) })
+  for await (const line of input) {
+    const n = Number(line.slice(0, 100).match(/"ordinal":(\d+)/)?.[1])
+    if (n < 3521 || !n) continue
+    if (n > 3609) break
+    if (!/^\{"timestamp":"2026-12-16T10:/.test(line)) throw Error('Wrong recording')
+    // Only visible action carriers. No reasoning or model messages.
+    if (/"type":"(?:custom_tool_call(?:_output)?|function_call(?:_output)?|task_started|token_count|item_completed)"/.test(line.slice(0, 130))
+        && !line.slice(0, 400).includes('"type":"Reasoning"')) lines.push(line)
+  }
+  return lines
 }
+function syntheticClip(){
+  // Same cardinalities as the regression clip. These are data, never executed.
+  const lines=[], thread_id='test', turn_id='turn'
+  const add=(type,payload)=>lines.push(JSON.stringify({
+    timestamp:new Date(Date.parse('2026-12-16T10:49:23Z')+100*lines.length).toISOString(), type,payload
+  }))
+  const item=row=>add('event_msg',{type:'item_completed',thread_id,turn_id,item:{id:'exec-'+lines.length,status:'completed',...row}})
+  add('session_meta',{id:thread_id,source:'cli'})
+  add('event_msg',{type:'task_started',turn_id})
+  for(let i=0;i<11;i++){
+    const call_id='wrapper-'+i
+    add('response_item',{type:'custom_tool_call',name:'exec',call_id,input:'text("fixture '+i+'")'})
+    const read=()=>item({type:'CommandExecution',command:['sh','-c','cat report.txt'],parsed_cmd:[{type:'read'}],exit_code:0})
+    read()
+    if(i<3)read()
+    if(i===2||i===6||i===10)item({type:'McpToolCall',server:'iapeer',tool:'send_to_peer',
+      arguments:{personality:recipient,message:'Release 0.7.2 · '+i},
+      result:{structuredContent:{ok:true,delivered_to:{personality:recipient,runtime:'telegram'}}}})
+    add('response_item',{type:'custom_tool_call_output',call_id,output:'Script completed\nOutput: '+i})
+  }
+  return lines
+}
+const lines=synthetic?syntheticClip():await originalClip()
 const tmp = mkdtempSync(join(tmpdir(), 'web-replay-'))
 const file = join(tmp, basename(source))
-writeFileSync(file, lines.join('\n') + '\n', { mode: 0o600 })
 const pct = a => {
   a.sort((x,y) => x-y)
   return [0.5,0.95].map(q => +a[Math.ceil(q * a.length)-1].toFixed(3))
 }
 let events, turns
 try {
+  writeFileSync(file, lines.join('\n') + '\n', { mode: 0o600 })
   const read = () => createRichReader(file, 'codex', false).poll()
   for (let i=0;i<15;i++) read()
   const times = []
@@ -41,6 +74,7 @@ try {
     times.push(performance.now()-t)
   }
   const usage = process.cpuUsage(cpu)
+  if (!events.length) throw Error('No recording')
   console.log({ lines:lines.length, events:events.length, bytes:Buffer.byteLength(JSON.stringify(events)),
     readAndEncodeMs:pct(times), cpuMs:(usage.user+usage.system)/150000 })
   const watcher = {turnSteps:[],turnByCall:new Map(),steps:0}
@@ -51,129 +85,222 @@ try {
   const store = new TurnStore(db)
   store.load()
   turns = store.query()
+  // Retain the old inline replay's exact input/output assertions but use
+  // the real projected completion flags for grouping on live and reload.
+  const details=new ToolDetails({IAPEER_ROOT:tmp,HOME:tmp})
+  for(const e of events)if(e.kind==='tool-result'){
+    e.scriptCompleted=details.event({...e,peer:'tester',turnId:'tester:1'}).scriptCompleted
+  }
+  const rows=details.history(turns[0]).steps
+  turns[0].steps.forEach((s,i)=>{s.scriptCompleted=rows[i].scriptCompleted})
 } finally { rmSync(tmp,{ recursive:true, force:true }) }
-if (!events.length) throw Error('No recording')
-const browser = await chromium.launch({executablePath, headless:true})
+const scripts=turns[0].steps.filter(s=>!s.mcpServer&&!s.mcpTool&&['exec','wait'].includes(s.tool)&&s.output?.startsWith('Script completed\n'))
+const scriptIndex=turns[0].steps.findIndex(s=>s.tool==='exec'&&scripts.includes(s))
+assert.equal(scripts.length,11)
+assert(scriptIndex>=0)
+const original=turns[0].steps[scriptIndex]
+assert(original.input&&original.output)
+assert.equal(turns[0].steps.filter(s=>s.tool).length,28)
+assert.equal(turns[0].steps.filter(s=>s.outbound).length,3)
+
+function mock(){
+  window.EventSource=class extends EventTarget { close(){} }
+  window.titleCalls=[]
+  window.fetch=async(path,opts={})=>{
+    const ok=body=>new Response(JSON.stringify(body))
+    switch(new URL(path,location.href).pathname){
+      case '/api/meta':return ok({owner:'demo',accessProfile:'console-v1',toolDetails:1})
+      case '/api/fleet/snapshot':return ok({peers:[{personality:'tester',intelligence:'artificial',runtimes:[]}]})
+      case '/api/messages':return ok({messages:[],hasOlder:false})
+      case '/api/turns':return ok({turns:window.offlineTurns||[],hasOlder:false})
+      case '/api/detail-mode':return ok({enabled:false,revision:'0'.repeat(32)})
+      case '/api/tool-detail':{
+        const q=JSON.parse(opts.body)
+        titleCalls.push(q.detailId)
+        if(opts.method!=='POST'||opts.headers['X-Action-View']!=='1'||q.revision!=='1'.repeat(32)||
+           q.peer!=='tester'||q.turnId!=='tester:2')return new Response(null,{status:403})
+        if(q.detailId==='a'.repeat(32))return ok({...q,tool:'Computer Use',input:'Inspect <img> mobile layout'})
+        return ok({...q,peer:'wrong',tool:'Computer Use',input:'Wrong identity'})
+      }
+      default:return ok({})
+    }
+  }
+}
+const browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']})
 try {
-  for (const width of [390,1280]) {
-    const page = await browser.newPage({viewport:{width,height:880},offline:true})
-    await page.route('**/*', r=>r.abort())
-    const html = readFileSync('src/client.html','utf8').split('\nloadMeta();')[0]
-    await page.setContent(html + '\nstate.selected="tester";state.historyLoaded.tester=true;document.body.classList.add("chatting");</script></body></html>')
-    const metrics = await page.evaluate(events => {
-      const sample = [{kind:'turn-start',runtime:'codex'}, ...events]
-      const times = []
-      for (let i=0;i<24;i++) {
-        state.turns.tester = []
-        const start = performance.now()
-        for (const e of sample) handleActivity({...e,peer:'tester',turnId:'tester:1',ts:'2026-12-16T10:49:23Z'})
-        void document.body.offsetWidth
-        if (i>=4) times.push(performance.now()-start)
-      }
-      const log = document.querySelector('#log')
-      if (log.scrollWidth > log.clientWidth+1) throw Error('overflow')
-      log.scrollTop=0
-      return {times,cards:log.querySelectorAll('.tcard').length, sends:log.querySelectorAll('.outbound').length}
-    }, events)
-    console.log({width,cards:metrics.cards,sends:metrics.sends,liveRenderMs:pct(metrics.times)})
-    if (!metrics.cards) throw Error('empty render')
-    if (prefix) await page.screenshot({path:prefix+'-'+width+'.png'})
-    if (events.some(e=>e.outbound)) {
-      const toggle = page.locator('.script-toggle').first()
-      const details = page.locator('.script-detail')
-      const visible = page.locator('.tcard:visible')
-      const count = await visible.count()
-      if (count !== 17 || await details.count() !== 11 || !(await toggle.innerText()).includes('11 calls hidden')) throw Error('mixed block')
-      await toggle.click({timeout:1500})
-      if (await visible.count() !== 28) throw Error('missing actions')
-      const wrapper = details.first()
-      await wrapper.locator('.thdr').click()
-      const before = (await wrapper.boundingBox()).y
-      await page.evaluate(()=>{
-        const add=e=>handleActivity({...e,peer:'tester',turnId:'tester:1'})
-        add({kind:'tokens',tokens:123})
-        add({kind:'tool',tool:'exec',callId:'oops',at:Date.now()})
-        add({kind:'tool-result',callId:'oops',output:'Script failed',isError:true})
-        add({kind:'thinking'})
-      })
-      const after = (await wrapper.boundingBox()).y
-      const original = events.find(e=>e.tool==='exec')
-      const result = events.find(e=>e.kind==='tool-result' && e.callId===original.callId)
-      const raw = await wrapper.textContent()
-      if (Math.abs(before-after)>1 || !raw.includes(original.input) || !raw.includes(result.output)) throw Error('script detail lost or moved')
-      console.log({visible:count,hidden:11,drift:after-before,input:original.input.length,output:result.output.length})
-      if (prefix) await page.screenshot({path:prefix+'-details-'+width+'.png'})
-      await wrapper.locator('.thdr').click()
-      await toggle.click()
-      if (await page.locator('.wrapper.err:visible').count() !== 1) throw Error('hidden error')
-      const first = page.locator('.outbound').first()
-      const assertCompact = async () => {
-        if (await first.locator('.tglyph').count() || await first.locator('.tname').textContent() !== 'IAP →' ||
-            await first.locator('.tlabel').textContent() !== 'arthur · telegram') throw Error('compact receipt')
-      }
-      await assertCompact()
-      await page.evaluate(()=>handleActivity({kind:'turn-end',peer:'tester',turnId:'tester:1'}))
-      await first.locator('.thdr').click({timeout:1500})
-      if (!(await first.innerText()).includes('0.7.2')) throw Error('missing text')
-      await first.locator('.thdr').click()
-      if ((await first.innerText()).includes('0.7.2')) throw Error('not folded')
-      await page.evaluate(async turns=>{
+  const html=readFileSync('src/client.html','utf8')
+  for(const width of [390,1280]){
+    const page=await browser.newPage({viewport:{width,height:880},serviceWorkers:'block'})
+    const errors=[]
+    page.on('pageerror',e=>errors.push(e.message))
+    page.setDefaultTimeout(3500)
+    await page.addInitScript(mock)
+    await page.route('**/*',r=>r.request().url()==='https://replay.invalid/'?r.fulfill({contentType:'text/html',body:html}):r.abort())
+    await page.goto('https://replay.invalid/')
+    await page.locator('#peers [data-peer=tester]').click()
+    await page.waitForFunction(()=>state.historyLoaded.tester)
+    const metrics=await page.evaluate(events=>{
+      const sample=[{kind:'turn-start',runtime:'codex'},...events]
+      const times=[]
+      for(let i=0;i<24;i++){
         state.turns.tester=[]
-        fetchJson=async()=>({status:200,body:{turns,hasOlder:false}})
-        await loadPeerTurns('tester',false)
-        renderLog()
-      },turns)
-      if (await page.locator('.outbound:visible').count()!==3) throw Error('history receipts')
-      await assertCompact()
-      await first.locator('.thdr').click({timeout:1500})
-      if (!(await first.innerText()).includes('0.7.2')) throw Error('history text')
-      if (prefix) await page.screenshot({path:prefix+'-history-'+width+'.png'})
-      await first.locator('.thdr').click()
-      await toggle.click()
-      await wrapper.locator('.thdr').click()
-      if (!(await wrapper.textContent()).includes(result.output)) throw Error('script history')
-      await page.evaluate(()=>{
-        handleActivity({kind:'turn-start',peer:'tester',turnId:'tester:2'})
-        handleActivity({kind:'tool',peer:'tester',turnId:'tester:2',tool:'Computer Use',
-          label:'Inspect <img> mobile layout',input:'private details'})
-      })
-      const cua=page.locator('.tcard').last()
-      if (!(await cua.innerText()).includes('Inspect <img>') || await cua.locator('img').count() ||
-          (await cua.innerText()).includes('private details')) throw Error('CUA title')
-      await page.evaluate(()=>{
-        const emit=e=>handleActivity({...e,peer:'tester',turnId:'tester:3'})
-        emit({kind:'turn-start'})
-        emit({kind:'tool',tool:'exec',callId:'solo'})
-        emit({kind:'tool-result',callId:'solo',output:'Script completed\nOutput: 42'})
-        emit({kind:'tool',tool:'exec',callId:'no-result'})
-      })
-      const solo=page.locator('.turn[data-turn="tester:3"]')
-      if (await solo.locator('.wrapper:visible').count()!==2 || await solo.locator('.script-toggle').count()) throw Error('pure JS')
-      const steps = ['accepted','queued','pending','unknown','failed'].map((outcome,i)=>({
-        tool:'IAP', outbound:true, outcome, isError:outcome==='failed', label:'arthur · telegram',
-        input:'Offline example', at:Date.now()+i
-      }))
-      for (const mode of ['live','history']) {
-        await page.evaluate(async ({mode,steps})=>{
-          state.turns.tester=[]
-          const turn = {peer:'tester',runtime:'codex',id:'tester:4',startedAt:steps[0].at,steps}
-          if (mode==='live') {
-            const emit=e=>handleActivity({...e,peer:turn.peer,turnId:turn.id})
-            emit({kind:'turn-start'})
-            for (const s of steps) emit({kind:'tool',...s})
-          } else {
-            fetchJson=async()=>({status:200,body:{turns:[turn],hasOlder:false}})
-            await loadPeerTurns(turn.peer,false)
-            renderLog()
-          }
-        },{mode,steps})
-        await assertCompact()
-        const labels = await page.locator('.outbound:visible .tlabel').allTextContents()
-        const expected = ['', ' · queued', ' · confirmation pending', ' · unknown', ' · failed']
-        if (labels.length!==5 || expected.some((suffix,i)=>labels[i]!=='arthur · telegram'+suffix)) throw Error(mode+' outcomes')
-        if (prefix) await page.screenshot({path:prefix+'-statuses-'+mode+'-'+width+'.png'})
+        const start=performance.now()
+        for(const e of sample)handleActivity({...e,peer:'tester',turnId:'tester:1',ts:'2026-12-16T10:49:23Z'})
+        void document.body.offsetWidth
+        if(i>=4)times.push(performance.now()-start)
+      }
+      const log=document.querySelector('#log')
+      if(log.scrollWidth>log.clientWidth+1)throw Error('overflow')
+      log.scrollTop=0
+      return {times,cards:log.querySelectorAll('.tcard').length,sends:log.querySelectorAll('.outbound').length}
+    },events)
+    console.log({width,cards:metrics.cards,sends:metrics.sends,liveRenderMs:pct(metrics.times)})
+    assert.equal(metrics.cards,28)
+    assert.equal(metrics.sends,3)
+    const turn=id=>page.locator('.turn[data-turn="tester:'+id+'"]')
+    const main=turn(1),head=main.locator('.thead')
+    const script=main.locator('.tcard[data-step="'+scriptIndex+'"]')
+    const headers=main.locator('.thdr,.group-toggle')
+    const visible=main.locator('.tcard:visible')
+    const toggle=async(row,open)=>{
+      const button=row.locator('.thead')
+      if(await button.getAttribute('aria-expanded')!==String(open))await button.click()
+      assert.equal(await button.getAttribute('aria-expanded'),String(open))
+    }
+    const expandGroups=async row=>{
+      const folded=row.locator('.group-toggle[aria-expanded=false]:visible')
+      for(let i=0;await folded.count();i++){
+        assert(i<28,'group did not expand')
+        await folded.first().click()
       }
     }
+    const shot=async name=>{if(prefix)await page.screenshot({path:prefix+'-'+name+width+'.png'})}
+    const receipt=async()=>{
+      const first=main.locator('.outbound').first()
+      assert.equal(await main.locator('.outbound:visible').count(),3)
+      const label=(await first.locator('.thdr').innerText()).trim()
+      assert.equal(label,'IAP · '+recipient+' · telegram · Отправил')
+      assert((await first.innerText()).includes('0.7.2'),'receipt body')
+    }
+    const assertScript=async()=>{
+      assert.equal(await script.locator('.thdr').getAttribute('aria-expanded'),'true')
+      assert(await script.locator('.tbody').isVisible(),'disclosure hidden')
+      const body=await script.locator('.tbody').textContent()
+      assert(body.includes(original.input)&&body.includes(original.output),'script detail lost')
+    }
+    await shot('')
+    await receipt()
+    const count=await visible.count()
+    const groups=async()=>{
+      if(!synthetic)return
+      assert.equal(await visible.count(),3,'unexpected rows outside the mixed groups')
+      const toggles=main.locator('.action-group .group-toggle:visible')
+      assert.deepEqual(await toggles.allInnerTexts(),['Читал файлы 6 раз','Читал файлы 4 раза','Читал файлы 4 раза'])
+    }
+    await groups()
+    assert(!/JavaScript|custom_tool_call|send_to_peer|Script completed|[{}]/.test((await headers.allTextContents()).join(' ')),'raw tool heading')
+    await expandGroups(main)
+    assert.equal(await visible.count(),28)
+    const opened=script.locator('.thdr[role=button]')
+    await opened.click()
+    await assertScript()
+    const before=(await script.boundingBox()).y
+    await page.evaluate(()=>{
+      const add=e=>handleActivity({...e,peer:'tester',turnId:'tester:1'})
+      add({kind:'tokens',tokens:123})
+      add({kind:'tool',tool:'exec',callId:'oops',at:Date.now()})
+      add({kind:'tool-result',callId:'oops',output:'Script failed',isError:true})
+      add({kind:'thinking'})
+    })
+    const after=(await script.boundingBox()).y
+    assert(Math.abs(before-after)<=1,'script detail moved')
+    await assertScript()
+    console.log({visible:count,scripts:scripts.length,drift:after-before,input:original.input.length,output:original.output.length})
+    await shot('details-')
+    await page.evaluate(()=>handleActivity({kind:'turn-end',peer:'tester',turnId:'tester:1',durationMs:13000}))
+    assert.equal(await head.getAttribute('aria-expanded'),'true','manual disclosure closed at finish')
+    await assertScript()
+    await opened.click()
+    assert(!await script.locator('.tbody').isVisible())
+    await toggle(main,false)
+    assert.equal(await main.locator('.outbound:visible').count(),0)
+    assert.equal(await main.locator('.err:visible').last().getAttribute('data-step'),String(turns[0].steps.length),'hidden error')
+    assert((await head.innerText()).includes('Работал 13 с'))
+    await toggle(main,true)
+    await receipt()
+
+    const history=async rows=>page.evaluate(async rows=>{
+      state.turns.tester=[]
+      window.offlineTurns=rows
+      if(!await loadPeerTurns('tester',false))throw Error('history unavailable')
+      renderLog()
+    },rows)
+    await history(turns)
+    assert.equal(await head.getAttribute('aria-expanded'),'false')
+    assert.equal(await main.locator('.outbound:visible').count(),0)
+    await toggle(main,true)
+    await receipt()
+    await shot('history-')
+    await groups()
+    await expandGroups(main)
+    assert.equal(await visible.count(),28)
+    await opened.click()
+    await assertScript()
+
+    // The title is a separate, permission-bound request. A raw label,
+    // unmatched response or private tool body must never be a caption.
+    await page.evaluate(()=>{
+      const emit=e=>handleActivity({...e,peer:'tester',turnId:'tester:2'})
+      emit({kind:'turn-start'})
+      for(const c of ['a','b'])emit({kind:'tool',tool:'Computer Use',label:'HIDDEN',input:'private details',
+        detailId:'c'.repeat(32),webTitleId:c.repeat(32),mcpServer:'cua_repl',mcpTool:'js'})
+    })
+    const cua=turn(2),captions=cua.locator('.web-caption')
+    assert.equal(await captions.count(),2)
+    assert.deepEqual(await page.evaluate(()=>titleCalls),[])
+    assert(!/HIDDEN|private details/.test(await cua.innerText()))
+    await page.evaluate(()=>applyMode({enabled:true,revision:'1'.repeat(32)},0))
+    await captions.first().locator('.verified-title').waitFor()
+    assert.deepEqual((await page.evaluate(()=>titleCalls)).sort(),['a'.repeat(32),'b'.repeat(32)])
+    assert.equal(await captions.first().innerText(),'Inspect <img> mobile layout')
+    assert.equal(await cua.locator('img').count(),0)
+    assert(!/Wrong identity|HIDDEN|private details/.test(await cua.innerText()))
+    await page.evaluate(()=>applyMode(null))
+    assert(!(await cua.textContent()).includes('Inspect <img>'),'caption survived mode loss')
+
+    await page.evaluate(()=>{
+      const emit=e=>handleActivity({...e,peer:'tester',turnId:'tester:3'})
+      emit({kind:'turn-start'})
+      emit({kind:'tool',tool:'exec',callId:'solo'})
+      emit({kind:'tool-result',callId:'solo',output:'Script completed\nOutput: 42'})
+      emit({kind:'tool',tool:'exec',callId:'no-result'})
+    })
+    assert.equal(await turn(3).locator('.tcard:visible').count(),2,'running script grouped with a result')
+    assert.equal(await turn(3).locator('.group-toggle').count(),0)
+    const labels=['Отправил','В очереди','Ждёт подтверждения','Статус неизвестен','Ошибка отправки']
+    const steps=['accepted','queued','pending','unknown','failed'].map((outcome,i)=>({
+      tool:'IAP',outbound:true,outcome,isError:outcome==='failed',label:'demo · telegram',input:'Offline example '+i,at:Date.now()+i
+    }))
+    for(const mode of ['live','history']){
+      if(mode==='live')await page.evaluate(steps=>{
+        state.turns.tester=[]
+        const emit=e=>handleActivity({...e,peer:'tester',turnId:'tester:4'})
+        emit({kind:'turn-start'})
+        for(const step of steps)emit({kind:'tool',...step})
+      },steps)
+      else await history([{peer:'tester',runtime:'codex',id:'tester:4',startedAt:steps[0].at,durationMs:1000,steps}])
+      const row=turn(4)
+      const outcomes=async expected=>{
+        const actual=await row.locator('.outbound:visible .thdr').allInnerTexts()
+        assert.deepEqual(actual.map(s=>s.trim()),expected.map(s=>'IAP · demo · telegram · '+s))
+      }
+      if(mode==='history'){await outcomes(labels.slice(1));await toggle(row,true)}
+      await outcomes(labels)
+      await shot('statuses-'+mode+'-')
+      await toggle(row,false)
+      await outcomes(labels.slice(1))
+    }
+    assert.deepEqual(errors,[])
     await page.close()
   }
-} finally { await browser.close() }
+} finally {await browser.close()}
