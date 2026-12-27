@@ -7422,7 +7422,7 @@ $('filter').addEventListener('input', e => { state.filter = e.target.value; $('p
 // Same-document history contains opaque coordinates only. Drafts, files,
 // selections and reading anchors stay in the existing per-peer memory.
 const navId=Math.random().toString(36).slice(2);
-let screens=[{}],level=0,goingBack=false,edge=null;
+let screens=[{}],level=0,goingBack=false,edge=null,blockedRoute=null;
 function markScreen(push,spare=false){
   try{
     history[push?'pushState':'replaceState']({consolePage:navId,level,spare},'');
@@ -7437,6 +7437,7 @@ function saveDirectory(){
   screen.side=$('sidebar').scrollTop;
 }
 function enterScreen(screen){
+  blockedRoute=null;
   cancelEdge();
   // Selecting from settings replaces the dismissed sheet, not the list.
   const previous=screens[level];
@@ -7484,6 +7485,7 @@ function leaveChat(){
   disconnectActivity();renderPeers();renderLog();updateSendState();
 }
 function restoreScreen(next){
+  blockedRoute=null;
   goingBack=false;
   cancelEdge();
   const screen=screens[next];
@@ -7495,7 +7497,7 @@ function restoreScreen(next){
   if(pending.reopen&&next===from-1){
     delete pending.reopen;
     if(!gateLocked()&&(!pending.dialog||pending.dialog.open))enterScreen(pending);
-    return;
+    if(!navigationLocked())return;
   }
   for(let i=from;i>level;i--){
     const d=screens[i].dialog;
@@ -7504,7 +7506,17 @@ function restoreScreen(next){
     if(d===$('confirmControl'))confirmation=null;
     d.close();
   }
-  if(navigationLocked())return;
+  if(navigationLocked()){
+    // The browser has already traversed. Keep only the latest destination,
+    // never a pending action or a second request to navigate.
+    blockedRoute={family:receiptScope,screen};
+    return;
+  }
+  renderRoute(screen);
+  // Forward must never resurrect an old approval, photo or confirmation.
+  if(!gateLocked()&&screen.dialog===$('settings')&&!screen.dialog.open)screen.dialog.showModal();
+}
+function renderRoute(screen){
   const peer=screen.peer&&allowed(screen.peer)&&(!localOnly()||cachedPeer(screen.peer))?screen.peer:null;
   if(peer!==state.selected){
     if(peer)selectPeer(peer,true);
@@ -7514,8 +7526,16 @@ function restoreScreen(next){
     $('sidebar').scrollTop=screen.side;
     $('peers').scrollTop=screen.list;
   }
-  // Forward must never resurrect an old approval, photo or confirmation.
-  if(!gateLocked()&&screen.dialog===$('settings')&&!screen.dialog.open)screen.dialog.showModal();
+}
+function resumeRoute(){
+  if(!blockedRoute||navigationLocked())return;
+  const {family,screen}=blockedRoute;
+  blockedRoute=null;
+  const position=history.state;
+  if(!family||family!==receiptScope||family!==state.meta?.sessionFamily||
+     window.gateVerifiedFamily&&window.gateVerifiedFamily!==family||
+     goingBack||position?.consolePage!==navId||position.level!==level||screen!==screens[level])return;
+  renderRoute(screen);
 }
 function previousScreen(){
   if(goingBack||!level)return;
@@ -9007,6 +9027,8 @@ window.addEventListener('gate-local',()=>{
   if(localSessions()){
     document.body.classList.remove('local-chat-only');
     document.body.classList.add('local-sessions');
+    // Gate restores the body and scroll offsets just after gate-local.
+    queueMicrotask(resumeRoute);
   }
   hideMenu();
   isolateSurface();
@@ -9017,6 +9039,7 @@ window.addEventListener('gate-local',()=>{
 window.addEventListener('gate-resume',()=>{
   if(gateLocked())return;
   document.body.classList.remove('local-chat-only');
+  resumeRoute();
   if(!document.body.classList.contains('local-view'))return;
   isolation.disconnect();
   const switched=document.body.classList.contains('local-sessions');

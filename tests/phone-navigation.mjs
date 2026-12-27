@@ -42,6 +42,79 @@ function fixture(mode){
   }
 }
 
+async function gatedHistory(p,chat,list,draft){
+  // Mirror Gate ordering: online restores layout before gate-resume;
+  // locally the same restoration runs just AFTER gate-local.
+  const lock=()=>p.evaluate(()=>{
+    window.savedTop=$('log').scrollTop
+    document.body.inert=true
+    document.body.style.visibility='hidden'
+    document.body.style.setProperty('display','none','important')
+    document.activeElement?.blur()
+    for(const d of document.querySelectorAll('dialog[open]'))d.close()
+    dispatchEvent(new Event('gate-suspend'))
+  })
+  const unlock=mode=>p.evaluate(mode=>{
+    if(mode==='other')window.gateVerifiedFamily='d'.repeat(32)
+    window.gateLocal=window.gateSessions=mode==='local'
+    if(gateLocal)dispatchEvent(new Event('gate-local'))
+    document.body.style.removeProperty('display')
+    document.body.style.visibility=''
+    document.body.inert=false
+    $('log').scrollTop=savedTop
+    if(!gateLocal)dispatchEvent(new Event('gate-resume'))
+  },mode)
+  const resume=()=>p.evaluate(()=>{
+    window.gateLocal=window.gateSessions=false
+    dispatchEvent(new Event('gate-resume'))
+  })
+  const lockedBack=async()=>{
+    await lock()
+    await p.goBack()
+    assert.deepEqual(await p.evaluate(()=>[history.state.level,state.selected,$('input').value,
+      document.body.inert,$('peers').clientHeight,$('chat').clientHeight]),[0,'agent2','unsent',true,0,0])
+  }
+  for(const mode of ['online','local']){
+    await chat()
+    await draft()
+    const count=await p.evaluate(()=>pops.length)
+    await lockedBack()
+    await unlock(mode)
+    assert.deepEqual(await p.evaluate(()=>[history.state.level,state.selected]),[0,null],mode)
+    await list()
+    assert.equal(await p.evaluate(()=>pops.length),count+1)
+    await chat()
+    await draft()
+    await resume()
+    await draft()
+    assert(await p.isVisible('#chat'))
+    await p.goBack()
+    await list()
+  }
+  await chat()
+  await lockedBack()
+  await p.goForward() // the last real position wins
+  await unlock('online')
+  assert.equal(await p.evaluate(()=>history.state.level),1)
+  await draft()
+  await p.evaluate(()=>present($('confirmControl')))
+  await p.tap('#cancelControl')
+  await p.waitForFunction(()=>history.state.level===1)
+  await lock()
+  await p.goForward()
+  await unlock('online')
+  assert.deepEqual(await p.evaluate(()=>[history.state.level,state.selected,!!document.querySelector('dialog[open]')]),
+    [2,'agent2',false])
+  await p.goBack()
+  await draft()
+  await lockedBack()
+  await unlock('other')
+  assert.equal(await p.evaluate(()=>state.selected),'agent2','ignore a stale restore across families')
+  await p.evaluate(()=>{window.gateVerifiedFamily=receiptScope})
+  await resume()
+  assert.equal(await p.evaluate(()=>state.selected),'agent2','no late replay')
+}
+
 const [pkg,pw,engine]=process.argv.slice(2)
 const {webkit,chromium}=await import(resolve(pw,'index.mjs'))
 const browser=await (engine==='wk'?webkit:chromium).launch(engine==='wk'?{}:{channel:'chrome',args:['--disable-background-networking']})
@@ -170,6 +243,7 @@ try{
       await p.goBack()
       await list()
       assert.deepEqual(await p.evaluate(()=>pops),[0,0,0,1,0])
+      if(mode==='ios')await gatedHistory(p,chat,list,draft)
       // Cold push and an already open chat both return to the directory.
       await p.goto(url+'outside')
       await p.goto(url+'#reply='+'b'.repeat(32))
