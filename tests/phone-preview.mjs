@@ -41,10 +41,10 @@ function sandbox() {
     if (p==='/api/notices') return json({notices:[{id:'demo',summary:'Example notice',content:'Sample text',atMs:now}]})
     if (p==='/api/approvals') return json({approvals:Array.from({length:config.has('busy')?6:0},(_,i)=>({
       id:'demo'+i,personality:'example',summary:'Sample approval '+i,content:'Sample action',expiresMs:now+300000}))})
-    if (p==='/api/meta') return json({owner:'demo'})
+    if (p==='/api/meta') return json({owner:'demo',accessProfile:'console-v1'})
     if (p==='/api/voice/health') return json({voice:true})
     if (opts.method==='POST') await wait(650)
-    if (p==='/api/send') return json({ok:false,status:'rejected',error:'Preview only. Nothing sent.',
+    if (p==='/api/send'||p==='/api/send-files') return json({ok:false,status:'rejected',error:'Preview only. Nothing sent.',
       peer:opts.headers['X-Iapeer-Peer'],chatId:opts.headers['X-Chat-ID']})
     return json({ok:false,error:'Preview only. Nothing sent.'})
   }
@@ -84,7 +84,8 @@ function sandbox() {
       e.stopImmediatePropagation()
       addFiles(Array.from({length:8},(_,n)=>new File(['test'],'Synthetic attachment '+n+'.txt')))
     },true)
-    document.querySelector('#fileInput').disabled=true
+    // The client creates the native picker lazily on each selection.
+    makePicker=()=>null
     document.querySelector('#pushBtn').hidden=false
     document.querySelector('#pushBtn').textContent='P'
   })
@@ -94,6 +95,7 @@ const fixtureSource=ownSource.slice(ownSource.indexOf('function sandbox()'),ownS
 const html=source.replaceAll('localStorage','previewStorage').replaceAll('sessionStorage','previewStorage')
   .replace('<head>','<head><script>const previewStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};('+fixtureSource+')()</script>')
   .replace('initPush();','/* no push in preview */')
+  .replaceAll('navigator.serviceWorker','undefined')
   .replace(/<link rel="(?:icon|apple-touch-icon)"[^>]*>/g,'').replace('/manifest.webmanifest',root+'manifest.webmanifest')
   .replace('content="iapeer"','content="Preview"').replace('>iapeer console<','>Phone preview<')
   .replace('class="title">iapeer console','class="title">Phone preview')
