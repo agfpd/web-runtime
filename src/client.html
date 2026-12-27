@@ -1366,7 +1366,16 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 .limit-row .rdot {display:inline-block}
 .limit-row span:last-child {min-width:0;text-wrap:balance}
 .limit-model {display:block;font-weight:600;overflow-wrap:anywhere}
-.limit-context {display:block;font-variant-numeric:tabular-nums}
+.limit-context {
+  display:flex;align-items:center;justify-content:center;gap:4px;width:fit-content;max-width:100%;
+  margin-inline:auto;font-variant-numeric:tabular-nums;overflow-wrap:anywhere
+}
+.context-ring {width:14px;height:14px;flex:none}
+.context-track {stroke:var(--label);stroke-opacity:.22}
+.limit-context,.limit-context>* {pointer-events:none}
+@media (hover:hover) and (pointer:fine) {
+  #limits .limit-context {pointer-events:auto}
+}
 #edgeGuide {
   position:fixed;inset:0;margin:0;transform:none;width:100%;height:100%;
   max-height:none;max-width:none;border:0;border-radius:0;background:#101822;color:white;
@@ -1559,7 +1568,7 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
     position:absolute;inset:0;z-index:-1;width:100%;height:100%;border-radius:inherit;pointer-events:none}
   /* Always reserve this slot: connection changes must not reflow the title. */
   #peerPill {padding-right:40px}
-  #limits .limit-row {justify-content:flex-end;text-align:right}
+  #limits .limit-row:not(.with-context) {justify-content:flex-end;text-align:right}
   body[data-access].chatting #refreshSpinner {left:auto;right:calc(14px + max(18px,(100% - var(--side) - var(--lane))/2))}
   body:not(.chatting) #chatHeader,body:not(.chatting) #composerWrap {display:none}
   #log #empty {flex:none;margin:auto;color:var(--secondary-label);background:var(--chip-bg);line-height:22px;padding:8px 16px;border-radius:24px}
@@ -2027,7 +2036,15 @@ async function loadMeta(body,valid) {
 }
 
 // ── fleet panel ──────────────────────────────────────────────────────────────
-let snapshotGeneration = 0;
+let snapshotJob=null, fleetRefetch=null, snapshotLoaded=false;
+function snapshotAllowed(scope){
+  return scope&&scope===receiptScope&&!gateLocked()&&(full||
+    scope===state.meta?.sessionFamily&&(!window.gateVerifiedFamily||window.gateVerifiedFamily===scope));
+}
+function clearSnapshotTimer(){
+  clearTimeout(fleetRefetch);
+  fleetRefetch=null;
+}
 // One delayed signal for bootstrap, the selected chat and interrupted streams.
 // The access overlay owns the locked page; no chat data is needed for a hint.
 const waiting=new Set(),fleetWaiting=new Set();
@@ -2083,14 +2100,28 @@ function watchSource(key,es,current,reopen){
   });
 }
 async function loadSnapshot() {
-  if(!receiptScope||gateLocked()||pausedTab())return;
-  if(!state.peers.length)refreshing('fleet',true);
-  const generation = ++snapshotGeneration;
+  const scope=receiptScope;
+  if(!snapshotAllowed(scope)||pausedTab())return;
+  clearSnapshotTimer();
+  if(snapshotJob){
+    // An invalidation is not a reason to discard a usable response.
+    // All callers during this GET share one follow-up, not the whole stream.
+    const pending=snapshotJob;
+    pending.again=true;
+    await pending.read;
+    return pending.next;
+  }
+  if(retries.get('snapshot')?.timer)recovered('snapshot');
+  if(!snapshotLoaded)refreshing('fleet',true);
+  const job=snapshotJob={controller:new AbortController()};
   const banner = $('fleetLoad');
-  const { status, body } = await fetchJson('/api/fleet/snapshot');
-  if (generation !== snapshotGeneration) return;
+  job.read=fetchJson('/api/fleet/snapshot',{signal:job.controller.signal});
+  const { status, body } = await job.read;
+  if(snapshotJob!==job)return;
+  snapshotJob=null;
+  if(!snapshotAllowed(scope)){refreshing('fleet',false);return}
   if (status !== 200 || !body || !Array.isArray(body.peers)) {
-    if(gateLocked())return;
+    clearSnapshotTimer(); // the bounded retry subsumes any queued events
     refreshing('fleet',true);
     clearLimits();
     resetPanel();
@@ -2099,6 +2130,7 @@ async function loadSnapshot() {
     return;
   }
   recovered('snapshot');
+  snapshotLoaded=true;
   refreshing('fleet',false);
   banner.hidden = body.peers.length > 0;
   banner.textContent = banner.hidden ? '' : 'No peers';
@@ -2113,7 +2145,20 @@ async function loadSnapshot() {
   renderPeers();
   renderChatHeader();
   openPendingReply();
+  if(job.again)job.next=loadSnapshot();
 }
+window.addEventListener('gate-suspend',()=>{
+  const job=snapshotJob;
+  snapshotJob=null;
+  clearSnapshotTimer();
+  recovered('snapshot');
+  job?.controller.abort();
+  refreshing('fleet',false);
+});
+window.addEventListener('gate-resume',()=>{
+  // The current overlay already starts the new GET before this event.
+  if(!snapshotJob&&!cold())loadSnapshot();
+});
 
 // Статус-точки (правка владельца: «кружки ничем не описаны»): ЦВЕТ = рантайм
 // (claude оранжевый, codex синий — направление Артура; opencode коричневый), ЗАЛИВКА = статус
@@ -2493,9 +2538,8 @@ setInterval(()=>{
     }
   }
 },1000);
-let fleetRefetch = null;
 function scheduleSnapshotRefetch() {
-  if (fleetRefetch) return;
+  if (fleetRefetch||snapshotJob?.again||retries.get('snapshot')?.timer||!snapshotAllowed(receiptScope)) return;
   fleetRefetch = setTimeout(() => { fleetRefetch = null; loadSnapshot(); }, 700);
 }
 
@@ -3786,8 +3830,18 @@ function limitModel(rt,value){
   const used=value?.contextUsed,capacity=value?.contextWindow;
   const context=model&&(rt==='codex'||rt==='claude')&&Number.isSafeInteger(used)&&Number.isSafeInteger(capacity)&&
     used>0&&used<=capacity&&capacity<=1_000_000_000?
-    'Контекст '+used.toLocaleString('ru-RU')+' / '+capacity.toLocaleString('ru-RU'):'';
+    {used,capacity,title:'Контекст '+used.toLocaleString('ru-RU')+' / '+capacity.toLocaleString('ru-RU')}:null;
   return {label:[model,effort].filter(Boolean).join(' · '),context};
+}
+function contextMeter(rt,{used,capacity,title}){
+  const compact=n=>n<1000?String(n):Math.round(n/1000)+'k';
+  // Only the visible numbers are rounded. The track starts at twelve.
+  return '<span class="limit-context" role="img" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+
+    '<svg class="context-ring" aria-hidden="true" viewBox="0 0 14 14" fill="none" stroke-width="2.5">'+
+    '<circle class="context-track" cx="7" cy="7" r="5.5"/>'+
+    '<circle class="context-arc" cx="7" cy="7" r="5.5" stroke="'+runtimeColor(rt)+'" transform="rotate(-90 7 7)"'+
+    ' pathLength="100" stroke-dasharray="'+(100*used/capacity)+' 100"/></svg>'+
+    '<span>'+compact(used)+'/'+compact(capacity)+'</span></span>';
 }
 function paintLimits(runtimes,data){
   const fmt=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -3806,11 +3860,11 @@ function paintLimits(runtimes,data){
       return [(minutes===300?'5h ':'7d ')+w.remaining+'% ↻ '+(date.startsWith(today)?date.slice(-5):date)];
     }).join(' · ')||(context?'Лимиты: нет данных':'нет данных');
     const row=document.createElement('span');
-    row.className='limit-row';row.dataset.runtime=rt;
-    row.setAttribute('aria-label',rt+': '+[label,context,text].filter(Boolean).join(', '));
-    row.innerHTML=glyphFor({runtime:rt,status:'live'})+'<span>'+
+    row.className=context?'limit-row with-context':'limit-row';row.dataset.runtime=rt;
+    row.setAttribute('aria-label',rt+': '+[label,context?.title,text].filter(Boolean).join(', '));
+    row.innerHTML=(context?'':glyphFor({runtime:rt,status:'live'}))+'<span>'+
       (label?'<span class="limit-model">'+esc(label)+'</span>':'')+
-      (context?'<span class="limit-context">'+esc(context)+'</span>':'')+esc(text)+'</span>';
+      (context?contextMeter(rt,context):'')+esc(text)+'</span>';
     return row;
   });
   $('limits')?.replaceChildren(...rows);
@@ -7327,21 +7381,22 @@ function connectFleetEvents() {
   setLink('dotFleet','linkFleet','fleet events','conn');
   const es = fleetStream = new EventSource('/api/fleet/events');
   watchSource('events',es,()=>fleetStream===es,connectFleetEvents);
+  const refresh=()=>{if(es===fleetStream)scheduleSnapshotRefetch()};
   es.onopen = () => { if(es!==fleetStream)return;setLink('dotFleet', 'linkFleet', 'fleet events', 'on'); scheduleSnapshotRefetch(); loadNotices(); };
   es.onerror = () => {if(es===fleetStream)setLink('dotFleet','linkFleet','fleet events','off')};
-  es.onmessage = () => scheduleSnapshotRefetch();
+  es.onmessage = refresh;
   for (const kind of ['turn-started','turn-ended','wake','supervise','stopped','started','delivery','attach','attach-end',
                       'hosted-deliver','session-exit','topic-note','ephemeral-drain']) {
-    es.addEventListener(kind, () => scheduleSnapshotRefetch());
+    es.addEventListener(kind, refresh);
   }
   // Approval-события ядра: очередь живёт в брокере — перечитываем её у него,
   // а не строим свою копию из событий (событие не несёт полного content).
   for (const kind of ['approval-request', 'approval-resolved']) {
-    es.addEventListener(kind, () => { scheduleSnapshotRefetch(); loadApprovals(); });
+    es.addEventListener(kind, () => { refresh(); loadApprovals(); });
   }
   // Доска notices ядра — тоже читаем у него, а не собираем из событий (§4).
   es.addEventListener('notice-cleared', () => { loadNotices(); });
-  es.addEventListener('notice-raised', () => { scheduleSnapshotRefetch(); loadNotices(); });
+  es.addEventListener('notice-raised', () => { refresh(); loadNotices(); });
 }
 
 // ── wiring ───────────────────────────────────────────────────────────────────

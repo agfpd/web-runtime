@@ -212,6 +212,8 @@ node tests/work-blocks.mjs "$pkg" "$pw" wk
 node tests/helper-cards.mjs "$pkg" "$pw" wk "$out"
 node tests/iap-cards.mjs "$pkg" "$pw" wk
 node tests/runtime-limits.mjs "$pkg" "$pw" wk
+node tests/slow-snapshot.mjs "$pkg" "$pw" wk
+node tests/snapshot-recovery.mjs "$pkg" "$pw" wk
 node tests/phone-navigation.mjs "$pkg" "$pw" wk
 swift tests/push-navigation.swift "$pkg"  # macOS system WKWebView
 ```
@@ -532,7 +534,15 @@ clears the indicators. A known tool stays beside the working indicator;
 the optional label comes from a separate Detailed request, never the SSE
 payload.
 
-Fleet events invalidate snapshots. For a live `working` runtime the daemon
+Opening the Fleet stream and receiving events schedule a snapshot refresh
+(700 ms coalescing window). A slow GET does not block display of its own
+result: apply the first usable response immediately and share at most one
+queued follow-up. A failure or the 12-second read deadline moves that work
+to the normal bounded retry, not a parallel request. Suspension cancels
+the active read, pending refresh and retry; a response from before
+suspension cannot update the directory after access is restored.
+
+For a live `working` runtime the daemon
 marker in `logs/iapeer/turns.log` supplies the turn start if retained.
 When no runtime reports `working`, Web can supplement an explicit live
 Codex `unknown` (not idle or missing activity). This requires an open root
@@ -711,9 +721,12 @@ Web service environment.
   assistant observation in that session is returned. No effort, context
   size or quota is inferred.
 
-Each live agent keeps its runtime marker in the same header. A model
-such as **GPT-6.3 Astra · Ultra** appears above the windows, with
-**Контекст 42 180 / 258 400** directly below the model if available. A missing
+Each live agent keeps its runtime color in the same header. A model
+such as **GPT-6.3 Astra · Ultra** appears above the windows. When both
+counts are known, a clockwise ring replaces the runtime dot and shows
+the unrounded fraction. The adjacent figures use whole units below 1000
+and rounded thousands otherwise (132908 / 258400 → **133k/258k**).
+Hover and the accessible name give the exact counts. A missing
 model does not hide valid windows, or vice versa. Reset times use Moscow
 time. The visible selected chat refreshes every minute and after closing
 a live Codex or Claude turn in its activity stream (coalesced over 300 ms).

@@ -24,7 +24,7 @@ function fixture({phone,single}){
     '/api/turns':{turns:[],hasOlder:false}
   }
   const codex=[300,10080].map((minutes,i)=>({minutes,remaining:i?82:91,resetAt:Math.floor(Date.now()/1000)+minutes*58}))
-  window.currentModel={model:'gpt-6.3-astra',effort:'ultra',contextUsed:single?215180:42180,contextWindow:258400}
+  window.currentModel={model:'gpt-6.3-astra',effort:'ultra',contextUsed:single?132908:42180,contextWindow:258400}
   // Exercise the client's real minute callback. Do not accelerate expiry,
   // viewport animations or network timers, or refresh limits from the test.
   const interval=window.setInterval.bind(window)
@@ -75,7 +75,7 @@ try{
   for(const single of [true,false])for(const phone of [false,true]){
     const viewport=phone?{width:375,height:812}:single?{width:1510,height:799}:{width:1280,height:900}
     const page=await browser.newPage({viewport,colorScheme:single?'dark':'light',locale:'ru-RU',
-      hasTouch:phone,isMobile:phone,deviceScaleFactor:phone?2:1,serviceWorkers:'block'})
+      hasTouch:phone,isMobile:phone,deviceScaleFactor:single&&out?3:phone?2:1,serviceWorkers:'block'})
     const errors=[]
     page.on('pageerror',e=>errors.push(e.message))
     page.setDefaultTimeout(5000)
@@ -87,30 +87,63 @@ try{
     await page.waitForSelector('#log .msg')
     const models=['GPT-6.3 Astra · Ultra','Claude Opus 4.6 · Medium','qwen4']
     assert.deepEqual(await page.locator('#limits .limit-model').allTextContents(),single?models.slice(0,1):models)
-    assert.equal(await page.locator('#limits .rdot').count(),single?1:3)
+    assert.equal(await page.locator('#limits .rdot').count(),single?0:1)
     if(!single)assert.match(await page.innerText('#limits [data-runtime="opencode"]'),/qwen4\s+нет данных/)
     const row=page.locator('#limits .limit-row[data-runtime=codex]')
     const context=row.locator('.limit-context')
     const normalize=value=>value.replace(/\s+/g,' ')
-    const check=async used=>{
-      const expected='Контекст '+used+' / 258 400'
-      assert.equal(await context.count(),1)
-      assert(await context.isVisible())
-      assert.match(await context.textContent(),/258[\u00a0\u202f]400/)
-      assert.equal(normalize(await context.textContent()),expected)
-      assert(normalize(await row.getAttribute('aria-label')).includes(expected))
-      assert.match(normalize(await row.innerText()),/GPT-6\.3 Astra · Ultra Контекст [\d ]+ \/ 258 400 5h 91% ↻ .* · 7d 82% ↻ /)
-      const separate=await row.evaluate(el=>{
-        const model=el.querySelector('.limit-model').getBoundingClientRect()
-        const ctx=el.querySelector('.limit-context'),r=ctx.getBoundingClientRect()
+    const check=async(used,compact,capacity=258400,rt='codex')=>{
+      const target=page.locator('#limits .limit-row[data-runtime='+rt+']')
+      const ctx=target.locator('.limit-context')
+      const exact='Контекст '+used.toLocaleString('ru-RU')+' / '+capacity.toLocaleString('ru-RU')
+      assert.equal(await target.locator('.rdot').count(),0)
+      assert.equal(await ctx.count(),1)
+      assert(await ctx.isVisible())
+      assert.equal(await ctx.textContent(),compact)
+      assert.equal(await ctx.getAttribute('role'),'img')
+      assert.equal(await ctx.getAttribute('title'),exact)
+      assert.equal(await ctx.getAttribute('aria-label'),exact)
+      const info=await ctx.evaluate(el=>{
+        const svg=el.querySelector(':scope > svg.context-ring')
+        const arc=svg.querySelector('circle.context-arc:nth-of-type(2)')
+        const row=el.closest('.limit-row'),box=row.getBoundingClientRect()
+        const model=row.querySelector('.limit-model').getBoundingClientRect()
+        const r=el.getBoundingClientRect(),ring=svg.getBoundingClientRect(),text=svg.nextElementSibling.getBoundingClientRect()
         const quota=document.createRange()
-        quota.selectNodeContents(ctx.parentElement.lastChild)
-        return model.bottom<=r.top+1&&r.bottom<=quota.getBoundingClientRect().top+1&&r.width>0&&r.top>=0&&
-          r.bottom<=$('chatHeader').getBoundingClientRect().bottom+1&&ctx.scrollWidth<=ctx.clientWidth+1
+        quota.selectNodeContents(el.parentElement.lastChild)
+        return {
+          separate:model.bottom<=r.top+1&&r.bottom<=quota.getBoundingClientRect().top+1&&r.top>=0&&
+            r.bottom<=$('chatHeader').getBoundingClientRect().bottom+1&&el.scrollWidth<=el.clientWidth+1,
+          dx:(ring.left+text.right-box.left-box.right)/2,dy:(ring.top+ring.bottom-text.top-text.bottom)/2,
+          visible:ring.width>0&&ring.width===ring.height&&text.width>0&&ring.right<=text.left,
+          quota:quota.toString(),stroke:getComputedStyle(arc).stroke,
+          dash:arc.getAttribute('stroke-dasharray').split(' ').map(Number),
+          length:arc.getAttribute('pathLength'),transform:arc.getAttribute('transform')
+        }
       })
-      assert(separate,'Context must have its own visible line between model and limits')
+      const model=models[rt==='codex'?0:1]
+      assert.equal(await target.getAttribute('aria-label'),rt+': '+[model,exact,info.quota].join(', '))
+      assert.match(normalize(info.quota),/^5h 91% ↻ .* · 7d 82% ↻ /)
+      assert(info.separate&&info.visible&&Math.abs(info.dx)<=1&&Math.abs(info.dy)<=2,JSON.stringify(info))
+      assert.equal(info.length,'100')
+      assert.equal(info.transform,'rotate(-90 7 7)')
+      assert.equal(info.stroke,rt==='codex'?'rgb(0, 136, 255)':'rgb(255, 149, 0)')
+      assert.equal(info.dash.length,2)
+      assert.equal(info.dash[1],100)
+      assert(Math.abs(info.dash[0]-100*used/capacity)<1e-6,'Arc must use exact counters, not rounded labels')
     }
-    await check(single?'215 180':'42 180')
+    if(single)await check(132908,'133k/258k')
+    else await check(42180,'42k/258k')
+    assert.equal(await page.evaluate(()=>matchMedia('(hover:hover) and (pointer:fine)').matches),!phone)
+    for(const part of ['svg.context-ring','svg.context-ring + span']){
+      const {x,y,width,height}=await context.locator(part).boundingBox()
+      const point={x:x+width/2,y:y+height/2}
+      if(!phone)await page.mouse.move(point.x,point.y)
+      const hit=await context.evaluate((el,{x,y})=>document.elementFromPoint(x,y)?.closest('.limit-context')===el,point)
+      assert.equal(hit,!phone,part)
+      if(!phone)assert(await context.evaluate(el=>el.matches(':hover')))
+    }
+    if(!phone)await page.mouse.move(0,0)
     const layout=async()=>{
       await page.waitForTimeout(200)
       const rects=await page.evaluate(()=>{
@@ -126,13 +159,21 @@ try{
     await layout()
     if(single){
       await page.waitForFunction(()=>state.previews.size===8&&$('refreshSpinner').hidden)
-      if(out)await page.screenshot({path:resolve(out,'context-'+engine+'-'+viewport.width+'.png')})
+      if(out)for(const theme of ['dark','light']){
+        await page.evaluate(mode=>applyTheme(mode),theme)
+        await layout()
+        await check(132908,'133k/258k')
+        const prefix=resolve(out,'context-'+engine+'-'+viewport.width+'-'+theme)
+        await page.screenshot({path:prefix+'.png',scale:phone?'device':'css'})
+        const {x,y,width,height}=await page.locator('#limits').boundingBox()
+        await page.screenshot({path:prefix+'-detail.png',clip:{x:x-12,y:y-8,width:width+24,height:height+16}})
+      }
       assert.deepEqual(errors,[])
       await page.close()
       continue
     }
     const claude=page.locator('#limits [data-runtime=claude] .limit-context')
-    assert.equal(normalize(await claude.innerText()),'Контекст 44 200 / 200 000')
+    await check(44200,'44k/200k',200000,'claude')
     assert.equal(await page.locator('#limits [data-runtime=opencode] .limit-context').count(),0)
     if(phone){
       await page.fill('#input','draft')
@@ -141,7 +182,7 @@ try{
         visualViewport.dispatchEvent(new Event('resize'))
       })
       await layout()
-      await check('42 180')
+      await check(42180,'42k/258k')
       assert(await page.evaluate(()=>document.activeElement===$('input')))
     }
     const tick=async model=>{
@@ -157,26 +198,37 @@ try{
     const base={model:'gpt-6.3-astra',effort:'ultra'}
     const valid={...base,contextUsed:42180,contextWindow:258400}
     await tick({...valid,contextUsed:215180})
-    await check('215 180')
+    await check(215180,'215k/258k')
     await tick(valid) // Compaction is a lower reading, not stale telemetry.
-    await check('42 180')
+    await check(42180,'42k/258k')
     await page.evaluate(()=>paintLimits(['codex'],{models:{codex:currentModel}}))
-    assert.equal(normalize(await row.innerText()),'GPT-6.3 Astra · Ultra Контекст 42 180 / 258 400 Лимиты: нет данных')
+    assert.equal(normalize(await row.innerText()),'GPT-6.3 Astra · Ultra 42k/258k Лимиты: нет данных')
+    assert.equal(normalize(await context.getAttribute('title')),'Контекст 42 180 / 258 400')
+    await tick({...valid,contextUsed:0}) // Zero after compaction must clear the last known value.
+    assert.equal(await context.count(),0)
+    assert.equal(await row.locator('.rdot').count(),1)
+    assert.doesNotMatch(await row.getAttribute('aria-label'),/Контекст/)
+    for(const [contextUsed,contextWindow,compact] of [[1,999,'1/999'],[999,1000,'999/1k'],[1500,2499,'2k/2k']]){
+      await tick({...base,contextUsed,contextWindow})
+      await check(contextUsed,compact,contextWindow)
+    }
     await tick({...base,contextUsed:1_000_000_000,contextWindow:1_000_000_000})
-    assert.equal(normalize(await context.textContent()),'Контекст 1 000 000 000 / 1 000 000 000')
+    await check(1_000_000_000,'1000000k/1000000k',1_000_000_000)
     await tick(base) // Previous server with no counter fields.
     assert.equal(await context.count(),0)
+    assert.equal(await row.locator('.rdot').count(),1)
     assert.match(await row.innerText(),/Ultra\s+5h 91% ↻ .* · 7d 82% ↻ /s)
-    const invalid=[{contextUsed:0},{contextUsed:-1},{contextUsed:258401},{contextUsed:1.5},{contextUsed:'42180'},
+    const invalid=[{contextUsed:-1},{contextUsed:258401},{contextUsed:1.5},{contextUsed:'42180'},
       {contextWindow:null},{contextWindow:258400.5},{contextWindow:1_000_000_001},{contextWindow:'258400'},
       {model:null},{model:'../private'},{model:'sk-unknown'}]
     for(const patch of invalid){
       await tick({...valid,...patch})
       assert.equal(await context.count(),0,JSON.stringify(patch))
+      assert.equal(await row.locator('.rdot').count(),1)
       assert.doesNotMatch(await row.getAttribute('aria-label'),/Контекст/)
     }
     await tick(valid)
-    await check('42 180')
+    await check(42180,'42k/258k')
     // Read the server counter only after sealing a live turn, not on every token update.
     const beforeTurn=await page.evaluate(()=>{
       const before=requests
@@ -198,11 +250,11 @@ try{
     await page.waitForFunction(n=>requests>n,beforeTurn,{timeout:2000})
     const latency=await page.evaluate(()=>lastRequestAt)-endedAt
     assert(latency>=290&&latency<1500,'Expected a 300 ms delayed refresh, got '+latency+' ms')
-    await check('50 123')
+    await check(50123,'50k/258k')
     await page.evaluate(()=>{activity('turn-end');activity('turn-end')})
     await page.waitForTimeout(375)
     assert.equal(await page.evaluate(()=>requests),beforeTurn+1,'Sealed replay requested limits')
-    assert.equal(normalize(await claude.innerText()),'Контекст 44 200 / 200 000')
+    await check(44200,'44k/200k',200000,'claude')
     await page.evaluate(async()=>{
       const agent=state.peers.find(p=>p.personality==='alpha').runtimes.find(r=>r.runtime==='codex')
       agent.status='stopped'
@@ -214,7 +266,7 @@ try{
       state.peers.find(p=>p.personality==='alpha').runtimes.find(r=>r.runtime==='codex').status='live'
       await loadLimits(false)
     })
-    await check('50 123')
+    await check(50123,'50k/258k')
     await page.evaluate(()=>{
       const before=requests
       for(let i=0;i<10;i++)loadLimits(false)
