@@ -1187,6 +1187,20 @@ body:not(.detailed) #log .turn .private .thdr .chev {display:none}
   #island {max-width:none}
   #composer #sendBtn.ready {border:0}
   html.short #chatHeader {padding-inline:var(--rail)}
+  /* The landscape keyboard can leave under 160px. Share the header
+     row instead of stacking warnings and limits above the composer. */
+  @media(min-width:540px) {
+    html.short #peerPill {grid-template-columns:auto minmax(0,1fr) min(27vw,178px) minmax(0,1fr) auto}
+    html.short #peerWarn.on {grid-area:1/2;align-content:center;min-height:var(--tap)}
+    html.short #chatPeer {grid-area:1/3}
+    html.short #limits {
+      grid-area:1/4;max-height:var(--tap);overflow-y:auto;pointer-events:auto;overscroll-behavior:contain
+    }
+    html.short #peerAvatar {grid-area:1/5}
+    html.short #chips {padding-block:0}
+    html.short #composerWrap {padding-top:0}
+    html.short #latest {bottom:var(--comp-h)}
+  }
   #composerWrap {padding-bottom:max(6px,var(--safe-b))}
   html:not(.short) #chatHeader::before,html:not(.short) #composerWrap::after {
     background:color-mix(in srgb,var(--bg2) 89%,transparent)

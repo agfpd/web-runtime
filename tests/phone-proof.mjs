@@ -58,18 +58,34 @@ try{
   console.log('offset',await page.evaluate(()=>[document.querySelector('header').getBoundingClientRect().top,document.querySelector('#composerWrap').getBoundingClientRect().bottom]))
   await page.setViewportSize({width:667,height:375})
   await keyboard(157)
-  await page.evaluate(()=>{
-    addFiles(Array.from({length:8},(_,i)=>new File(['abc'],'attachment'.repeat(16)+i+'.txt')))
+  await page.evaluate(async()=>{
+    const style=document.querySelector('style')
+    style.textContent=style.textContent.replace(/env\(safe-area-inset-(left|right)[^)]*\)/g,'var(--test-side,0px)')
+    document.documentElement.style.setProperty('--test-side','47px')
+    await addFiles(Array.from({length:8},(_,i)=>new File(['abc'],'attachment'.repeat(16)+i+'.txt')))
     showSendError('Example error '.repeat(45))
   })
   await pause()
   await measure('short')
   if(process.argv[6]!=='baseline' && !await page.evaluate(()=>{
     const q=s=>document.querySelector(s)
-    return q('#log').clientHeight>=36 && q('#input').clientWidth>=120 &&
+    const targets=['#back','#peerWarn','#chatPeer','#limits','#peerAvatar'].map(id=>q(id).getBoundingClientRect())
+    return targets.every((r,i)=>r.width&&r.height&&(!i||r.left>=targets[i-1].right)) &&
+      targets[0].left>=47 && targets.at(-1).right<=innerWidth-47 &&
+      q('#sendError').clientHeight && q('#log').clientHeight>=44 && q('#input').clientWidth>=120 &&
       document.activeElement===q('#input') && q('#composerWrap').getBoundingClientRect().bottom<=158 &&
       document.documentElement.scrollWidth<=innerWidth
   })) throw Error('Low landscape viewport lost log, focus or composer')
+  if(process.argv[6]!=='baseline' && !await page.evaluate(()=>{
+    const limits=document.querySelector('#limits')
+    const clocks=[300,10080].map(minutes=>({minutes,remaining:99,resetAt:Math.floor(Date.now()/1000)+minutes*60}))
+    paintLimits(['codex','claude','opencode'],{codex:clocks,claude:clocks})
+    limits.scrollTop=limits.scrollHeight
+    return limits.children.length===3 && limits.scrollTop+limits.clientHeight>=limits.scrollHeight-1 &&
+      limits.scrollWidth<=limits.clientWidth && getComputedStyle(limits).pointerEvents==='auto' &&
+      document.querySelector('#log').clientHeight>=44
+  })) throw Error('Landscape limits unavailable or obscuring history')
+  await page.evaluate(()=>{document.documentElement.style.removeProperty('--test-side');clearLimits()})
   await page.evaluate(()=>{state.pendingFiles=[];renderChips();showSendError('')})
   await page.setViewportSize({width:320,height:568})
   await keyboard(305)
