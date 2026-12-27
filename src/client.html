@@ -2516,7 +2516,11 @@ async function loadPeerTurns(peer, older, gap) {
   const query = older ? (compactHistory(state.meta)?'&limit=50':'&limit=200') + (before === undefined ? '' : '&before=' + before +
     '&beforeId=' + encodeURIComponent(gap?.beforeId || state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(state.meta?.turnPage===12?'&limit=12':'');
   const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + query);
-  if(gap&&(status===401||status===403))gap.denied=true;
+  if(status===401||status===403){
+    if(gap)gap.denied=true;
+    else if(older)state.historyError[peer]='denied';
+    return false;
+  }
   if (status !== 200 || !Array.isArray(body?.turns)) return false;
   if(!older&&/^[a-f0-9]{32}$/.test(body.head)){
     if(gap)gap.head=body.head;else state.heads?.set(peer,body.head);
@@ -2600,9 +2604,8 @@ function hasOlderHistory(peer) {
 
 async function loadOlder() {
   const peer = state.selected;
-  if (!peer || state.historyLoading[peer] || state.loadingOlder[peer]) return;
+  if (!peer || state.historyLoading[peer] || state.loadingOlder[peer] || state.historyError[peer]==='denied') return;
   state.loadingOlder[peer] = true;
-  state.showAll[peer] = true;
   state.historyError[peer] = false;
   try {
     if (!state.noOlder[peer]) {
@@ -2611,12 +2614,17 @@ async function loadOlder() {
         (compactHistory(state.meta)?'&limit=250':'&limit=1000') +
         (before === undefined ? '' : '&before=' + before));
       if (status === 200 && Array.isArray(body.messages)) {
+        state.showAll[peer]=true;
         state.noOlder[peer] = body.hasOlder === false || !body.messages.length;
         if (body.messages.length) state.olderBefore[peer] = body.messages[0].id;
         mergeMessages(body.messages); // already-prefetched rows still advance the cursor
+      } else if(status===401||status===403){
+        state.historyError[peer]='denied';
+        return;
       } else state.historyError[peer] = true;
     }
-    if (!state.noOlderTurns[peer] && !await loadPeerTurns(peer, true)) state.historyError[peer] = true;
+    if (!state.noOlderTurns[peer] && !await loadPeerTurns(peer, true)) state.historyError[peer] ||= true;
+    if(state.historyError[peer]!=='denied')state.showAll[peer]=true;
   } catch {
     state.historyError[peer] = true;
   } finally {
@@ -3415,7 +3423,9 @@ function renderLog(keepScroll,reuse) {
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
   const older = state.historyLoading[sel]||state.historyLoadError[sel]?'': ((!state.showAll[sel] && hiddenByCutoff > 0) || hasOlderHistory(sel))
-    ? '<button id="older">' + (state.historyError[sel] ? 'Не удалось загрузить историю · повторить' : 'Показать предыдущее') + '</button>' : '';
+    ? state.historyError[sel]==='denied'
+      ? '<button id="older" disabled>История недоступна · обновите страницу</button>'
+      : '<button id="older">' + (state.historyError[sel] ? 'Не удалось загрузить историю · повторить' : 'Показать предыдущее') + '</button>' : '';
   // Лента = сообщения И блоки ходов в одной хронологии (правка владельца п.4):
   // ход стоит на СВОЁМ месте — сразу за сообщением, на которое отвечает (afterId),
   // и остаётся там навсегда; завершённые ходы не исчезают и не срываются вниз.

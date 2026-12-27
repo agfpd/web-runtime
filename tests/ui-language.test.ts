@@ -55,7 +55,8 @@ describe('UI — русский список, история, настройки
     // The transcript has its own localized phrase and grammar fixtures.
     const bad = scriptLiterals(clientHtml().replace(/\/\/ BEGIN ACTION HISTORY[\s\S]*?\/\/ END ACTION HISTORY/,'')).filter(s => CYRILLIC.test(s))
     expect([...new Set(bad)]).toEqual([' с',' мин',' ч','сейчас',' назад','вчера','Работает','Вложение','Вы: ',
-      '<span class="sourceText"> · через ','Не удалось загрузить историю · повторить','Показать предыдущее',
+      '<span class="sourceText"> · через ','<button id="older" disabled>История недоступна · обновите страницу</button>',
+      'Не удалось загрузить историю · повторить','Показать предыдущее',
       '<div class="sdiv"><span>Сеанс · ','Последние сообщения недоступны · повторить',
       'черновик изменён','нет данных',' тыс. токенов','токен','токена','токенов','действие','действия','действий',
       '<button type="button" class="iap-read">Открыть и прочитать</button>',

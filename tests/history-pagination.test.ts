@@ -146,6 +146,25 @@ function client(fetchJson: (url: string) => Promise<any>) {
 }
 
 describe('client history pagination', () => {
+  test('a denied earlier page never probes the other size or advances its cursor',async()=>{
+    for(const messages of [true,false]){
+      const urls:string[]=[]
+      const c=client(async url=>{urls.push(url);return {status:403}})
+      c.state.meta={olderMessagePage:250,olderTurnPage:50}
+      c.state.noOlder.boris=!messages
+      c.state.olderBefore.boris=111
+      c.state.olderTurnsBefore.boris=5
+      c.state.olderTurnsBeforeId.boris='boris:5'
+      await c.loadOlder()
+      await c.loadOlder()
+      expect(urls).toEqual([messages?'/api/messages?peer=boris&limit=250&before=111':
+        '/api/turns?peer=boris&limit=50&before=5&beforeId=boris%3A5'])
+      expect(c.state.historyError.boris).toBe('denied')
+      expect(c.state.showAll.boris).toBeFalsy()
+      expect(c.state.olderBefore.boris).toBe(111)
+      expect(c.state.olderTurnsBefore.boris).toBe(5)
+    }
+  })
   test('an absent or partial opt-in keeps both legacy sizes, also without cursors',async()=>{
     for(const meta of [{},{olderMessagePage:250},{olderTurnPage:50},{olderTurnPage:50,olderMessagePage:249}]){
       const urls:string[]=[]
