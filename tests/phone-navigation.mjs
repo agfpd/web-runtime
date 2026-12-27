@@ -31,7 +31,11 @@ function fixture(mode){
     '/api/turns':{turns:[],hasOlder:false}
   }
   window.EventSource=class extends EventTarget {close(){}}
-  window.fetch=async url=>new Response(JSON.stringify(rows[new URL(url,location.href).pathname]||{}))
+  window.fetch=async (url,init)=>{
+    const path=new URL(url,location.href).pathname
+    if(path==='/api/gate-push/resolve'&&JSON.parse(init.body).route[0]==='d')return new Response('{"peer":"agent1"}')
+    return new Response(JSON.stringify(rows[path]||{}))
+  }
   window.touch=(type,x,y=330,selector='#log',two=false,cancelable=true)=>{
     const t={identifier:1,clientX:x,clientY:y}
     const e=new Event(type,{bubbles:true,cancelable})
@@ -40,6 +44,62 @@ function fixture(mode){
     document.querySelector(selector).dispatchEvent(e)
     return e.defaultPrevented
   }
+}
+
+async function pushedEdge(p,list,installed){
+  const down=()=>p.evaluate(()=>touch('touchstart',6))
+  const end=()=>p.evaluate(()=>{touch('touchmove',135);touch('touchend',215)})
+  assert.equal(await down(),installed)
+  await p.evaluate(()=>touch('touchcancel',6))
+  if(!installed)return
+  for(const target of ['#input','#back','#sendBtn']){
+    assert.equal(await p.evaluate(selector=>touch('touchstart',6,330,selector),target),false)
+  }
+  assert.equal(await p.evaluate(()=>touch('touchstart',17)),false)
+  assert.equal(await p.evaluate(()=>touch('touchstart',6,330,'#log',false,false)),false)
+  for(const stop of ['vertical','more','short','cancel','lock','page']){
+    assert.equal(await down(),true)
+    await p.evaluate(stop=>{
+      if(stop==='vertical')touch('touchmove',12,380)
+      if(stop==='more')touch('touchstart',10,330,'#log',true)
+      if(stop==='cancel')touch('touchcancel',6)
+      if(stop==='lock')dispatchEvent(new Event('gate-suspend'))
+      if(stop==='page')dispatchEvent(new Event('pagehide'))
+      touch('touchmove',125)
+      touch('touchend',stop==='short'?40:215)
+      if(stop==='lock')dispatchEvent(new Event('gate-resume'))
+      if(stop==='page')dispatchEvent(new Event('pageshow'))
+    },stop)
+    assert.deepEqual(await p.evaluate(()=>[level,goingBack,state.selected,pops]),[1,false,'agent2',[]])
+  }
+  assert.equal(await down(),true)
+  await p.evaluate(()=>acceptReply('d'.repeat(32)))
+  await p.waitForFunction(()=>state.selected==='agent1')
+  await end() // a replacement cannot inherit the old drag
+  assert.equal(await down(),true)
+  await p.evaluate(()=>touch('touchmove',160))
+  assert.deepEqual(await p.evaluate(()=>[$('chat').style.transform,$('peers').clientHeight]),['',0])
+  await p.goBack()
+  await end() // the OS already committed
+  await list()
+  assert.deepEqual(await p.evaluate(()=>pops),[0])
+  // A real fragment creates its own slot, including after a previous
+  // Back left a forward entry. No second push above that slot.
+  const n=await p.evaluate(()=>history.length)
+  for(const route of ['a','b']){
+    await p.evaluate(c=>{location.hash='reply='+c.repeat(32)},route)
+    await p.waitForFunction(()=>!location.hash&&history.state?.level===1&&state.selected==='agent2')
+    assert.equal(await p.evaluate(()=>history.length),n)
+    if(route==='b'){
+      await p.evaluate(()=>{location.hash='reply='+'d'.repeat(32)})
+      await p.waitForFunction(()=>!location.hash&&history.state?.level===1&&state.selected==='agent1')
+    }
+    assert.equal(await down(),true)
+    await end()
+    await list()
+  }
+  await p.evaluate(()=>{pops.length=0;acceptReply('b'.repeat(32))})
+  await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
 }
 
 async function gatedHistory(p,chat,list,draft){
@@ -248,11 +308,13 @@ try{
       await p.goto(url+'outside')
       await p.goto(url+'#reply='+'b'.repeat(32))
       await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
+      await pushedEdge(p,list,mode!=='tab')
       await p.goBack()
       await list()
       await p.tap('.peer[data-peer="agent1"]')
       await p.evaluate(()=>acceptReply('c'.repeat(32)))
       await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
+      assert.equal(await p.evaluate(()=>touch('touchstart',6)),false,'Push into a manual chat stays native')
       await p.goBack()
       await list()
       assert.deepEqual(await p.evaluate(()=>pops),[0,0])

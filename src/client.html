@@ -3807,7 +3807,7 @@ window.addEventListener('gate-suspend',clearLimits);
 document.addEventListener('visibilitychange',()=>{if(pausedTab())clearLimits()});
 setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
 
-function selectPeer(name,restoring=false) {
+function selectPeer(name,restoring=false,fromPush=false) {
   if(!allowed(name)||navigationLocked()||(localOnly()&&!cachedPeer(name)))return;
   cancelEdge();
   if(name!==state.selected){
@@ -3815,7 +3815,7 @@ function selectPeer(name,restoring=false) {
     composerWrap.classList.remove('returned-chat');
   }
   if(!restoring)pendingReply=null;
-  if(!restoring && name!==state.selected)enterScreen({peer:name});
+  if(!restoring && name!==state.selected)enterScreen({peer:name,fromPush});
   cancelWarm();hoverPeer=null;
   resetComposer();
   rememberComposer();
@@ -7650,10 +7650,15 @@ $('filter').addEventListener('input', e => { state.filter = e.target.value; $('p
 // Same-document history contains opaque coordinates only. Drafts, files,
 // selections and reading anchors stay in the existing per-peer memory.
 const navId=Math.random().toString(36).slice(2);
-let screens=[{}],level=0,goingBack=false,edge=null,blockedRoute=null;
+let screens=[{}],level=0,goingBack=false,edge=null,blockedRoute=null,pushGuard=null;
 function markScreen(push,spare=false){
   try{
     history[push?'pushState':'replaceState']({consolePage:navId,level,spare},'');
+    // A temporary fragment slot must not replace the directory's key.
+    if(!spare){
+      screens[level].entryKey=window.navigation?.currentEntry?.key;
+      screens[level].depth=history.length;
+    }
     return true;
   }catch{return false}
 }
@@ -7684,7 +7689,9 @@ function enterScreen(screen){
   }
   screens.length=level;
   screens.push(screen);
-  markScreen(!replace&&!reuse);
+  const marked=markScreen(!replace&&!reuse);
+  screen.pushRisk=marked&&level===1&&screen.fromPush&&history.length>2;
+  syncPushEdge();
 }
 function present(dialog){
   if(dialog.open)return;
@@ -7701,6 +7708,7 @@ function endMobileEditing(){
 }
 function leaveChat(){
   cancelEdge();
+  pushGuard?.abort();pushGuard=null;
   composerWrap.classList.remove('returned-chat');
   endMobileEditing();
   clearLimits();
@@ -7720,6 +7728,7 @@ function restoreScreen(next){
   if(!screen)return;
   const from=level;
   level=next;
+  syncPushEdge();
   const pending=screens[from];
   if(!next&&pending.peer&&!pending.dialog)pendingReply=null;
   if(pending.reopen&&next===from-1){
@@ -7801,8 +7810,52 @@ function cancelEdge(){
 function commitsBack(dx,dy,width){
   return dx>=Math.max(64,width*.17)&&dx>=2*Math.abs(dy);
 }
-// iOS/iPadOS can move the whole web view even in standalone. Leave the
-// edge to the OS: only popstate commits Back, never a cancelled touch.
+// WebKit may skip a chat created without page interaction AND the
+// directory beneath it, if that directory had an earlier predecessor.
+// Only that installed-app push route can claim a cancelable start. Never
+// translate the web view. The single real traversal still owns the UI.
+function syncPushEdge(){
+  pushGuard?.abort();pushGuard=null;
+  if(level!==1||!screens[1]?.pushRisk||!installedApp()||!document.documentElement.classList.contains('ios'))return;
+  const {signal}=pushGuard=new AbortController();
+  const ready=()=>level===1&&screens[1]?.pushRisk&&screens[1].peer===state.selected&&
+    history.state?.consolePage===navId&&history.state.level===1&&
+    !goingBack&&!document.hidden&&!gateLocked()&&!document.querySelector('dialog[open]')&&
+    (!window.visualViewport||visualViewport.scale===1);
+  function start(e){
+    cancelEdge();
+    const t=e.touches[0];
+    if(!e.cancelable||e.defaultPrevented||e.touches.length!==1||!(t.clientX>=0&&t.clientX<=16)||
+       !ready()||!e.target.closest||e.target.closest(
+         'button,a,input,textarea,select,label,audio,video,pre,[contenteditable],[role=button],#chips,.album,dialog'))return;
+    e.preventDefault();
+    if(e.defaultPrevented)edge={screen:screens[1],x:t.clientX,y:t.clientY,id:t.identifier,width:innerWidth};
+  }
+  function move(e){
+    if(!edge)return;
+    const t=e.touches[0];
+    if(!ready()||e.touches.length!==1||t.identifier!==edge.id)return cancelEdge();
+    const dx=t.clientX-edge.x,dy=t.clientY-edge.y;
+    if(Math.hypot(dx,dy)<9)return;
+    if(dx<2*Math.abs(dy))cancelEdge();
+  }
+  function end(e){
+    const swipe=edge;
+    cancelEdge();
+    const t=e.changedTouches[0];
+    if(swipe&&ready()&&swipe.screen===screens[1]&&!e.touches.length&&
+       t?.identifier===swipe.id&&commitsBack(t.clientX-swipe.x,t.clientY-swipe.y,swipe.width))previousScreen();
+  }
+  window.addEventListener('touchstart',start,{signal,capture:true,passive:false});
+  const opts={signal,capture:true,passive:true};
+  window.addEventListener('touchmove',move,opts);
+  window.addEventListener('touchend',end,opts);
+  for(const name of ['touchcancel','gate-suspend','pagehide','popstate','resize'])
+    window.addEventListener(name,cancelEdge,opts);
+  window.visualViewport?.addEventListener('resize',()=>{if(visualViewport.scale!==1)cancelEdge()},opts);
+  document.addEventListener('visibilitychange',cancelEdge,opts);
+}
+// Manual Apple chats belong exclusively to the native history gesture.
 if(installedApp()&&!document.documentElement.classList.contains('ios')){
   const reduced=matchMedia('(prefers-reduced-motion:reduce)');
   const ready=()=>level&&!goingBack&&!document.hidden&&!navigationLocked()&&
@@ -9005,6 +9058,7 @@ let pendingReply=null;
 window.gatePendingReply=()=>pendingReply?.route||null;
 function acceptReply(route){
   if(typeof route!=='string'||!/^([0-9a-f]{32})$/.test(route))return false;
+  cancelEdge();
   if(pendingReply?.route!==route)pendingReply={route};
   queueMicrotask(openPendingReply);
   return true;
@@ -9019,6 +9073,21 @@ function replyReady(){
 async function openPendingReply(){
   const job=pendingReply;
   if(!job||job.busy||!replyReady())return;
+  if(job.fragment){
+    // Only traverse a verified extra fragment directly above this
+    // document's existing chat, never an unknown entry or while locked.
+    const nav=window.navigation,entry=nav?.currentEntry;
+    const prior=entry&&nav.entries()[entry.index-1];
+    const slot=job.fragment;
+    const adjacent=slot.key?entry?.key===slot.key&&prior?.sameDocument&&prior.key===screens[level].entryKey:
+      !nav&&history.state==null&&slot.screen===screens[level]&&history.length===slot.screen.depth+1;
+    delete job.fragment;
+    if(adjacent&&level===1){
+      goingBack=true;
+      history.back();
+      return;
+    }
+  }
   const family=receiptScope;
   if(!job.peer){
     job.busy=true;
@@ -9043,12 +9112,25 @@ async function openPendingReply(){
   if(job.family!==receiptScope||!allowed(job.peer)||state.selected===job.peer)return;
   // A notification replaces the current chat; Back goes to the directory.
   const replace=level===1&&!!screens[level].peer;
-  if(replace)screens[level]={peer:job.peer};
-  selectPeer(job.peer,replace);
+  if(replace)screens[level]={...screens[level],peer:job.peer};
+  selectPeer(job.peer,replace,true);
 }
-function takeReplyFragment(){
+function takeReplyFragment(event){
   if(location.hash.startsWith('#reply=')&&acceptReply(location.hash.slice(7))){
+    const current=screens[level],nav=window.navigation;
+    // A cold #reply is part of the initial document. A warm navigation
+    // can instead have *already* pushed a same-document fragment.
+    const prior=event&&nav?.entries()[nav.currentEntry?.index-1];
+    const added=event?.isTrusted&&event.newURL===location.href&&event.oldURL===location.href.split('#')[0]&&history.state==null&&
+      (current.entryKey?prior?.sameDocument&&prior.key===current.entryKey:history.length===current.depth+1);
     history.replaceState(history.state,'',location.pathname+location.search);
+    if(added&&!level){
+      markScreen(false,true); // claim this slot, do not push a second one on resolve
+    }else if(added&&level===1&&current.peer&&!current.dialog){
+      pendingReply.fragment={key:nav?.currentEntry?.key,screen:current};
+    }else if(event&&history.state==null){
+      markScreen(false);
+    }
   }
 }
 takeReplyFragment();
