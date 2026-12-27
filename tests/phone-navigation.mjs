@@ -5,8 +5,18 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 
-function fixture(standalone){
-  Object.defineProperty(navigator,'standalone',{value:standalone})
+function fixture(mode){
+  Object.defineProperty(navigator,'standalone',{value:mode==='ios'})
+  if(mode==='ipad'){
+    Object.defineProperty(navigator,'platform',{value:'MacIntel'})
+    Object.defineProperty(navigator,'maxTouchPoints',{value:5})
+  }
+  if(mode!=='tab'&&mode!=='ios'){
+    const media=window.matchMedia.bind(window)
+    window.matchMedia=q=>media(q==='(display-mode: standalone)'?'all':q)
+  }
+  window.pops=[]
+  addEventListener('popstate',e=>pops.push(e.state?.level))
   window.gateReady=window.gateContinuity=true
   const sessionFamily=window.gateVerifiedFamily='a'.repeat(32)
   const peers=Array.from({length:30},(_,i)=>({personality:'agent'+i,intelligence:'artificial',runtimes:[]}))
@@ -14,7 +24,8 @@ function fixture(standalone){
     peer:'agent2',dir:'in',id:i+1,ts:new Date(i*60000).toISOString(),text:'Message '+i
   }))
   const rows={
-    '/api/meta':{owner:'demo',sessionFamily,accessProfile:'gate-v1'},
+    '/api/meta':{owner:'demo',sessionFamily,accessProfile:'gate-v1',gatePush:true},
+    '/api/gate-push/resolve':{peer:'agent2'},
     '/api/fleet/snapshot':{peers},
     '/api/messages':{messages,sessionStarts:[],hasOlder:false},
     '/api/turns':{turns:[],hasOlder:false}
@@ -37,13 +48,15 @@ const browser=await (engine==='wk'?webkit:chromium).launch(engine==='wk'?{}:{cha
 const body=readFileSync(resolve(pkg,'src/client.html'),'utf8')
 const url='https://chat.invalid/'
 try{
-  for(const mode of ['tab','app','reduced']){
+  for(const mode of ['ios','ipad','iphone','tab','app','reduced']){
+    const fallback=mode==='app'||mode==='reduced'
     const p=await browser.newPage({viewport:{width:402,height:874},hasTouch:true,isMobile:true,
+      userAgent:fallback?'Android':mode==='ipad'?'Macintosh':mode==='ios'?'Standalone':'iPhone',
       serviceWorkers:'block',reducedMotion:mode==='reduced'?'reduce':'no-preference'})
     const errors=[]
     p.on('pageerror',e=>errors.push(e.message))
     p.setDefaultTimeout(5000)
-    await p.addInitScript(fixture,mode!=='tab')
+    await p.addInitScript(fixture,mode)
     await p.route('**/*',r=>{
       const path=r.request().url()
       if(path===url||path===url+'outside')return r.fulfill({body:path===url?body:'<p>Outside</p>',contentType:'text/html'})
@@ -51,9 +64,10 @@ try{
     })
     await p.goto(url+'outside')
     await p.goto(url)
+    const rootLength=await p.evaluate(()=>history.length)
     const chat=async()=>{
       await p.tap('.peer[data-peer="agent2"]')
-      await p.waitForFunction(()=>state.historyLoaded.agent2&&level===1)
+      await p.waitForFunction(()=>state.selected==='agent2'&&state.historyLoaded.agent2&&level===1)
     }
     const start=(target='#log')=>p.evaluate(target=>{
       touch('touchstart',6,330,target)
@@ -68,7 +82,8 @@ try{
       assert(await p.evaluate(()=>!$('sidebar').inert&&!$('chat').style.transform))
     }
     await chat()
-    if(mode!=='tab'){
+    assert.equal(await p.evaluate(()=>history.length),rootLength+1)
+    if(mode==='ios'){
       await p.evaluate(()=>{
         for(const style of document.querySelectorAll('style'))
           style.textContent=style.textContent.replace(/env\(safe-area-inset-bottom[^)]*\)/g,'34px')
@@ -94,15 +109,82 @@ try{
     }
     await p.fill('#input','unsent')
     const before=await p.evaluate(()=>{
+      $('input').setSelectionRange(1,4)
       $('log').scrollTop=112
       return [state.selected,history.state.level,history.length,$('log').scrollTop,document.activeElement.id]
     })
     assert(before[3]>100&&before[4]==='input')
+    const draft=async()=>{
+      assert.deepEqual(await p.evaluate(()=>[$('input').value,$('input').selectionStart,$('input').selectionEnd,
+        $('log').scrollTop]),['unsent',1,4,before[3]])
+    }
     const stillHere=async()=>{
       await p.waitForFunction(()=>!$('chat').style.transform)
       assert(!await p.isVisible('#peers'))
       assert.equal(await p.inputValue('#input'),'unsent')
       assert.deepEqual(await p.evaluate(()=>[state.selected,history.state.level,history.length,$('log').scrollTop,document.activeElement.id]),before)
+    }
+    if(!fallback){
+      // The OS may move the entire web view and still cancel after a long
+      // drag. Neither an extra directory mid-drag nor a local commit is OK.
+      const drag=await p.evaluate(()=>{
+        const down=touch('touchstart',6),move=touch('touchmove',117)
+        return {down,move,x:$('chat').getBoundingClientRect().x,list:!!$('peers').clientHeight,
+          preview:!!document.querySelector('main.edge-back'),inert:$('sidebar').inert}
+      })
+      const up=await end(117)
+      await p.waitForTimeout(300) // outlast the fallback's settling animation
+      const after=await p.evaluate(()=>({level,peer:state.selected,pops}))
+      console.log(engine,mode,{drag,up,after})
+      assert.deepEqual(drag,{down:false,move:false,x:0,list:false,preview:false,inert:false})
+      assert.equal(up,false)
+      assert.deepEqual(after,{level:1,peer:'agent2',pops:[]})
+      await stillHere()
+      await draft()
+      const top=await p.evaluate(()=>screens[0].list)
+      assert(top>0)
+      // Native traversal before and after touchend, with a real outside entry.
+      assert.equal(await start(),false)
+      await p.goBack()
+      assert.equal(await end(),false)
+      await list()
+      assert.equal(await p.evaluate(()=>$('peers').scrollTop),top)
+      await chat()
+      await draft()
+      assert.equal(await start(),false)
+      assert.equal(await end(),false)
+      await p.goBack()
+      await list()
+      assert.deepEqual(await p.evaluate(()=>[history.length,history.state.spare,pops]),[rootLength+1,false,[0,0]])
+      await chat()
+      await draft()
+      await p.tap('#back')
+      await list()
+      await p.tap('#settingsOpen')
+      await p.tap('#healthBtn')
+      assert.equal(await start('#healthDialog'),false)
+      assert.equal(await end(218,'#healthDialog'),false)
+      await p.goBack()
+      await p.waitForFunction(()=>level===1&&!$('healthDialog').open)
+      assert(await p.isVisible('#settings'))
+      await p.goBack()
+      await list()
+      assert.deepEqual(await p.evaluate(()=>pops),[0,0,0,1,0])
+      // Cold push and an already open chat both return to the directory.
+      await p.goto(url+'outside')
+      await p.goto(url+'#reply='+'b'.repeat(32))
+      await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
+      await p.goBack()
+      await list()
+      await p.tap('.peer[data-peer="agent1"]')
+      await p.evaluate(()=>acceptReply('c'.repeat(32)))
+      await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
+      await p.goBack()
+      await list()
+      assert.deepEqual(await p.evaluate(()=>pops),[0,0])
+      assert.deepEqual(errors,[])
+      await p.close()
+      continue
     }
     const claimed=await start()
     const dx=await p.evaluate(()=>$('chat').getBoundingClientRect().x)
@@ -153,64 +235,58 @@ try{
       assert.equal(dx,0)
       assert(!await p.isVisible('#peers'))
     }
-    assert.equal(claimed,mode!=='tab')
+    assert.equal(claimed,true)
     await end()
-    if(mode==='tab'){
-      await stillHere()
-      await p.evaluate(()=>history.back())
-    }
     await list()
-    if(mode!=='tab'){
-      // A local swipe leaves an expendable list slot; a second entry
-      // reuses it. Additional native traversal must not reach /outside.
+    // A local swipe leaves an expendable list slot; a second entry
+    // reuses it. Additional native traversal must not reach /outside.
+    await chat()
+    assert.equal(await p.inputValue('#input'),'unsent')
+    assert.equal(await p.evaluate(()=>history.length),before[2])
+    await start()
+    await end()
+    await list()
+    assert(await p.evaluate(()=>history.state.spare))
+    await p.evaluate(()=>history.back())
+    await p.waitForFunction(()=>history.state?.level===0&&!history.state.spare)
+    await list()
+    await chat()
+    await p.evaluate(()=>{
+      touch('touchstart',6)
+      touch('touchmove',126)
+      touch('touchend',173)
+      history.back()
+    })
+    await list()
+    await chat()
+    await p.evaluate(()=>present($('viewer')))
+    assert.equal(await start('#viewerPhoto'),false)
+    await end(218,'#viewerPhoto')
+    assert(await p.isVisible('#viewer'))
+    await p.evaluate(()=>$('viewer').close())
+    await p.waitForFunction(()=>level===1)
+    await p.tap('#back')
+    await list()
+    await p.tap('#settingsOpen')
+    await p.tap('#healthBtn')
+    await start('#healthDialog')
+    await end(218,'#healthDialog')
+    await p.waitForFunction(()=>level===1&&!$('healthDialog').open)
+    assert(await p.isVisible('#settings'))
+    await start('#settings')
+    await end(218,'#settings')
+    await list()
+    assert(!await p.isVisible('#settings'))
+    if(mode==='app'&&engine==='chrome'){
       await chat()
-      assert.equal(await p.inputValue('#input'),'unsent')
-      assert.equal(await p.evaluate(()=>history.length),before[2])
-      await start()
-      await end()
+      const cdp=await p.context().newCDPSession(p)
+      const send=(type,x)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:x?[{x,y:330}]:[]})
+      await send('touchStart',6)
+      for(const x of [34,78,146])await send('touchMove',x)
+      await p.waitForFunction(()=>$('chat').getBoundingClientRect().x>130)
+      await send('touchEnd')
       await list()
-      assert(await p.evaluate(()=>history.state.spare))
-      await p.evaluate(()=>history.back())
-      await p.waitForFunction(()=>history.state?.level===0&&!history.state.spare)
-      await list()
-      await chat()
-      await p.evaluate(()=>{
-        touch('touchstart',6)
-        touch('touchmove',126)
-        touch('touchend',173)
-        history.back()
-      })
-      await list()
-      await chat()
-      await p.evaluate(()=>present($('viewer')))
-      assert.equal(await start('#viewerPhoto'),false)
-      await end(218,'#viewerPhoto')
-      assert(await p.isVisible('#viewer'))
-      await p.evaluate(()=>$('viewer').close())
-      await p.waitForFunction(()=>level===1)
-      await p.tap('#back')
-      await list()
-      await p.tap('#settingsOpen')
-      await p.tap('#healthBtn')
-      await start('#healthDialog')
-      await end(218,'#healthDialog')
-      await p.waitForFunction(()=>level===1&&!$('healthDialog').open)
-      assert(await p.isVisible('#settings'))
-      await start('#settings')
-      await end(218,'#settings')
-      await list()
-      assert(!await p.isVisible('#settings'))
-      if(mode==='app'&&engine==='chrome'){
-        await chat()
-        const cdp=await p.context().newCDPSession(p)
-        const send=(type,x)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:x?[{x,y:330}]:[]})
-        await send('touchStart',6)
-        for(const x of [34,78,146])await send('touchMove',x)
-        await p.waitForFunction(()=>$('chat').getBoundingClientRect().x>130)
-        await send('touchEnd')
-        await list()
-        await cdp.detach()
-      }
+      await cdp.detach()
     }
     assert.deepEqual(errors,[])
     await p.close()
