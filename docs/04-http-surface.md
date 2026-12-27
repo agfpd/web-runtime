@@ -194,6 +194,8 @@ directory and engine (`wk` or `chrome`) as for the history lab:
 ```sh
 node tests/history-bench.mjs "$pkg" "$pw" wk "$out" --optimized
 node tests/history-anchor.mjs "$pkg" "$pw" wk
+node tests/work-blocks.mjs "$pkg" "$pw" wk
+node tests/iap-cards.mjs "$pkg" "$pw" wk
 node tests/runtime-limits.mjs "$pkg" "$pw" wk
 node tests/phone-navigation.mjs "$pkg" "$pw" wk
 swift tests/push-navigation.swift "$pkg"  # macOS system WKWebView

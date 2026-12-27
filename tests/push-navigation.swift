@@ -187,4 +187,3 @@ for mode in ["native","first","cold","repeat","again","lock"] {
     if !trial(mode) { success = false }
 }
 if !success { exit(1) }
-
