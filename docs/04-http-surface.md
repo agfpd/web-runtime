@@ -668,11 +668,16 @@ bodies. Returning to an open chat requires fresh authorized reads.
 provider queries or proof of a billing account. The `codex` and `claude`
 arrays contain `{minutes,remaining,resetAt}`: 300 or 10080 minutes,
 percent left and reset time in epoch seconds. The optional `models` map
-uses runtime IDs as keys, e.g. `{"codex":{"model":"gpt-6.3-astra","effort":"ultra"}}`.
-Either field may be absent. Model IDs must match
+uses runtime IDs as keys, e.g.
+`{"codex":{"model":"gpt-6.3-astra","effort":"ultra","contextUsed":42180,"contextWindow":258400}}`.
+Model and effort are independently optional. Model IDs must match
 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` and pass additional checks for paths,
 identifiers and credentials. Effort is one of `none`, `minimal`, `low`,
 `medium`, `high`, `xhigh`, `ultra`, `max`.
+Only a confirmed Codex or Claude model may carry the optional pair of
+integer token counts `0 < contextUsed <= contextWindow <= 1000000000`.
+An incomplete or invalid sample omits both numbers without affecting
+the remaining fields. Capacity never comes from a model lookup table.
 
 Web checks the peer profile, working directory and Fleet live status.
 Codex and Claude also require a supervisor PID and start token, a unique
@@ -685,23 +690,36 @@ Web service environment.
   effort come from the root `turn_context`, not child activity. The first
   read scans up to 32 MiB of complete records (2 MiB per line); subsequent
   reads reuse a checked cursor and parse appends. A new task clears the
-  previous context until another is observed.
+  previous context until another is observed. The latest root
+  `token_count` supplies `info.last_token_usage.input_tokens` (already
+  includes cached input) and `info.model_context_window` together.
+  Session totals and output do not count. A new turn context, compaction,
+  rollback or abort invalidates the pair. A normal completion retains
+  the last measurement, not late samples for the sealed turn.
 - **Claude:** `CLAUDE_CONFIG_DIR/sessions/<pid>.json` (default root
   `~/.claude`) selects the matching statusline-injector
   `state-<session_id>.json` under `STATUSLINE_STATE_DIR` (default
   `~/.claude/statusline-injector`). Read `rate_limits`, `model.id` and
-  `effort.level` independently. No global state file is used.
+  `effort.level` independently. In `context_window`, use
+  `context_window_size` and the sum of `current_usage.input_tokens`,
+  `cache_read_input_tokens` and `cache_creation_input_tokens` from that
+  same request. All three inputs are required. No session total or
+  global state file is used.
 - **OpenCode:** Fleet's `provider/model` must agree with the plugin's
   `private_dir/state.json`, including peer identity, cwd, a session and
   launch ID and a running or idle state. Only the model part of the last
-  assistant observation in that session is returned. No effort or quota
-  is inferred.
+  assistant observation in that session is returned. No effort, context
+  size or quota is inferred.
 
 Each live agent keeps its runtime marker in the same header. A model
-such as **GPT-6.3 Astra · Ultra** appears above the windows. A missing
+such as **GPT-6.3 Astra · Ultra** appears above the windows, with
+**Контекст 42 180 / 258 400** directly below the model if available. A missing
 model does not hide valid windows, or vice versa. Reset times use Moscow
-time. The selected peer refreshes every minute while visible, not on each
-render. A peer or live runtime change invalidates earlier requests.
+time. The visible selected chat refreshes every minute and after closing
+a live Codex or Claude turn in its activity stream (coalesced over 300 ms).
+No extra reads on tokens, steps, renders, sealed-turn replays or Fleet
+notifications for other peers. A peer or live runtime change invalidates
+earlier requests.
 
 ### MCP card headings
 

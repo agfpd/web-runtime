@@ -24,6 +24,19 @@ test('only the matched session, its cwd and this launch can contribute quota',()
     const info=()=>claudeInfo(root,root,root,child)
     expect(sample()).toEqual([{minutes:300,remaining:87,resetAt:reset}])
     expect(info()).toEqual({limits:sample(),model:{model:'claude-opus-4-6',effort:'max'}})
+    const usage={input_tokens:180,cache_read_input_tokens:40000,cache_creation_input_tokens:2000,output_tokens:300}
+    const measured=(current_usage:unknown,context_window_size:unknown=200000)=>{
+      put(file,{...data,context_window:{current_usage,context_window_size,total_input_tokens:99999}})
+      return info()
+    }
+    const model={model:'claude-opus-4-6',effort:'max'}
+    expect(measured(usage)).toEqual({limits:sample(),model:{...model,contextUsed:42180,contextWindow:200000}})
+    for(const invalid of [null,{}, {...usage,input_tokens:1.5},{...usage,cache_read_input_tokens:-1},
+      {...usage,input_tokens:0,cache_read_input_tokens:0,cache_creation_input_tokens:0}]){
+      expect(measured(invalid)).toEqual({limits:sample(),model})
+    }
+    expect(measured(usage,null).model).toEqual(model)
+    expect(measured({...usage,cache_read_input_tokens:0},1000000).model).toEqual({...model,contextUsed:2180,contextWindow:1000000})
     put(file,{...data,rate_limits:undefined,effort:{level:'future'}})
     expect(info()).toEqual({limits:[],model:{model:'claude-opus-4-6'}})
     put(file,{...data,model:{id:'sk-test-key'},effort:{level:'medium'}})
@@ -90,6 +103,50 @@ test('root model survives a long turn, tracks complete appended contexts and nev
   }finally{rmSync(cwd,{recursive:true,force:true})}
 })
 
+test('context is the latest complete root input/window pair, not cumulative, cached twice, or pre-compaction',async()=>{
+  const cwd=realpathSync(mkdtempSync(join(tmpdir(),'context-')))
+  try{
+    const sid=crypto.randomUUID(),file=join(cwd,'rollout-'+sid+'.jsonl'),start=Date.now()-2000
+    const row=(type:string,payload:object,extra={})=>JSON.stringify({timestamp:new Date().toISOString(),type,payload,...extra})+'\n'
+    const event=(type:string,p={},extra={})=>row('event_msg',{type,...p},extra)
+    const model={model:'gpt-6.3-astra',effort:'ultra'}
+    const header=row('session_meta',{id:sid,cwd,source:'cli'})
+    const first=event('task_started',{turn_id:'A'})+row('turn_context',{turn_id:'A',...model})
+    const usage=(input:unknown,capacity:unknown,p={},extra={})=>event('token_count',{info:{
+      last_token_usage:{input_tokens:input,cached_input_tokens:41000,output_tokens:300},
+      model_context_window:capacity,total_token_usage:{input_tokens:9000000}},...p},extra)
+    const read=async(s='')=>{
+      if(s)appendFileSync(file,s)
+      return codexModel(file,cwd,start)
+    }
+    const expected={...model,contextUsed:42180,contextWindow:258400}
+    writeFileSync(file,header+first+usage(42180,258400)+row('response_item',{output:'x'.repeat(3*1024*1024)}))
+    expect(await read()).toEqual(expected)
+    expect(await read()).toEqual(expected)
+    const foreign=[{turn_id:'B'},{root_turn_id:'B'},{thread_id:'child'},{session_id:'other'},
+      {agent_path:'/root/child'},{parent_thread_id:sid},{isSidechain:true}]
+    expect(await read(foreign.map(p=>usage(50,99,p)).join('')+usage(50,99,{},{isSidechain:true})+
+      usage(50,99,{},{timestamp:new Date(0).toISOString()})+usage(50,99,{},{timestamp:new Date(Date.now()+60000).toISOString()}))).toEqual(expected)
+    expect(await read(row('compacted',{replacement_history:[],latest_token_usage_record:{input_tokens:42}}))).toEqual(model)
+    expect(await read(row('turn_context',{turn_id:'A',...model})+usage(0,258400))).toEqual(model)
+    expect(await read(usage(1322,258400).slice(0,-1))).toEqual(model)
+    expect(await read('\n')).toEqual({...expected,contextUsed:1322})
+    expect(await read(event('context_compacted'))).toEqual(model)
+    for(const [used,window] of [[42,null],[null,100],[10,0],[-1,99],[1.5,50],['23',50],[23,'50'],[51,50],[1,1e9+1]])
+      expect(await read(usage(42180,258400)+usage(used,window))).toEqual(model)
+    expect(await read(usage(42180,258400)+event('token_count',{info:null}))).toEqual(model)
+    expect(await read(usage(42180,258400)+row('turn_context',{turn_id:'A',model:'other'}))).toEqual({model:'other'})
+    expect(await read(usage(4,10)+event('task_complete',{turn_id:'A'})+usage(6,20))).toEqual({model:'other',contextUsed:4,contextWindow:10})
+    expect(await read(row('compacted',{thread_id:'child'}))).toEqual({model:'other',contextUsed:4,contextWindow:10})
+    expect(await read(row('compacted',{})+usage(6,20))).toEqual({model:'other'})
+    expect(await read(event('task_started',{turn_id:'B'})+usage(15,16))).toBeUndefined()
+    expect(await read(row('turn_context',{turn_id:'B',...model})+usage(42180,258400)+event('turn_aborted',{turn_id:'B'}))).toEqual(model)
+    writeFileSync(file,header+first)
+    expect(await read()).toEqual(model)
+    expect(await codexModel(file,cwd,Date.now()+1000)).toBeUndefined()
+  }finally{rmSync(cwd,{recursive:true,force:true})}
+})
+
 test.skipIf(process.platform!=='darwin')('runtimeLimits matches Fleet + supervised descriptor, never launch config or another open thread',async()=>{
   const home=realpathSync(mkdtempSync(join(tmpdir(),'limits-owner-')))
   const env={HOME:home,IAPEER_ROOT:home}
@@ -129,6 +186,11 @@ test.skipIf(process.platform!=='darwin')('runtimeLimits matches Fleet + supervis
     expect(await sample()).toEqual(empty)
     context(root,'gpt-6.3-astra','medium')
     expect(await sample()).toEqual({...empty,models:{codex:{model:'gpt-6.3-astra',effort:'medium'}}})
+    const usage=(file:string,n:number)=>appendFileSync(file,JSON.stringify({type:'event_msg',timestamp:new Date().toISOString(),
+      payload:{type:'token_count',info:{last_token_usage:{input_tokens:n},model_context_window:258400}}})+'\n')
+    usage(root,42180)
+    usage(child,252000)
+    expect(await sample()).toEqual({...empty,models:{codex:{model:'gpt-6.3-astra',effort:'medium',contextUsed:42180,contextWindow:258400}}})
     expect(await sample(true)).toEqual(empty)
     rt.status='stopped'
     expect(await sample()).toEqual(empty)
