@@ -187,13 +187,13 @@ describe('client history pagination', () => {
   test('only the delivered copy within this peer and turn supersedes a public final or receipt preview',()=>{
     const text='Ок.',at=5000
     const step={kind:'text',phase:'final_answer',text,at}
-    const t={key:'alpha:4000',afterId:40,startedAt:4000,runtime:'codex',steps:[step]}
+    const receipt={outbound:true,outcome:'accepted',label:'demo · web',input:text,at}
+    const t={key:'alpha:4000',afterId:40,startedAt:4000,runtime:'codex',steps:[step,receipt]}
     const next={key:'alpha:8000',afterId:42,startedAt:8000,runtime:'codex',steps:[]}
     const m={peer:'alpha',runtime:'codex',dir:'in',text,id:41,ts:new Date(at+1500).toISOString()}
     const state={meta:{owner:'demo'},messages:[m],turns:{alpha:[t,next]},showAll:{},cutoff:{}}
     const fns=['ledgerMessages','replyText','deliveredCopy','replacesReply','hasDeliveredReply'].map(extract).join('\n')
     const api=new Function('state',fns+'\nreturn {replacesReply,hasDeliveredReply}')(state)
-    const receipt={outbound:true,outcome:'accepted',label:'demo · web',input:text,at}
     for(const patch of [{peer:'beta'},{runtime:'claude'},{dir:'out'},{kind:'system'},{text:'ок'},
         {id:t.afterId},{ts:new Date(next.startedAt).toISOString()},{ts:'n/a'}]){
       const other={...m,...patch}
@@ -211,6 +211,20 @@ describe('client history pagination', () => {
     for(const value of ['[Restricted]','[restricted]']){
       state.messages=[{...m,text:value}]
       expect(api.hasDeliveredReply({...step,text:value},t.key)).toBe(false)
+    }
+
+    // A mid-turn owner follow-up moves the stored anchor beyond an
+    // already-delivered response (also exercised with a real album in history-lab).
+    const followup={...m,id:42,dir:'out',text:'И ещё…',ts:new Date(7000).toISOString()}
+    state.turns.alpha=[{...t,afterId:followup.id,steps:[receipt]},next]
+    state.messages=[m,followup]
+    expect(api.hasDeliveredReply(receipt,t.key)).toBe(true)
+    expect(api.replacesReply(m)).toBe(true)
+    expect(api.hasDeliveredReply(step,t.key)).toBe(false)
+    for(const rows of [[m],[m,{...followup,dir:'in'}],[m,{...followup,ts:new Date(next.startedAt).toISOString()}],
+      [{...m,ts:new Date(t.startedAt-1).toISOString()},followup],[m,{...followup,ts:new Date(at).toISOString()}]]){
+      state.messages=rows
+      expect(api.hasDeliveredReply(receipt,t.key)).toBe(false)
     }
   })
 
@@ -457,6 +471,7 @@ test('client script compiles as one realm; speculation is isolated and revocable
       isHumanPeer=()=>false,isSystemPeer=()=>false,peerActivityKey=p=>p.last_active_ms,
       ledgerOrder=()=>[],setTimeout=()=>0;
     ${extract('restoreTurn')}
+    ${extract('workBlocks')}
     ${script.slice(script.indexOf('const warmPages='),script.indexOf('const paintedRows ='))}
     return {pumpWarm,forgetWarm,warmPages,rankWarm,hover:()=>{hoverPeer='cold'}};
   `)(state,fetchJson)

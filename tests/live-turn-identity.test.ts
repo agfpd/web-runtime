@@ -47,7 +47,6 @@ function freshClient(locked = false): Harness {
     'let turnSeq = 0; const disclosures = new Map();',
     'const queueTurnPaint = () => {}; const renderLog = () => {};',
     'const gateLocked = () => locked;',
-    extract('hasDisclosure'),
     extract('turnsFor'),
     extract('liveTurn'),
     extract('maxMsgIdFor'),
@@ -112,6 +111,20 @@ test('late activity cannot reveal a new turn during local reading', () => {
 })
 
 describe('идентичность хода: реплей не плодит копий', () => {
+  test('first attach after rebind uses the server turn epoch, never a future or foreign ID',()=>{
+    const current=T0+5000
+    for(const id of [ID,'someone:'+T0,'boris:'+(current+1),'boris:short']){
+      const c=freshClient()
+      const e=start(id,current)
+      c.handleActivity(e)
+      const t=c.state.turns.boris[0]
+      expect(t.startedAt).toBe(id===ID?T0:current)
+      expect(t.startTime).toBe(e.ts)
+      c.handleActivity(e)
+      expect(c.state.turns.boris[0]).toBe(t)
+    }
+  })
+
   test('СЦЕНА ВЛАДЕЛЬЦА 18:34: три реплея завершённого хода → ОДИН ход в ленте', () => {
     const c = freshClient()
     const ring = [start(ID, T0), tool(ID, 'Edit', T0 + 1000), end(ID, T0 + 128526)]
@@ -122,7 +135,7 @@ describe('идентичность хода: реплей не плодит ко
     expect(turns.length).toBe(1) // ×3 владельца = 3 объекта; теперь непредставимо
     expect(turns[0].steps.length).toBe(1) // и шаги не задваиваются внутри
     expect(turns[0].live).toBe(false)
-    expect(turns[0].collapsed).toBe(true) // запечатан и свёрнут — «один свёрток»
+    expect(turns[0].openBlocks?.size??0).toBe(0) // запечатан и свёрнут
   })
 
   test('реплей ДОЛЕЧИВАЕТ пропущенный turn-end (разрыв SSE), не дублируя шагов', () => {

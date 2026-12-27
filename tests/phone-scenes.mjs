@@ -110,8 +110,9 @@ try{
     const style=document.querySelector('style')
     style.textContent=style.textContent.replace(/env\(safe-area-inset-(top|bottom)[^)]*\)/g,(_,s)=>s==='top'?'59px':'34px')
     const t=state.turns[state.selected][0]
-    t.collapsed=false
     t.steps.unshift(...Array.from({length:5},(_,i)=>({kind:'inbound',from:'sample',fromRuntime:'codex',body:'Long example '+i+' '+('text for a mobile layout. '.repeat(30)),at:t.startedAt})))
+    t.openBlocks=new Set(blocksForTurn(t).filter(b=>!b.outside).map(b=>b.ref))
+    for(const s of t.steps.slice(0,5))s.open=true
     renderLog()
   })
   await settle()

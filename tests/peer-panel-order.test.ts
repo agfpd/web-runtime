@@ -75,7 +75,8 @@ describe('панель пиров — по последней активност
     expect(order([current,withRuntime('live','working')])).toEqual(['current','reader'])
     state.activitySummary.reader={peer:'reader',runtime:'codex',busy:true}
     expect(order([current,withRuntime('live','unknown')])).toEqual(['reader','current'])
-    for(const stale of [withRuntime('live','idle'),withRuntime('stopped','unknown'),withRuntime('live','working','claude')])
+    for(const stale of [withRuntime('live','idle'),withRuntime('stopped','unknown'),withRuntime('live','working','claude'),
+      {...peer('reader',NOW-900000),runtimes:[]}])
       expect(order([current,stale])).toEqual(['current','reader'])
   })
 

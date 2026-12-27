@@ -45,16 +45,31 @@ async function automatic({page,next,shot,act,reload,mode,baseline,origin}){
     await shot(name)
     if(name==='problem')break
     if(name==='final'&&!baseline){
-      const toggle=page.locator('#log .turn.collapsed .thead').last()
+      const toggles=page.locator('#log .turn > .thead')
+      const count=await toggles.count()
+      assert(count>=2,'Comments must delimit independent work blocks')
       const answer=page.locator('.turn-answer').filter({hasText:text.final})
       assert.equal(await answer.count(),1)
       assert(await answer.isVisible())
-      assert.equal(await toggle.getAttribute('aria-expanded'),'false')
-      await act(toggle)
-      const opened=page.locator('#log .turn').last()
+      for(let i=0;i<count;i++){
+        const toggle=toggles.nth(i)
+        assert.equal(await toggle.getAttribute('aria-expanded'),'false')
+        await act(toggle)
+        assert.equal(await page.locator('#log .thead[aria-expanded=true]').count(),i+1)
+      }
+      const opened=page.locator('#log .turn:not(.collapsed)')
       assert.equal(await opened.locator('.inbound').count(),1)
       assert.equal(await opened.locator('.tcard.outbound').count(),1)
-      assert(await opened.locator('.inbound').evaluate(n=>!!n.previousElementSibling))
+      const exchange=opened.locator('.inbound,.outbound')
+      assert(await exchange.first().evaluate(n=>n.classList.contains('outbound')))
+      assert.equal(await exchange.locator('.inbody').count(),0)
+      for(const [i,value] of [text.ask,text.reply].entries()){
+        const card=exchange.nth(i),button=card.locator('.iap-toggle')
+        await act(button)
+        assert.equal(await card.locator('.inbody').textContent(),value)
+        await act(button)
+        assert.equal(await card.locator('.inbody').count(),0)
+      }
       const group=page.locator('#log .action-group > .group-toggle').first()
       await group.waitFor()
       if(await group.getAttribute('aria-expanded')!=='true')await act(group)
@@ -65,8 +80,11 @@ async function automatic({page,next,shot,act,reload,mode,baseline,origin}){
       }
       await shot('expanded')
       assert(await answer.isVisible())
-      await act(page.locator('#log .turn .thead').last())
-      await toggle.waitFor()
+      for(let i=count-1;i>=0;i--){
+        await act(toggles.nth(i))
+        assert.equal(await page.locator('#log .thead[aria-expanded=true]').count(),i)
+      }
+      assert.equal(await exchange.count(),0)
       assert(await answer.isVisible())
     }
   }

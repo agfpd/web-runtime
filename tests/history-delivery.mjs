@@ -8,6 +8,7 @@ import {runLab} from './history-lab.mjs'
 const [pkg,pw,engine,out]=process.argv.slice(2)
 const fixtureKey=process.env.H26_SIGNED==='1'?randomBytes(32):null
 await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act,reload,shot,delivery,origin})=>{
+  const requested=[]
   if(fixtureKey){
     // The browser never receives a key. Sign only this fixture's synthetic
     // peer, verify the response from its real loopback Web, never fabricate IO.
@@ -18,6 +19,7 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
       const req=route.request(),body=req.postData()
       assert.equal(req.method(),'POST')
       assert.equal(JSON.parse(body).peer,'alpha')
+      requested.push(JSON.parse(body).detailId)
       const nonce=randomBytes(16).toString('hex'),ts=Math.floor(Date.now()/1000)
       const signature=['v1',ts,nonce,mac(['v1',ts,nonce,hash(body)])].join('.')
       const res=await fetch(url,{method:'POST',body,redirect:'error',headers:{
@@ -50,7 +52,25 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
   }
   for(const stage of ['live','running','compared','checked','final'])assert.equal(await next(),stage)
   assert.equal(await head.getAttribute('aria-expanded'),'false')
-  await act(head);await act(head)
+  await act(head)
+  if(fixtureKey){
+    const ids=await page.evaluate(()=>turnsFor('alpha').at(-1).steps
+      .filter(s=>s.outbound||s.kind==='inbound').map(s=>s.messageId))
+    assert.equal(ids.length,2)
+    assert(ids.every(id=>/^[a-f0-9]{32}$/.test(id)))
+    const reads=()=>requested.filter(id=>ids.includes(id))
+    assert.deepEqual(reads(),[],'Opening the block must not request a peer message')
+    const cards=log.locator('.outbound,.inbound')
+    for(const [i,value] of [text.ask,text.reply].entries()){
+      const card=cards.nth(i)
+      await act(card.locator('.iap-toggle'))
+      await card.locator('.iap-full').waitFor()
+      assert.equal(await card.locator('.iap-full').textContent(),value)
+      assert.deepEqual(reads(),ids.slice(0,i+1))
+    }
+  }
+  await act(head)
+  assert.equal(await log.locator('.iap-full').count(),0)
   await reload()
   assert.equal(await head.getAttribute('aria-expanded'),'false')
   assert.equal(await answer.count(),1)
@@ -70,8 +90,8 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
   delivery.receipt(text.summary)
   await page.waitForFunction(()=>!liveTurn('alpha')&&turnsFor('alpha').at(-1).steps.some(s=>s.outbound))
   await reload()
-  await act(head)
   await receipt.waitFor()
+  assert(await receipt.evaluate(el=>!el.closest('.turn').querySelector('.thead')),'Owner receipt was folded as work')
   assert.match(await receipt.innerText(),/Отправил/)
   const header=receipt.locator('.thdr')
   const details=receipt.locator('.tbody')
@@ -102,7 +122,6 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
   }
   await shot('delivery-receipt')
   await reload()
-  await act(head)
   await receipt.waitFor()
   assert.match(await receipt.innerText(),/Отправил/)
   if(fixtureKey)await toggleDetail()

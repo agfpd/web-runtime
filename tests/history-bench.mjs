@@ -11,7 +11,8 @@ await runLab({pkg,pw,engine,out,view:'402x812',theme:'dark',mode:'detailed'},asy
   const draft='Черновик следующего вопроса.'
   await page.locator('#input').fill(draft)
   await delivery.begin('Сравни все 60 замеров.','Начинаю сравнение.')
-  await page.locator('.turn.live .tcomment').waitFor()
+  await page.locator('.tcomment').filter({hasText:'Начинаю сравнение.'}).waitFor()
+  await page.locator('.turn.live.collapsed').waitFor()
   await page.evaluate(async()=>{
     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
     await frame();await frame()
@@ -72,6 +73,8 @@ await runLab({pkg,pw,engine,out,view:'402x812',theme:'dark',mode:'detailed'},asy
   })
   delivery.burst()
   await page.waitForFunction(()=>window.burstResult)
+  assert.equal(await page.locator('.turn.live .tcard').count(),0)
+  await page.locator('.turn.live > .thead').click()
   const burst=await page.evaluate(()=>{
     const cards=Array.from(chatLog.querySelectorAll('.turn.live .tcard'),n=>Number(n.dataset.step))
     return {...window.burstResult,cards,draft:document.querySelector('#input').value,
@@ -89,6 +92,7 @@ await runLab({pkg,pw,engine,out,view:'402x812',theme:'dark',mode:'detailed'},asy
   }
   delivery.end()
   await page.waitForFunction(()=>!liveTurn('alpha')&&!document.querySelector('.turn.live'))
+  assert.equal(await page.locator('.turn:not(.collapsed) .tcard').count(),60)
 
   // Separate renderer-only workload: deterministic projected records, no
   // network or pagination. From empty DOM through forced synchronous layout.

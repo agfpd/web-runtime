@@ -14,11 +14,16 @@ const messages=Array.from({length:1000},(_,i)=>{
   return {peer,id,ts:new Date(base+1000*id).toISOString(),dir:id%2?'out':'in',text:('m'+id+' ').padEnd(300,'x')}
 })
 // Every seventh turn straddles a message. Half of its 24 steps start
-// exactly at the message timestamp: message first, then a hidden block.
+// exactly at the message timestamp: message first, then a second header.
+// A final already delivered as a bubble still has an empty anchor.
 const turns=Array.from({length:250},(_,i)=>{
   const afterId=4*i+2,startedAt=base+1000*afterId+50
   const steps=Array.from({length:24},(_,j)=>({tool:'Shell',completed:true,
     at:startedAt+j+(i%7===0&&j>=12?938:0)}))
+  if(i%7===0){
+    messages[afterId].dir='in'
+    steps.push({kind:'text',phase:'final_answer',at:startedAt+990,text:messages[afterId].text})
+  }
   return {id:peer+':'+startedAt,peer,runtime:'codex',afterId,startedAt,durationMs:1500,steps}
 })
 const browser=await (engine==='wk'?webkit:chromium).launch(engine==='wk'?{}:
@@ -111,7 +116,7 @@ try{
       expected.push(String(m.id))
       const i=Math.floor(m.id/4)
       if(m.id%4===2)expected.push(turns[i].id+'#0')
-      if(m.id%4===3&&i%7===0)expected.push(turns[i].id+'#12')
+      if(m.id%4===3&&i%7===0)expected.push(turns[i].id+'#12',turns[i].id+'#24:message')
     }
     console.log(engine,blank?'blank':'main',{drift:report.drift,bad:report.bad.length,hidden:report.hidden})
     assert.deepEqual(errors,[])

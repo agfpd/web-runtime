@@ -168,7 +168,7 @@ describe('живой рендер — блоки считаются по ТЕМ 
     const harness = [
       'const state = { messages: [], showAll: {}, cutoff: {} };',
       extract('stepTime'), extract('ledgerEvents'), extract('ledgerOrder'),
-      extract('ledgerMessages'), extract('blocksForTurn'),
+      extract('ledgerMessages'), extract('isOwnerIap'), extract('actionState'), extract('workBlocks'), extract('blocksForTurn'),
       'return { state, blocksForTurn, ledgerMessages }',
     ].join('\n')
     return new Function(harness)() as {
@@ -186,22 +186,47 @@ describe('живой рендер — блоки считаются по ТЕМ 
     ],
   })
 
+  test('late peer cause and permission result preserve only the merged block disclosure',()=>{
+    live.state.messages=[]
+    const openBlocks=new Set<string>()
+    const empty={...turn(),live:true,openBlocks,steps:[]}
+    openBlocks.add(live.blocksForTurn(empty)[0].ref)
+    const inbound={...empty,inbound:{from:'doc',body:'Question'}}
+    const first=live.blocksForTurn(inbound)[0]
+    expect(openBlocks.has(first.ref)).toBe(true)
+    openBlocks.clear()
+    const permission={tool:'permission',completed:false}
+    const t={...inbound,steps:[{tool:'Read'},permission,{tool:'Read'},{kind:'text',text:'Answer'},{tool:'Read'}]}
+    const before=live.blocksForTurn(t)
+    expect(before.map(b=>b.outside)).toEqual([false,true,false,true,false])
+    openBlocks.add(before[2].ref)
+    permission.completed=true
+    const merged=live.blocksForTurn(t)
+    expect(merged.map(b=>b.outside)).toEqual([false,true,false])
+    expect([...openBlocks]).toEqual([merged[0].ref])
+    openBlocks.delete(merged[0].ref)
+    expect(live.blocksForTurn(t).some(b=>openBlocks.has(b.ref))).toBe(false)
+  })
+
   test('СЦЕНА ВЛАДЕЛЬЦА 12:48: шаги после его сообщения — в ОТДЕЛЬНОМ блоке', () => {
     live.state.messages = [{ id: 140, peer: 'boris', ts: '2026-07-16T12:48:04Z', dir: 'in', text: 'вот теперь объективно хорошо' }]
     const blocks = live.blocksForTurn(turn())
-    // ДВА блока: до пузыря и после. Один блок = тот самый симптом.
-    expect(blocks.length).toBe(2)
+    // До пузыря, после него — обычная реплика и отдельная работа.
+    expect(blocks.length).toBe(3)
     expect(blocks[0].steps.map((x: any) => x.step.tool)).toEqual(['send_to_peer'])
-    expect(blocks[1].steps.map((x: any) => x.step.tool ?? '«текст»')).toEqual(['«текст»', 'Bash'])
+    expect(blocks.map(b=>b.outside)).toEqual([false,true,false])
+    expect(blocks.slice(1).flatMap(b=>b.steps.map((x: any) => x.step.tool ?? '«текст»'))).toEqual(['«текст»', 'Bash'])
   })
 
   test('ЛОВИТ регресс: без сообщений разрыв не вычисляется — один блок', () => {
     // Ровно то, что делал живой патч: считать куски, не видя сообщений.
     live.state.messages = []
-    expect(live.blocksForTurn(turn()).length).toBe(1) // слипся — симптом владельца
+    const tools=turn()
+    tools.steps.splice(1,1) // без видимой реплики два инструмента образуют один блок
+    expect(live.blocksForTurn(tools).length).toBe(1)
     // и с сообщением — распался: значит тест различает состояния, а не всегда зелен
     live.state.messages = [{ id: 140, peer: 'boris', ts: '2026-07-16T12:48:04Z', dir: 'in', text: 'x' }]
-    expect(live.blocksForTurn(turn()).length).toBe(2)
+    expect(live.blocksForTurn(tools).length).toBe(2)
   })
 
   test('источник событий видит сообщения ПИРА и уважает границу вида', () => {

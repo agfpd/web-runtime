@@ -103,13 +103,13 @@ assert(original.input&&original.output)
 assert.equal(turns[0].steps.filter(s=>s.tool).length,28)
 assert.equal(turns[0].steps.filter(s=>s.outbound).length,3)
 
-function mock(){
+function mock(owner){
   window.EventSource=class extends EventTarget { close(){} }
   window.titleCalls=[]
   window.fetch=async(path,opts={})=>{
     const ok=body=>new Response(JSON.stringify(body))
     switch(new URL(path,location.href).pathname){
-      case '/api/meta':return ok({owner:'demo',accessProfile:'console-v1',toolDetails:1})
+      case '/api/meta':return ok({owner,accessProfile:'console-v1',toolDetails:1})
       case '/api/fleet/snapshot':return ok({peers:[{personality:'tester',intelligence:'artificial',runtimes:[]}]})
       case '/api/messages':return ok({messages:[],hasOlder:false})
       case '/api/turns':return ok({turns:window.offlineTurns||[],hasOlder:false})
@@ -134,7 +134,7 @@ try {
     const errors=[]
     page.on('pageerror',e=>errors.push(e.message))
     page.setDefaultTimeout(3500)
-    await page.addInitScript(mock)
+    await page.addInitScript(mock,recipient)
     await page.route('**/*',r=>r.request().url()==='https://replay.invalid/'?r.fulfill({contentType:'text/html',body:html}):r.abort())
     await page.goto('https://replay.invalid/')
     await page.locator('#peers [data-peer=tester]').click()
@@ -152,7 +152,10 @@ try {
         await new Promise(requestAnimationFrame)
         void document.body.offsetWidth
         if(i>=4)times.push(performance.now()-start)
-        if(document.querySelectorAll('#log .tcard').length!==28)throw Error('missing actions at frame boundary')
+        if(document.querySelectorAll('#log .tcard').length!==3||document.querySelectorAll('#log .outbound').length!==3)
+          throw Error('only the three owner receipts should be outside the fold')
+        for(const head of document.querySelectorAll('#log .thead[aria-expanded=false]'))head.click()
+        if(document.querySelectorAll('#log .tcard').length!==28)throw Error('missing actions after expansion')
       }
       const log=document.querySelector('#log')
       if(log.scrollWidth>log.clientWidth+1)throw Error('overflow')
@@ -163,14 +166,17 @@ try {
     assert.equal(metrics.cards,28)
     assert.equal(metrics.sends,3)
     const turn=id=>page.locator('.turn[data-turn="tester:'+id+'"]')
-    const main=turn(1),head=main.locator('.thead')
+    const main=turn(1),heads=main.locator('.thead')
     const script=main.locator('.tcard[data-step="'+scriptIndex+'"]')
     const headers=main.locator('.thdr,.group-toggle')
     const visible=main.locator('.tcard:visible')
     const toggle=async(row,open)=>{
-      const button=row.locator('.thead')
-      if(await button.getAttribute('aria-expanded')!==String(open))await button.click()
-      assert.equal(await button.getAttribute('aria-expanded'),String(open))
+      const buttons=row.locator('.thead')
+      await buttons.first().waitFor()
+      for(const button of await buttons.all()){
+        if(await button.getAttribute('aria-expanded')!==String(open))await button.click()
+        assert.equal(await button.getAttribute('aria-expanded'),String(open))
+      }
     }
     const expandGroups=async row=>{
       const folded=row.locator('.group-toggle[aria-expanded=false]:visible')
@@ -217,7 +223,7 @@ try {
       add({kind:'tool-result',callId:'oops',output:'Script failed',isError:true})
       add({kind:'thinking'})
     })
-    await main.locator('.err').waitFor()
+    await page.waitForFunction(()=>!dirtyTurn)
     const after=(await script.boundingBox()).y
     assert(Math.abs(before-after)<=1,'script detail moved')
     await assertScript()
@@ -225,16 +231,16 @@ try {
     await shot('details-')
     await page.evaluate(()=>handleActivity({kind:'turn-end',peer:'tester',turnId:'tester:1',durationMs:13000}))
     await main.locator('.thead').filter({hasText:'Работал'}).waitFor()
-    assert.equal(await head.getAttribute('aria-expanded'),'true','manual disclosure closed at finish')
+    assert.equal(await heads.first().getAttribute('aria-expanded'),'true','manual disclosure closed at finish')
     await assertScript()
     await opened.click()
     assert(!await script.locator('.tbody').isVisible())
     await toggle(main,false)
-    assert.equal(await main.locator('.outbound:visible').count(),0)
-    assert.equal(await main.locator('.tcard').count(),1,'successful actions must not be hidden DOM')
-    assert.equal(await main.locator('.err:visible').last().getAttribute('data-step'),String(turns[0].steps.length),'hidden error')
-    assert((await head.innerText()).includes('Работал 13 с'))
+    await receipt()
+    assert.equal(await main.locator('.tcard').count(),3,'folded commands must not be hidden DOM')
+    assert((await heads.last().innerText()).includes('Работал 13 с'))
     await toggle(main,true)
+    assert.equal(await main.locator('.err:visible').last().getAttribute('data-step'),String(turns[0].steps.length),'lost error')
     await receipt()
 
     const history=async rows=>page.evaluate(async rows=>{
@@ -244,8 +250,9 @@ try {
       renderLog()
     },rows)
     await history(turns)
-    assert.equal(await head.getAttribute('aria-expanded'),'false')
-    assert.equal(await main.locator('.tcard').count(),0)
+    assert.equal(await heads.first().getAttribute('aria-expanded'),'false')
+    assert.equal(await main.locator('.tcard').count(),3)
+    await receipt()
     await toggle(main,true)
     await receipt()
     await shot('history-')
@@ -264,6 +271,7 @@ try {
         detailId:'c'.repeat(32),webTitleId:c.repeat(32),mcpServer:'cua_repl',mcpTool:'js'})
     })
     const cua=turn(2),captions=cua.locator('.web-caption')
+    await toggle(cua,true)
     await captions.nth(1).waitFor({state:'attached'})
     assert.equal(await captions.count(),2)
     assert.deepEqual(await page.evaluate(()=>titleCalls),[])
@@ -284,12 +292,13 @@ try {
       emit({kind:'tool-result',callId:'solo',output:'Script completed\nOutput: 42'})
       emit({kind:'tool',tool:'exec',callId:'no-result'})
     })
+    await toggle(turn(3),true)
     await turn(3).locator('.tcard').nth(1).waitFor()
     assert.equal(await turn(3).locator('.tcard:visible').count(),2,'running script grouped with a result')
     assert.equal(await turn(3).locator('.group-toggle').count(),0)
     const labels=['Отправил','В очереди','Ждёт подтверждения','Статус неизвестен','Ошибка отправки']
     const steps=['accepted','queued','pending','unknown','failed'].map((outcome,i)=>({
-      tool:'IAP',outbound:true,outcome,isError:outcome==='failed',label:'demo · telegram',input:'Offline example '+i,at:Date.now()+i
+      tool:'IAP',outbound:true,outcome,isError:outcome==='failed',label:recipient+' · telegram',input:'Offline example '+i,at:Date.now()+i
     }))
     for(const mode of ['live','history']){
       if(mode==='live')await page.evaluate(steps=>{
@@ -303,14 +312,12 @@ try {
       await row.locator('.outbound.err').waitFor()
       const outcomes=async expected=>{
         const actual=await row.locator('.outbound:visible .thdr').allInnerTexts()
-        assert.deepEqual(actual.map(s=>s.trim()),expected.map(s=>'IAP · demo · telegram · '+s))
+        assert.deepEqual(actual.map(s=>s.trim()),expected.map(s=>'IAP · '+recipient+' · telegram · '+s))
       }
-      if(mode==='history'){await outcomes(labels.slice(1));await toggle(row,true)}
+      assert.equal(await row.locator('.iap-toggle').count(),0,'owner messages cannot be hidden in peer disclosures')
       await outcomes(labels)
       await shot('statuses-'+mode+'-')
-      await toggle(row,false)
-      await outcomes(labels.slice(1))
-      assert.deepEqual(await row.locator('.tcard').evaluateAll(nodes=>nodes.map(n=>+n.dataset.step)),[1,2,3,4])
+      assert.deepEqual(await row.locator('.tcard').evaluateAll(nodes=>nodes.map(n=>+n.dataset.step)),[0,1,2,3,4])
     }
     assert.deepEqual(errors,[])
     await page.close()

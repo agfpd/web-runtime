@@ -709,8 +709,8 @@ body:not([data-access=gate]) #lab-logout {display:none!important}
 #detailBtn {font:inherit;cursor:pointer;color:var(--tint);background:none;border:none;min-height:44px}
 #detailDialog {width:min(340px,90vw)}
 #detailDialog button {font:inherit;min-height:44px}
-body:not(.detailed) .tcard.private .chev {display:none}
-body:not(.detailed) .tcard.private .thdr {cursor:default}
+body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) .chev {display:none}
+body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
 @media (max-width:720px), (max-width:1024px) and (max-height:540px) and (pointer:coarse) {
   body.chatting > header {display:none}
   #chatHeader {padding:calc(env(safe-area-inset-top,0px) + 7px) 12px 6px}
@@ -1128,16 +1128,19 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   font:400 16px/1.55 system-ui;color:var(--label)
 }
 #log .turn:empty {display:none}
-#log .turn :is(.thead,.group-toggle,.thdr) {
+#log .turn :is(.thead,.group-toggle,.thdr,.iap-toggle) {
   margin:0; padding:3px 0; min-height:var(--action-height); max-width:100%; box-sizing:border-box;
   display:flex; align-items:center; gap:8px; border:0; color:var(--muted); background:none;
   overflow-wrap:anywhere; text-align:left; font:400 14px/1.45 system-ui;
 }
-#log .turn :is(.thead,.group-toggle,.thdr[role=button]) {cursor:pointer; user-select:none}
-#log .turn :is(.thead,.group-toggle,.thdr):focus-visible {outline:2px solid var(--tint);outline-offset:1px;border-radius:5px}
+#log .turn :is(.thead,.group-toggle,.thdr[role=button],.iap-toggle) {cursor:pointer; user-select:none}
+#log .turn :is(.thead,.group-toggle,.thdr,.iap-toggle):focus-visible {outline:2px solid var(--tint);outline-offset:1px;border-radius:5px}
 #log .turn :is(.thead,.group-toggle,.thdr[role=button]):is(:hover,:focus-visible){color:var(--label)}
-#log .turn .thead {gap:6px;flex-wrap:wrap;width:fit-content}
+#log .turn .thead {gap:6px;white-space:nowrap;width:100%}
+#log .turn .thead :is(.work-label,.tinfo) {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#log .turn .work-label {flex-shrink:0;max-width:74%}
 #log .turn .tinfo {font-variant-numeric:tabular-nums}
+#log .turn .work-error {color:var(--stopped)}
 #log .turn .ints {color:var(--muted)}
 #log .turn .verified-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 #chat:has(#log > .turn.live) #chatPeer::after {content:"Работает";color:var(--tint)}
@@ -1161,7 +1164,13 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   margin:6px 0; padding:4px 10px; border-radius:10px; font-size:14px;
   background:color-mix(in srgb,var(--tint) 7%,var(--bg));overflow-wrap:anywhere
 }
-#log .turn .inbound {padding-block:8px}
+#log .turn .inbound:not(:has(.iap-toggle)) {padding-block:8px}
+#log .turn .iap-toggle {width:100%;min-height:var(--tap);flex-wrap:nowrap}
+#log .turn .iap-toggle > .chev {margin-left:auto}
+#log .turn .iap-who {display:flex;flex-wrap:wrap;gap:6px;min-width:0;align-items:center}
+#log .turn .iap-toggle[aria-expanded=false] .intopic {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#log .turn .iap-details {background:none;color:var(--tint);border:none;padding:0;min-height:var(--tap);font:inherit;cursor:pointer}
+body:not(.detailed) #log .turn .iap-details {display:none}
 #log .turn .outbound {border-right:2px solid var(--tint)}
 #log .turn .outbound .thdr {color:var(--tint)}
 #log .turn .iap-slot {font:400 14px/21px system-ui;white-space:pre-wrap}
@@ -1180,8 +1189,8 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   #log .turn {--action-height:40px;--branch:12px}
   #log .turn .thead {min-height:var(--tap)}
 }
-#log .turn .flat .thdr, body:not(.detailed) #log .turn .private .thdr {cursor:default}
-body:not(.detailed) #log .turn .private .thdr .chev {display:none}
+#log .turn .flat .thdr, body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) {cursor:default}
+body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:none}
 @media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
   #peerPill {grid-template-columns:minmax(0,1fr) min(45vw,178px) minmax(0,1fr)}
   #chatPeer {line-height:20px}
@@ -2140,7 +2149,7 @@ function peerWork(p) {
   if(s?.busy!==true)return;
   // A fleet snapshot can veto an old summary, never manufacture work
   // from a recent timestamp, process, or unfiltered activity flag.
-  if(s.runtime&&p.runtimes?.length){
+  if(s.runtime&&Array.isArray(p.runtimes)){
     const rt=p.runtimes.find(r=>r.runtime===s.runtime);
     if(!rt||rt.status!=='live'||rt.activity==='idle')return;
   }
@@ -2564,7 +2573,7 @@ function restoreTurn(t){
     inbound: t.inbound || null, inboundOpen: false,
     steps: (t.steps || []).map(s => ({ ...s, open: false })),
     byCall: Object.create(null), tokens: t.tokens,
-    live: false, durationMs: t.durationMs, collapsed: true, bodiesTrimmed: !!t.bodiesTrimmed,
+    live: false, durationMs: t.durationMs, bodiesTrimmed: !!t.bodiesTrimmed,
   };
 }
 // Use the new sizes only as a negotiated pair. An old gateway accepts
@@ -2640,17 +2649,25 @@ async function loadPeerTurns(peer, older, gap) {
       // A first load of "older" after an initially empty session can
       // include the entire just-completed turn. Treat that overlap just
       // like gap repair, keeping only disclosures with the same grant.
-      t.groups=prior.groups;t.manual=prior.manual;t.inboundOpen=prior.inboundOpen;
-      if(t.manual||t.groups?.size||prior.keepIap||!prior.live&&!prior.incomplete)t.collapsed=prior.collapsed;
+      t.groups=prior.groups;t.openBlocks=prior.openBlocks;
+      // Never transfer a reader's open choice to another grant or to a
+      // different message that has taken the old step's position.
+      const sameIap=(a,b)=>a&&b&&a.messageId===b.messageId&&a.from===b.from&&a.label===b.label&&
+        a.at===b.at&&a.body===b.body&&a.input===b.input;
+      t.inboundOpen=!!prior.inboundOpen&&sameIap(t.inbound,prior.inbound);
+      for(const [i,s] of t.steps.entries()){
+        if(s.kind!=='inbound'&&!s.outbound)continue;
+        const old=prior.steps?.[i];
+        if(old?.open&&sameIap(s,old))s.open=true;
+      }
       for(const d of [...disclosures.values()])if(d.t===prior){
         const step=t.steps.find(s=>s.detailId&&s.detailId===d.s.detailId&&s.tool===d.s.tool);
-        if(!step){dropDetail(d);continue}
+        if(!step||step.messageId!==d.s.messageId||d.s.outbound&&d.s.open&&!step.open){dropDetail(d);continue}
         disclosures.delete(d.s);
-        d.t=t;d.s=step;t.collapsed=false;
+        d.t=t;d.s=step;
         disclosures.set(step,d);
       }
       t.pauseIap=prior.pauseIap;t.expiredIap=prior.expiredIap;
-      if(prior.keepIap){t.keepIap=true;t.collapsed=false}
     }
     merged.set(t.key,t);
   }
@@ -3404,7 +3421,7 @@ async function buildPage(peer,messages,history,valid){
   const nodes=new Map(),byId=new Map(rows.map(m=>[m.id,m]));
   const fragment=document.createElement('template');
   let size=0,n=0;
-  for(const item of ledgerOrder(rows,turns)){
+  for(const item of workBlocks(ledgerOrder(rows,turns))){
     if(!valid())return;
     const m=item.kind==='msg'?byId.get(item.ref):null;
     if(m&&!plainRow(m))continue;
@@ -3548,7 +3565,7 @@ function renderLog(keepScroll,reuse) {
     t => !(typeof cutoff === 'number' && t.startedAt < cutoff), // сессионный вид
   );
   // Порядок — единым чистым правилом (ledgerOrder: хронология событий), запиненным тестом.
-  const items = ledgerOrder(rows, turnsShown);
+  const items = workBlocks(ledgerOrder(rows, turnsShown));
   // Message order is stable even when turns arrive late. Keep exact matches
   // connected throughout: removing and reinserting an image loses the click
   // and restarts lazy layout. Never keep pending rows or private turn DOM.
@@ -3959,7 +3976,7 @@ function ledgerMessages(peer) {
 
 /** Куски ОДНОГО хода — по тем же событиям, что и вся лента. */
 function blocksForTurn(t) {
-  return ledgerOrder(ledgerMessages(t.peer), [t]).filter(i => i.kind === 'turn');
+  return workBlocks(ledgerOrder(ledgerMessages(t.peer), [t])).filter(i => i.kind === 'turn');
 }
 
 /** Хронология → элементы ленты: подряд идущие шаги ОДНОГО хода склеиваются в блок.
@@ -4267,6 +4284,10 @@ function renderCommentHtml(s, i, tkey) {
 }
 
 const actionChevron='<span aria-hidden="true" class="chev"></span>';
+function isOwnerIap(s){
+  if(s.outbound)return !!s.label&&s.label.split(' · ')[0]===state.meta?.owner;
+  return s.fromIntelligence==='natural'||!!s.from&&s.from===state.meta?.owner;
+}
 function iapTitle(s){
   const status=s.isError?'failed':s.outcome;
   const verb=({accepted:'Отправил',queued:'В очереди',pending:'Ждёт подтверждения',failed:'Ошибка отправки'})[status]||'Статус неизвестен';
@@ -4280,24 +4301,33 @@ function replacesReply(m){
   if(m.dir!=='in'||m.kind==='system'||!m.text)return false;
   // Only invalidate candidate turns. No new requests for protected bodies.
   return state.turns[m.peer]?.some(t=>t.steps.some(s=>
-    replyText(s)===m.text&&deliveredCopy(t.key,m.text,s.at)));
+    replyText(s)===m.text&&deliveredCopy(t.key,m.text,s.at,s.outbound)));
 }
 function hasDeliveredReply(s,tkey){
   // Only a real chat message renders the delivered body/album. This
   // action still has its own receipt, position and on-demand details.
-  return deliveredCopy(tkey,replyText(s),s.at);
+  return deliveredCopy(tkey,replyText(s),s.at,s.outbound);
 }
-function deliveredCopy(tkey,text,at){
+function deliveredCopy(tkey,text,at,receipt){
   if(!text||!Number.isFinite(at)||/^\[restricted\]$/i.test(text))return false;
   const peer=tkey.split(':')[0];
   const turns=state.turns[peer]||[];
   const index=turns.findIndex(t=>t.key===tkey);
   if(index<0)return false;
   const t=turns[index],next=turns[index+1];
-  return ledgerMessages(peer).some(m=>{
-    if(m.dir!=='in'||m.kind==='system'||m.text!==text||m.id<=t.afterId||
+  const rows=ledgerMessages(peer);
+  return rows.some(m=>{
+    if(m.dir!=='in'||m.kind==='system'||m.text!==text||
        (t.runtime&&m.runtime&&t.runtime!==m.runtime))return false;
     const ms=Date.parse(m.ts);
+    // A mid-turn follow-up can advance the durable anchor past an
+    // earlier delivery. Require both rows in this turn, not an ID guess.
+    if(m.id<=t.afterId){
+      if(!receipt||m.id===t.afterId||ms<t.startedAt)return false;
+      const anchor=rows.find(a=>a.id===t.afterId&&a.dir==='out');
+      const end=Date.parse(anchor?.ts);
+      if(!Number.isFinite(end)||end<ms||next&&end>=next.startedAt)return false;
+    }
     return Math.abs(ms-at)<60000&&(!next||ms<next.startedAt);
   });
 }
@@ -4314,21 +4344,30 @@ function renderStepHtml(s, i, tkey, live=false) {
   const v=actionView(s,live);
   const problem=unresolvedAction(s,v.state);
   const privateStep=!!s.detailId;
+  const peerMessage=s.outbound&&!isOwnerIap(s);
   const inline=!privateStep&&!s.outbound&&(s.input!=null||s.output!=null);
   const flat=!privateStep&&!inline;
   const open=privateStep?disclosures.has(s):s.open;
   const cls='tcard'+(s.outbound?' outbound':'')+(problem?' unresolved':'')+(v.state==='unknown'?' uncertain':'')+
     (v.state==='error'||s.isError?' err':v.state==='done'?' done':'')+(open?' open':'')+
-    (privateStep?' private':flat?' flat':'');
+    (privateStep?' private':flat&&!peerMessage?' flat':'');
   // Signed captions use the existing short-lived owner channel. No
   // guessing subjects from arguments or requests for tool details here.
   const caption=/^[a-f0-9]{32}$/.test(s.webTitleId)&&['MCP','Computer Use','Web'].includes(s.tool)
     ? '<span class="web-caption" data-caption="'+esc(s.tool)+'" data-iap-id="'+s.webTitleId+'"></span>':'';
   const label=s.outbound?iapTitle(s):v.label;
   let message='',body='';
-  if(s.outbound&&!hasDeliveredReply(s,tkey)){
+  if(s.outbound&&(peerMessage?s.open:!hasDeliveredReply(s,tkey))){
     message=s.input?'<div class="inbody">'+esc(s.input)+(s.inputTruncated?' …':'')+'</div>':'';
     if(s.messageId)message=iapSlot(s,message);
+  }
+  if(peerMessage){
+    if(s.open&&!message)message='<div class="intrunc">Исходное сообщение не записано.</div>';
+    const details=privateStep&&s.open?'<button type="button" class="iap-details" aria-expanded="'+!!open+'">Квитанция'+
+      actionChevron+'</button><div class="tbody"></div>':'';
+    return '<div class="'+cls+'" data-turn="'+esc(tkey)+'" data-step="'+i+'">'+
+      '<button type="button" class="thdr iap-toggle" aria-expanded="'+!!s.open+'">'+
+      actionIcon(v.icon)+'<span class="tname">'+esc(label)+'</span>'+actionChevron+'</button>'+message+details+'</div>';
   }
   if(inline&&open)for(const key of ['input','output']){
     if(s[key]===undefined)continue;
@@ -4395,14 +4434,11 @@ function actionRows(t,block){
   }).join('');
 }
 
-// Карточка входящего IAP-конверта. Дизайн ЗАФИКСИРОВАН владельцем (17.07:
-// «выделяется и красиво выглядит — оставить как есть») и ОБЩИЙ для двух мест:
-// конверт-ПРИЧИНА в шапке хода и mid-turn конверт ШАГОМ внутри хода. Тело
-// вербатим (esc, не markdown), длинное — под клэмпом с «развернуть» (полный текст
-// всегда в DOM: никаких «…» без доступа к остальному). Свёртка и потолок — здесь,
-// в самом юните, чтобы плотный трафик флота не вытеснял чат (п.3 постановки).
+// Cause and mid-turn receipts use the same disclosure. A closed peer
+// message has neither a body nor a signed slot for reconcileIap to fetch.
 function inboundCardHtml(inb, open, attrs) {
   const rt = inb.fromRuntime || '';
+  const peerMessage=!isOwnerIap(inb);
   const meta = [];
   const wire=inb.sentAt||'';
   const absolute=/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.test(wire)&&Number.isFinite(Date.parse(wire));
@@ -4412,55 +4448,95 @@ function inboundCardHtml(inb, open, attrs) {
   if(stamp)meta.push('<span class="ints" title="'+esc(wire)+'">'+esc(stamp)+'</span>');
   if (inb.topic) meta.push('<span class="intopic">' + esc(inb.topic) + '</span>');
   if (inb.attachments && inb.attachments.length) meta.push('<span class="inatt">📎 ' + inb.attachments.length + '</span>');
-  const longBody = inb.body.length > 180 || inb.body.split('\n').length > 4;
+  const who='<span class="incaret">◂ IAP</span><span class="infrom">'+esc(inb.from)+'</span>'+
+    (rt?'<span class="inrt" style="color:'+runtimeColor(rt)+'">'+esc(rt)+'</span>':'');
+  const header=peerMessage?'<button type="button" class="inmeta iap-toggle" aria-expanded="'+!!open+'">'+
+    '<span class="iap-who">'+who+meta.join('')+'</span>'+actionChevron+'</button>':
+    '<div class="inmeta">'+who+meta.join('')+'</div>';
+  const start='<div class="inbound"'+attrs+'>'+header;
+  if(peerMessage&&!open)return start+'</div>';
+  const longBody = !peerMessage&&(inb.body.length > 180 || inb.body.split('\n').length > 4);
   const bodyCls = 'inbody' + (open ? ' open' : (longBody ? ' clamp' : ''));
   const more = longBody
     ? '<button class="inmore" type="button">' + (open ? 'Свернуть' : 'Читать целиком') + '</button>' : '';
   const trunc = inb.bodyTruncated
     ? '<div class="intrunc">Показана часть сообщения · лимит 32 КБ</div>' : '';
   const preview='<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more;
-  return '<div class="inbound"' + attrs + '>' +
-    '<div class="inmeta"><span class="incaret">◂ IAP</span>' +
-    '<span class="infrom">' + esc(inb.from) + '</span>' +
-    (rt ? '<span class="inrt" style="color:' + runtimeColor(rt) + '">' + esc(rt) + '</span>' : '') +
-    meta.join('') + '</div>' +
-    (inb.messageId?iapSlot(inb,preview):preview)+'</div>';
+  return start+(inb.messageId?iapSlot(inb,preview):preview)+'</div>';
 }
 function renderInboundHtml(t) {
   return t.inbound ? inboundCardHtml(t.inbound, t.inboundOpen, '') : '';
 }
 
-// A turn can be split by several real messages. Only the first segment
-// owns the disclosure, and the last owns the final count. All segments
-// occupy their actual ledger positions, including any confirmed answer.
 function workDuration(ms){
   return fmtDur(ms).replace('h',' ч').replace('m',' мин').replace('s',' с');
 }
-// Keep the original index and chronological block even when all its
-// steps are folded. No hidden details, signed slots or group markup.
-function visibleWhenFolded(s,live){
-  if(s.kind==='text')return s.phase==='final_answer';
-  return s.kind!=='inbound'&&unresolvedAction(s,actionState(s,live));
-}
-function foldedRows(t,block){
-  let html='';
-  for(const {step:s,idx} of block.steps){
-    if(visibleWhenFolded(s,t.live))html+=renderStepHtml(s,idx,t.key,t.live);
+// Split *after* ledger ordering. No work block may cross a reply, a
+// request for a decision, or a bubble. The empty tail takes the key of
+// the next action, so opening it before the first tool is not lost.
+function workBlocks(items){
+  const result=[],lastWork=new Map();
+  // A late cause or a resolved permission can absorb a previously open
+  // block. Move its choice to the surviving key, not to a second block.
+  const absorb=(b,index)=>{
+    const opened=b.turn.openBlocks;
+    if(!opened?.size)return;
+    const prior=b.turn.key+'#'+index;
+    if(prior!==b.ref&&opened.delete(prior))opened.add(b.ref);
+  };
+  const add=(turn,index,outside,startsTurn=false)=>{
+    const ref=turn.key+'#'+index+(outside?':message':'');
+    const b={kind:'turn',turn,ref,steps:[],outside,startsTurn};
+    result.push(b);
+    if(!outside)lastWork.set(turn,b);
+    return b;
+  };
+  let live;
+  for(const item of items){
+    if(item.kind==='msg'){result.push(item);continue}
+    const t=item.turn;
+    if(t.live)live=t;
+    let b;
+    if(item.startsTurn&&t.inbound)b=add(t,'in',isOwnerIap(t.inbound),true);
+    for(const entry of item.steps){
+      const s=entry.step;
+      const outside=s.kind==='text'&&s.phase!=='helper'||
+        (s.kind==='inbound'||s.outbound)&&isOwnerIap(s)||
+        s.tool==='permission'&&actionState(s,t.live)==='pending';
+      if(!b||outside||b.outside)b=add(t,entry.idx,!!outside);
+      if(!outside)absorb(b,entry.idx);
+      b.steps.push(entry);
+    }
+    if(b&&item.endsTurn)b.endsTurn=true;
   }
-  return html;
+  if(live&&(!lastWork.has(live)||lastWork.get(live)!==result.at(-1)))add(live,live.steps.length,false);
+  if(live)absorb(lastWork.get(live),live.steps.length);
+  for(const b of lastWork.values())b.lastWork=true;
+  return result;
+}
+function workLabel(block,info){
+  const t=block.turn;
+  if(!block.lastWork)return info?info.slice(3):'Действия';
+  if(!t.live)return t.incomplete?'Выполнение прервано':'Работал '+workDuration(t.durationMs||0);
+  const s=block.steps.at(-1)?.step;
+  if(s&&(!s.kind||s.kind==='tool')&&!s.completed&&!s.outcome&&s.output===undefined){
+    const v=actionView(s,true);
+    if(v.state==='running')return v.label;
+  }
+  return 'Работаю';
 }
 function renderTurnHtml(block) {
-  const t=block.turn, first=block.startsTurn, last=block.endsTurn;
-  const work=!!(t.live||t.inbound||t.steps.some(s=>
-    s.kind!=='text'||s.phase!=='final_answer'&&s.text?.trim()));
-  const collapsed=work&&t.collapsed;
-  const title=t.live?'<span class="pulse"></span>Работает':
-    t.incomplete?'Выполнение прервано':'Работал '+workDuration(t.durationMs||0);
-  const head=first&&work?'<div class="thead" tabindex="0" role="button" aria-expanded="'+!collapsed+'">'+
-    title+(t.live?'<span class="tinfo">'+turnInfo(t,block,true)+'</span>':'')+actionChevron+'</div>':'';
-  let body=collapsed?foldedRows(t,block):(first?renderInboundHtml(t):'')+actionRows(t,block);
-  if(!collapsed&&last&&!t.live&&t.tokens)body+='<div class="stats">'+esc(t.runtime||'')+' · '+fmtTokens(t.tokens)+'</div>';
-  return '<div class="turn'+(t.live?' live':'')+(collapsed?' collapsed':'')+'" data-turn="'+esc(t.key)+'" data-block="'+esc(block.ref)+'">'+
+  const t=block.turn, active=!!(t.live&&block.lastWork);
+  const collapsed=!block.outside&&!t.openBlocks?.has(block.ref);
+  const failed=block.steps.some(({step:s})=>s.outbound&&(s.isError||s.outcome==='failed'));
+  const info=block.outside?'':turnInfo(t,block,active);
+  const head=block.outside?'':'<div class="thead" tabindex="0" role="button" aria-expanded="'+!collapsed+'">'+
+    (active?'<span class="pulse"></span>':'')+'<span class="work-label">'+esc(workLabel(block,info))+'</span>'+
+    (failed?'<span class="work-error" title="Ошибка отправки" aria-label="Ошибка отправки">!</span>':'')+
+    (block.lastWork?'<span class="tinfo">'+info+'</span>':'')+actionChevron+'</div>';
+  let body=collapsed?'':(block.startsTurn?renderInboundHtml(t):'')+actionRows(t,block);
+  if(!collapsed&&block.lastWork&&!t.live&&t.tokens)body+='<div class="stats">'+esc(t.runtime||'')+' · '+fmtTokens(t.tokens)+'</div>';
+  return '<div class="turn'+(active?' live':'')+(collapsed?' collapsed':'')+'" data-turn="'+esc(t.key)+'" data-block="'+esc(block.ref)+'">'+
     head+(body?'<div class="tlist">'+body+'</div>':'')+'</div>';
 }
 // END ACTION HISTORY
@@ -4553,8 +4629,8 @@ function patchTurn(t,change) {
     renderLog(true);return;
   }
   if(change==='tokens'&&nodes.length){
-    const clock=nodes[0].querySelector('.tinfo');
-    if(clock)clock.textContent=turnInfo(t,blocks[0],true);
+    const clock=nodes.at(-1).querySelector('.tinfo');
+    if(clock)clock.textContent=turnInfo(t,blocks.at(-1),true);
     return;
   }
   syncReading();
@@ -4589,10 +4665,14 @@ function handleActivity(e) {
   if(ordered&&known?.live&&e.seq<=known.lastSeq&&
     (e.kind!=='turn-start'||(e.seq===known.startSeq&&e.ts===known.startTime)))return;
   if (e.kind === 'turn-start') {
+    // Rebinding rewrites the replay ring. A first-time subscriber sees
+    // the new emission time, but the server's peer:epoch is unchanged.
+    const emitted=Date.parse(e.ts)||Date.now();
+    const epoch=typeof e.turnId==='string'&&e.turnId.startsWith(peer+':')?e.turnId.slice(peer.length+1):'';
     const fresh = {
       startSeq:e.seq,startTime:e.ts,lastSeq:e.seq,
       key: e.turnId || 't' + (turnSeq + 1), seq: ++turnSeq, peer, runtime: e.runtime || '',
-      startedAt: Date.parse(e.ts) || Date.now(),
+      startedAt: /^[1-9]\d{12}$/.test(epoch)&&Number(epoch)<=emitted?Number(epoch):emitted,
       // Место хода в хронологии: сразу за последним сообщением пира. Если своё
       // сообщение ещё не подтверждено (гонка verdict/turn-start) — привяжемся к
       // нему, как только оно запишется: ход отвечает именно на него.
@@ -4600,7 +4680,7 @@ function handleActivity(e) {
       awaitingOwnMsg: activeAttempt(peer),
       inbound: null, inboundOpen: false,
       steps: [], byCall: Object.create(null), tokens: null,
-      live: true, durationMs: 0, collapsed: false,
+      live: true, durationMs: 0,
     };
     // Легаси-события без идентичности (не должно случаться — клиент и сервер один
     // процесс, но SSE переживает деплой): прежняя эвристика «последний живой».
@@ -4612,9 +4692,7 @@ function handleActivity(e) {
       // МЕСТЕ, второй объект не плодим; начало хода — истинное, прежнее.
       fresh.key = prev.key;
       fresh.startedAt = prev.startedAt;
-      fresh.groups=prev.groups;fresh.manual=prev.manual;
-      fresh.collapsed = prev.collapsed;
-      fresh.keepIap = prev.keepIap;
+      fresh.groups=prev.groups;fresh.openBlocks=prev.openBlocks;
       fresh.expiredIap = prev.expiredIap;
       fresh.pauseIap = prev.pauseIap;
       arr[arr.indexOf(prev)] = fresh;
@@ -4626,7 +4704,7 @@ function handleActivity(e) {
       // Действительно новый ход. Другой ход пира, зависший живым (пропущенный
       // turn-end: разрыв SSE, рестарт сервера посреди хода), — запечатать: двух
       // живых ходов у пира не бывает, его durable-истина догонит при загрузке.
-      for (const t of arr) if (t.live) { t.live = false; t.incomplete = true; t.collapsed = !t.keepIap && !hasDisclosure(t); }
+      for (const t of arr) if (t.live) { t.live = false; t.incomplete = true; }
       arr.push(fresh);
     }
     if (peer === state.selected) renderLog(!followTail);
@@ -4645,6 +4723,8 @@ function handleActivity(e) {
   if (e.kind === 'inbound') {
     // Конверт-причина хода: кто дёрнул пира и о чём. Кладём на ход целиком —
     // рендерится шапкой-причиной (◂ from) + разворачиваемой карточкой конверта.
+    if(t.inboundOpen&&(t.inbound?.messageId!==e.messageId||t.inbound?.from!==e.from||
+        t.inbound?.body!==e.body))t.inboundOpen=false;
     t.inbound = {
       messageId:e.messageId, at:e.at, from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence,
       sentAt: e.sentAt, topic: e.topic, body: e.body,
@@ -4688,7 +4768,11 @@ function handleActivity(e) {
       const request = t.byCall[e.callId];
       const prior=disclosures.get(request);
       if(prior)dropDetail(prior);
-      Object.assign(request, s, { at: request.at, open: request.open });
+      // A receipt may replace a generic invocation. Opening that tool
+      // never authorizes a read of a newly attached message grant.
+      const keepOpen=request.open&&request.outbound&&request.messageId===s.messageId&&
+        request.label===s.label&&request.input===s.input;
+      Object.assign(request,s,{at:request.at,open:!!keepOpen,messageId:s.messageId,detailId:s.detailId});
       queueTurnPaint(t);
       return;
     }
@@ -4718,8 +4802,6 @@ function handleActivity(e) {
       const final=t.steps.find(s=>s.kind==='text'&&s.seq===e.finalSeq);
       if(final&&!final.phase&&!final.textTruncated)final.phase='final_answer';
     }
-    if(!t.manual)t.collapsed=!t.keepIap&&!hasDisclosure(t)&&!t.groups?.size&&
-      !(peer===state.selected&&readingTurn(t));
     queueTurnPaint(t);
     return;
   }
@@ -4741,7 +4823,9 @@ let detailMode=null, modeVersion=0, detailLease=0, leaseTimer, renewTimer;
 // Bodies live only in these DOM nodes. One scroll pin, independent lifetimes.
 const disclosures=new Map();
 let disclosure=null;
-function hasDisclosure(t){return [...disclosures.values()].some(d=>d.t===t)}
+function detailToggle(card){
+  return card.querySelector('.iap-details')||card.querySelector('.thdr');
+}
 function dropDetail(d){
   if(disclosures.get(d.s)!==d)return;
   disclosures.delete(d.s);
@@ -4750,7 +4834,7 @@ function dropDetail(d){
   d.controller.abort();
   d.card.querySelector('.tbody').replaceChildren();
   d.card.classList.remove('open');
-  d.card.querySelector('.thdr').setAttribute('aria-expanded','false');
+  detailToggle(d.card).setAttribute('aria-expanded','false');
 }
 function clearDisclosure(t,pause=true){
   clearIap(t,pause);
@@ -4774,7 +4858,8 @@ function pinMessage(id,top){
   alignMessage();
 }
 function alignMessage(){
-  const node=iapBodies.get(iapPin?.id)?.slot;
+  const slot=iapBodies.get(iapPin?.id)?.slot;
+  const node=iapPin?.header?slot?.parentElement?.querySelector('.iap-toggle'):slot;
   if(!node?.isConnected)return false;
   chatLog.scrollTop+=Math.round(node.getBoundingClientRect().top-iapPin.y);
   notePosition();return true;
@@ -4787,9 +4872,9 @@ function iapSlot(s,preview){
     (restricted?'<button type="button" class="iap-read">Открыть и прочитать</button>':preview)+'</div>';
 }
 function iapActive(d){
-  return iapBodies.get(d.id)===d&&d.slot.isConnected&&d.slot.closest('.turn:not(.collapsed)')&&
+  return iapBodies.get(d.id)===d&&d.slot.isConnected&&d.slot.matches(iapSlots)&&
     d.scope===receiptScope&&usableDetail()&&d.revision===detailMode.revision&&
-    d.t.peer===state.selected&&allowed(d.t.peer)&&!d.t.collapsed&&turnById(d.t.peer,d.t.key)===d.t;
+    d.t.peer===state.selected&&allowed(d.t.peer)&&turnById(d.t.peer,d.t.key)===d.t;
 }
 function dropIap(d,expired=false){
   if(iapBodies.get(d.id)!==d)return;
@@ -4811,6 +4896,7 @@ function dropIap(d,expired=false){
 function clearIap(t,pause=true){
   for(const d of iapBodies.values())if(!t||d.t===t){
     if(!t&&pause)d.t.pauseIap=true;
+    if(!d.caption&&d.slot.parentElement?.querySelector('.iap-toggle'))(d.t.expiredIap??=new Set()).add(d.id);
     dropIap(d);
   }
   for(let i=iapQueue.length-1;i>=0;i--)if(iapQueue[i].controller.signal.aborted)iapQueue.splice(i,1);
@@ -4892,15 +4978,16 @@ function pumpIap(){
     fetchIap(d).finally(()=>{iapRunning--;pumpIap()});
   }
 }
+const iapSlots='.turn:not(.collapsed) [data-iap-id]';
 function reconcileIap(){
   if(!usableDetail()||!allowed(state.selected)){clearIap();return}
   iapQueue.length=0;
   const keep=new Set();
-  for(const slot of chatLog.querySelectorAll('.turn:not(.collapsed) [data-iap-id]')){
+  for(const slot of chatLog.querySelectorAll(iapSlots)){
     if(slot.closest('.group-body')?.previousElementSibling?.getAttribute('aria-expanded')==='false')continue;
     const id=slot.dataset.iapId,block=slot.closest('.turn');
     const t=turnById(state.selected,block.dataset.turn);
-    if(!t||t.collapsed||keep.has(id))continue;
+    if(!t||keep.has(id))continue;
     if(t.pauseIap||t.expiredIap?.has(id)){
       if(!slot.querySelector('.iap-read')){
         const btn=document.createElement('button');
@@ -4944,7 +5031,6 @@ for(const event of ['pointerdown','wheel','keydown','touchmove','focusin'])docum
   if(event!=='focusin')iapPin=null;
   const msg=iapBodies.get(e.target.closest?.('[data-iap-id]')?.dataset.iapId);
   if(msg){
-    msg.t.keepIap=true;
     if(Date.now()<msg.expires&&performance.now()<msg.mono){msg.expires=Date.now()+DETAIL_IDLE;msg.mono=performance.now()+DETAIL_IDLE}
     armIap(msg);
   }
@@ -5106,7 +5192,7 @@ async function disclose(card,s,t,refresh=false){
   const body=card.querySelector('.tbody');
   const show=text=>{
     syncReading();
-    card.classList.add('open');card.querySelector('.thdr').setAttribute('aria-expanded','true');
+    card.classList.add('open');detailToggle(card).setAttribute('aria-expanded','true');
     body.textContent=text;
     preserveReading();
   };
@@ -7791,19 +7877,56 @@ if(installedApp()&&!document.documentElement.classList.contains('ios')){
 }
 
 $('sendBtn').addEventListener('click', e=>{lastSendTap=performance.now();sendCurrent(e)});
+// Only this block loses its disclosures. Other positions in the same
+// turn may carry independent selections and in-flight grants.
+function closeIapBlock(t,block){
+  for(const d of disclosures.values())if(block.contains(d.card))dropDetail(d);
+  for(const d of iapBodies.values())if(block.contains(d.slot))dropIap(d);
+  for(const button of block.querySelectorAll('.iap-toggle[aria-expanded=true]')){
+    const index=button.parentElement.dataset.step;
+    if(index===undefined)t.inboundOpen=false;
+    else if(t.steps[index])t.steps[index].open=false;
+  }
+}
+function toggleIap(button){
+  const card=button.parentElement,block=button.closest('.turn');
+  const t=turnById(state.selected,block.dataset.turn);
+  const index=card.dataset.step;
+  const item=index===undefined?t?.inbound:t?.steps[index];
+  if(!item)return;
+  const y=button.getBoundingClientRect().top;
+  const open=button.getAttribute('aria-expanded')!=='true';
+  if(index===undefined)t.inboundOpen=open;
+  else item.open=open;
+  if(open){
+    t.pauseIap=false;
+    t.expiredIap?.delete(item.messageId);
+  }else{
+    const detail=disclosures.get(item);
+    if(detail)dropDetail(detail);
+  }
+  patchTurn(t);
+  if(!button.isConnected)return;
+  chatLog.scrollTop+=Math.round(button.getBoundingClientRect().top-y);
+  notePosition();
+  const slot=iapBodies.get(item.messageId)?.slot;
+  if(open&&slot&&card.contains(slot))iapPin={id:item.messageId,y,header:true};
+}
 // Клики в ленте — делегированием: раскрывашки ходов/шагов переживают перерисовку,
 // потому что состояние open/collapsed живёт в state.turns, а не в DOM-узле.
 $('log').addEventListener('click', e => {
   if (!e.target.closest) return;
+  const iapToggle=e.target.closest('.iap-toggle');
+  if(iapToggle){toggleIap(iapToggle);return}
   const read=e.target.closest('.iap-read');
-  const header=e.target.closest('.turn.collapsed .outbound .thdr,.outbound:has(.iap-read) .thdr');
+  const header=e.target.closest('.outbound:has(.iap-read) .thdr:not(.iap-toggle)');
   if((read||header)&&usableDetail()){
     const block=e.target.closest('.turn');
     const slot=read?.closest('[data-iap-id]')||header?.parentElement.querySelector('[data-iap-id]');
     const t=block&&turnById(state.selected,block.dataset.turn);
     if(slot&&t){
       const id=slot.dataset.iapId,top=slot.getBoundingClientRect().top;
-      t.collapsed=false;t.keepIap=true;t.pauseIap=false;t.expiredIap?.delete(id);
+      t.pauseIap=false;t.expiredIap?.delete(id);
       patchTurn(t);
       pinMessage(id,top);
       return;
@@ -7827,7 +7950,7 @@ $('log').addEventListener('click', e => {
         if(d)dropDetail(d);
       }
     }else t.groups.add(key);
-    t.keepIap=true;t.pauseIap=false;
+    t.pauseIap=false;
     patchTurn(t);
     chatLog.scrollTop+=Math.round(toggle.getBoundingClientRect().top-y);
     notePosition();
@@ -7852,17 +7975,15 @@ $('log').addEventListener('click', e => {
     if (t) { t.inboundOpen = !t.inboundOpen; patchTurn(t); }
     return;
   }
-  const stepHdr=e.target.closest('.tcard > .thdr[role=button]');
+  const stepHdr=e.target.closest('.tcard > .thdr[role=button],.tcard > .iap-details');
   if(stepHdr){
     const card=stepHdr.parentElement,t=turnById(state.selected,card.dataset.turn);
     const s=t?.steps[Number(card.dataset.step)];
     if(!s)return;
     if(card.classList.contains('private')){
       if(!usableDetail())return;
-      t.keepIap=true;
       disclose(card,s,t);
     }else{
-      t.keepIap=true;
       const y=stepHdr.getBoundingClientRect().top;
       s.open=!s.open;
       patchTurn(t);
@@ -7877,12 +7998,23 @@ $('log').addEventListener('click', e => {
     const t = (state.turns[state.selected] || []).find(x => x.key === block.dataset.turn);
     if (t) {
       const top=turnHead.getBoundingClientRect().top;
-      clearDisclosure(t);
-      t.manual=true;t.collapsed=!t.collapsed;t.keepIap=!t.collapsed;
-      t.pauseIap=false;t.expiredIap?.clear();
+      const opened=t.openBlocks??=new Set();
+      const ref=block.dataset.block;
+      if(opened.has(ref)){closeIapBlock(t,block);opened.delete(ref)}
+      else opened.add(ref);
       patchTurn(t);
       const next=chatLog.querySelector('.turn[data-block="'+CSS.escape(block.dataset.block)+'"] .thead');
-      if(next){chatLog.scrollTop+=Math.round(next.getBoundingClientRect().top-top);notePosition()}
+      if(next){
+        // Preserve a reader's position unless the new rows would all be
+        // behind the composer. Reveal the beginning, not a long block's end.
+        const rect=next.getBoundingClientRect(),bounds=chatLog.getBoundingClientRect();
+        const low=Math.max(bounds.top,$('chatHeader').getBoundingClientRect().bottom)+4;
+        const high=Math.min(bounds.bottom,$('composerWrap').getBoundingClientRect().top)-6;
+        const space=Math.min(next.parentElement.getBoundingClientRect().height,rect.height*4);
+        const y=opened.has(ref)?Math.min(top,Math.max(low,high-space)):top;
+        chatLog.scrollTop+=Math.round(rect.top-y);
+        notePosition();
+      }
     }
   }
 });
@@ -8061,7 +8193,7 @@ chatLog.addEventListener('click',e=>{
   preserveReading();
 });
 chatLog.addEventListener('keydown',e=>{
-  if(!e.target.matches('.thead,.thdr')||!['Enter',' '].includes(e.key))return;
+  if(!e.target.matches('.thead,.thdr[role=button]')||!['Enter',' '].includes(e.key))return;
   e.preventDefault();
   const row=e.target.closest('.turn'),index=[...row.querySelectorAll('[role=button]')].indexOf(e.target);
   e.target.click();
@@ -8071,14 +8203,6 @@ let followTail = true;
 let viewportFrame = 0;
 let readingAnchor = null;
 let lastTop=0;
-function readingTurn(t){
-  syncReading();
-  const within=n=>n?.parentElement?.closest('.turn')?.dataset.turn===t.key;
-  const selection=window.getSelection();
-  if(!selection?.isCollapsed&&(within(selection?.anchorNode)||within(selection?.focusNode)))return true;
-  if(document.activeElement?.closest('.turn')?.dataset.turn===t.key)return true;
-  return !followTail&&readingAnchor?.attr==='block'&&readingAnchor.id.startsWith(t.key+'#');
-}
 // Split turns keep a stable, empty DOM block even when all their steps
 // are folded. Its display:none rect is zero, not a sorted y coordinate.
 // Re-index only structural changes, without any geometry reads. takeRecords
@@ -8169,11 +8293,11 @@ function retainCard(d){
       const slot=next.querySelector('[data-iap-id]');
       if(slot?slot.dataset.iapId!==s.messageId:!hasDeliveredReply(s,t.key)){dropDetail(d);return false}
       card.querySelector('[data-iap-id]')?.remove();
-      if(slot)card.querySelector('.tbody').before(slot);
+      if(slot)card.querySelector('.iap-details,.tbody').before(slot);
     }
     card.className=next.className+' open';
     card.querySelector('.thdr').replaceWith(next.querySelector('.thdr'));
-    card.querySelector('.thdr').setAttribute('aria-expanded','true');
+    detailToggle(card).setAttribute('aria-expanded','true');
     next.replaceWith(card);
   }
   for(const n of card.querySelectorAll('pre.io')){
