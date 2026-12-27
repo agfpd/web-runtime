@@ -118,5 +118,19 @@ bind resolution to the subscription, enforce expiry and single use, and
 return an allowed peer. Neither the locator nor the preview grant is a login.
 Notifications queued before this change have no route. Update both halves
 together, retaining the same worker URL, scope, keys and subscription.
-For ordinary excerpts, HTTP(S) link tokens are omitted before truncation;
-a missing excerpt is diagnosed on the private socket via X-Preview-Reason.
+
+An ordinary reply can supply its visible message text even when files are
+attached. The preview code checks only whether attachments exist. It does
+not read their paths, names or contents. HTTP(S) link tokens are omitted
+before truncation. A path-like token stops the excerpt; ambiguous names
+can reduce it to preceding complete sentences. When no suitable text
+remains, the preview uses “Вложение” (attachment) or “Новое сообщение”
+(new message). This filtering is not a guarantee that ordinary prose is
+free of sensitive information.
+
+The peer name and even these fixed labels require the same preview consent.
+Without a valid preview, or if the worker cannot confirm the grant (including
+revocation, a network error or the three-second check timeout), it shows
+only “iapeer” / “New reply”. A late response cannot upgrade that notification.
+An unavailable excerpt is diagnosed on the private socket via X-Preview-Reason;
+this differs from a failed display-time grant check.

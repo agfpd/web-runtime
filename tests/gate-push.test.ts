@@ -60,23 +60,47 @@ test('private live replies: explicit Unix socket, no TCP, no replay or service t
     const result=await read(path+id)
     expect(result.headers.get('cache-control')).toBe('no-store')
     expect(await result.json()).toEqual({id,peer:'echo',preview:'SECRET'})
-    for(const n of [1,id-1,file.id])expect((await read(path+n)).status).toBe(404)
-    for(const text of ['https://example.invalid', 'originalEnvelope', '<iap from="test">','/secret']){
-      expect((await read(path+hub.record({...row,text}).id)).status).toBe(404)
+    for(const n of [1,id-1])expect((await read(path+n)).status).toBe(404)
+    expect(await (await read(path+file.id)).json()).toEqual({id:file.id,peer:'echo',preview:'Вложение'})
+    const excluded=hub.record({...row,topic:'delivery-acceptance',attachments:['/secret/path']})
+    const denied=await read(path+excluded.id)
+    expect(denied.status).toBe(404)
+    expect(denied.headers.get('X-Preview-Reason')).toBe('excluded')
+    const photos=new Proxy(['/private/first.png','/private/second.png'],{
+      get(paths,key){
+        if(key!=='length')throw Error('must not read attachment paths')
+        return paths.length
+      }
+    })
+    const preview=async(text:string,expected:string,attachments:string[]=[])=>{
+      const {id}=hub.recordInbound({...event,message:text,attachments,topic:'never include'})
+      const r=await read(path+id)
+      expect(r.status).toBe(200)
+      expect(r.headers.get('cache-control')).toBe('no-store')
+      expect(await r.json()).toEqual({id,peer:'echo',preview:expected})
     }
     const link='https://example.invalid/path?q=HIDDEN#anchor'
     for(const text of ['Готово '+link+' сегодня', 'Готово [сегодня]('+link+')',link+'\nГотово сегодня']){
-      const r=await read(path+hub.record({...row,text}).id)
-      expect((await r.json()).preview).toBe('Готово сегодня')
+      await preview(text,'Готово сегодня')
+      await preview(text,'Готово сегодня',photos)
     }
-    for(const [text,reason] of [[link,'empty'],['Готово '+link+' originalEnvelope','unsafe']]){
-      const r=await read(path+hub.record({...row,text:text!}).id)
-      expect(r.status).toBe(404)
-      expect(r.headers.get('X-Preview-Reason')).toBe(reason)
+    for(const text of [link, 'Готово '+link+' originalEnvelope', '<iap from="test">', '[iapeer taskId=secret]',
+      '/private/first.png','~/private/folder','C:\\private\\file','secret report.pdf',
+      '[secret name.png]('+link+')','data:image/png;base64,ABC','hide\u202eprivate','token=private']){
+      await preview(text,'Новое сообщение')
+      await preview(text,'Вложение',photos)
     }
-    expect((await read(path+file.id)).headers.get('X-Preview-Reason')).toBe('excluded')
-    const sample=hub.record({...row,text:'A\r\n'+'🌍'.repeat(200)+'\nnever'})
-    expect((await (await read(path+sample.id)).json()).preview).toBe('A\n'+'🌍'.repeat(157)+'…')
+    await preview(' \n ','Вложение',photos)
+    await preview('Готово.\r\nРаботает 24/7, проверок 5/5.','Готово.\nРаботает 24/7, проверок 5/5.',photos)
+    for(const tail of ['\n/private/secret file.png\nnever',' /private/secret file.png',' Открой console.example.invalid',
+      ' Приложил скриншоты до/после',' Смотри [секретное имя.png]('+link+')']){
+      await preview('Проверил.'+tail,'Проверил.')
+      await preview('Проверил.'+tail,'Проверил.',photos)
+    }
+    for(const attachments of [[],photos]){
+      await preview('A\r\n'+'🌍'.repeat(200)+'\nnever','A\n'+'🌍'.repeat(157)+'…',attachments)
+      await preview('Текст '.repeat(50)+'/private/demo','Текст '.repeat(26)+'Тек…',attachments)
+    }
     await rd.cancel()
     stop?.()
     expect(existsSync(socket)).toBe(false)
@@ -149,4 +173,44 @@ test('addressed notifications: separate slots, checked consent, opaque warm and 
   status=200
   await push(legacy)
   expect(notes.at(-1)).toEqual(['echo',{body:'Done',tag:'reply'}])
+})
+
+test('Gate worker rechecks even neutral attachment previews; late consent cannot replace a generic alert', async()=>{
+  const handlers:Record<string,(e:any)=>void>={}
+  const notes:any[]=[], checks:any[]=[], reports:any[]=[]
+  const self={registration:{showNotification:async(...args:any[])=>{notes.push(args)}},
+    addEventListener:(name:string,handler:(e:any)=>void)=>{handlers[name]=handler}}
+  const route='a'.repeat(32),grant='b'.repeat(32)
+  const payload={v:3,route,grant,peer:'echo',preview:'Вложение'}
+  let allowed=true, slow=false, signal!:AbortSignal, expire!:()=>void, release!:()=>void
+  const pending=new Promise<void>(resolve=>{release=resolve})
+  const fetch=async(path:string,opts:any)=>{
+    if(path==='/api/gate-push/result'){reports.push(JSON.parse(opts.body));return {status:204}}
+    if(path!=='/api/gate-push/check')throw Error()
+    checks.push(JSON.parse(opts.body))
+    signal=opts.signal
+    if(slow)await pending
+    return {status:200,json:async()=>({ok:allowed})}
+  }
+  // Drive the worker's own deadline while the last permission check is in flight.
+  runInNewContext(await Bun.file(join(import.meta.dir,'../src/gate-sw.js')).text(),
+    {self,fetch,AbortController,setTimeout:(cb:()=>void)=>{expire=cb},clearTimeout(){}})
+  const push=()=>new Promise(waitUntil=>handlers.push({data:{json:()=>payload},waitUntil}))
+  await push()
+  allowed=false
+  await push()
+  allowed=slow=true
+  const late=push()
+  expect(notes).toHaveLength(2)
+  expect(signal.aborted).toBe(false)
+  expire()
+  await late
+  expect(signal.aborted).toBe(true)
+  release()
+  await Bun.sleep(0)
+  const slot={data:{route},tag:'reply-'+route}
+  const generic=['iapeer',{body:'New reply',...slot}]
+  expect(notes).toEqual([['echo',{body:'Вложение',...slot}],generic,generic])
+  expect(checks).toEqual([{grant},{grant},{grant}])
+  expect(reports).toEqual(['shown','denied','timeout'].map(reason=>({route,reason})))
 })

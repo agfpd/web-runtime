@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, chmodSync, lstatSync, realpathSync, unlink
 import { createConnection } from 'node:net'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { NAME_RE } from './constants.ts'
+import { restricted } from './visibility.ts'
 import type { MessageHub, ConsoleMessage } from './server.ts'
 
 function reply(m: ConsoleMessage): boolean {
@@ -17,17 +18,35 @@ function reply(m: ConsoleMessage): boolean {
 // render markdown, read attachments, or include topics / diagnostics. This is
 // an excerpt of user-visible text, not a general-purpose secret scrubber.
 function excerpt(m: ConsoleMessage): { preview: string } | { reason: string } {
-  if (!reply(m) || m.attachments?.length || m.topic === 'delivery-acceptance') return { reason: 'excluded' }
+  if (!reply(m) || m.topic === 'delivery-acceptance') return { reason: 'excluded' }
+  // The caption is the ordinary message body. Only the fact of attachment
+  // is needed, and even the fixed fallback goes through the preview grant.
+  const neutral = { preview: m.attachments?.length ? 'Вложение' : 'Новое сообщение' }
   const raw = m.text.slice(0, 1024).replace(/\r\n?|[\u2028\u2029]/g, '\n')
   // Never turn an envelope into an excerpt. Strip URL tokens before shortening,
   // including markup, query and fragment; reject ambiguous control characters.
-  if (/<\/?(?:iap|attachments|message|msg)\b|\[iapeer\b|originalEnvelope|delivery-acceptance|[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/i.test(raw)) return { reason: 'unsafe' }
-  const text = raw.split('\n').map(line => line
-    .replace(/\[([^\[\]\n]+)\]\((?:https?:\/\/|www\.)[^\s()]+\)/gi, '$1')
-    .split(/\s+/u).filter(word => word && !/(?:https?:\/\/|www\.)/i.test(word)).join(' '))
-    .filter(Boolean).slice(0, 2).join('\n')
-  if (!text) return { reason: 'empty' }
-  if (/:\/\/|(?:mailto|data|file):|(?:^|[\s(])\//i.test(text)) return { reason: 'unsafe' }
+  if (/<\/?(?:iap|attachments|message|msg)\b|\[iapeer\b|originalEnvelope|delivery-acceptance|[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069]/i.test(raw)) return neutral
+  const lines: string[] = []
+  for (const source of raw.split('\n')) {
+    const words = source.replace(/\[([^\[\]\n]+)\]\((?:https?:\/\/|www\.)[^\s()]+\)/gi, '$1')
+      .split(/\s+/u).filter(word => word && !/(?:https?:\/\/|www\.)/i.test(word))
+    if (!words.length) continue
+    // Classify whole tokens before truncation. Ordinary counts (5/5, 24/7)
+    // aren't paths. Never skip ahead into the continuation of a filename.
+    const cut = words.findIndex(word => !/^[("«]*\d+\/\d+[)"».,!?;:]*$/.test(word) &&
+      /[\\/]|%(?:2f|5c)|(?:mailto|data|file):|\.\d*\p{L}|\b[a-f0-9]{64}\b/iu.test(word))
+    let prefix = (cut < 0 ? words : words.slice(0, cut)).join(' ')
+    // When the start of a name is ambiguous (e.g. a multi-word label),
+    // retain complete sentences only. Absolute paths have a clear boundary.
+    if (cut >= 0 && !/^(?:~|[a-z]:)?[\\/]/i.test(words[cut]!)) {
+      prefix = prefix.match(/^.*[.!?…](?= |$)/u)?.[0] ?? ''
+    }
+    if (!prefix || restricted(prefix)) break
+    lines.push(prefix)
+    if (cut >= 0 || lines.length === 2) break
+  }
+  if (!lines.length) return neutral
+  const text = lines.join('\n')
   const chars = Array.from(text)
   return { preview: chars.length > 160 ? chars.slice(0, 159).join('') + '…' : text }
 }
