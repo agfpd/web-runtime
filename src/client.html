@@ -1297,9 +1297,16 @@ body:not(.detailed) #log .turn .private .thdr .chev {display:none}
   body.chatting #refreshSpinner {left:auto;right:calc(env(safe-area-inset-right,0px) + 18vw)}
   /* The iOS accessory strip can overlay the last 48px, 10px above
      the bottom. Cover that footprint, not a second safe-area inset. */
-  html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus),.hold-focus,.returned-chat) {
+  html.ios:not(.keyboard):not(.short) #composerWrap:is(:has(#input:focus):not(.awaiting-viewport),.hold-focus,.returned-chat) {
     /* Do not pay twice for the part already outside the visual viewport. */
     padding-bottom:max(6px,calc(max(58px,var(--safe-b)) - var(--covered-b,0px)))
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    /* Only ease the fallback for a keyboard with no reported resize.
+       Never animate the actual keyboard bounds or a return from the OS. */
+    html.ios:not(.keyboard):not(.short) #composerWrap:has(#input:focus):not(.awaiting-viewport,.returned-chat,.hold-focus) {
+      transition:padding-bottom 140ms ease-out
+    }
   }
   @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
     /* Some WebKit builds report neither preference. Do not gate the
@@ -7812,6 +7819,9 @@ const composerWrap=$('composerWrap');
 let accessoryRisk=false;
 document.addEventListener('focusin',e=>{
   if(e.target.matches('textarea,input:not([type=file]),[contenteditable=true]'))accessoryRisk=true;
+  // Focus precedes the first keyboard bounds. Don't lift the whole chat
+  // by 58px minus the safe area before the viewport even starts to move.
+  if(touchScreen&&e.target===$('input'))composerWrap.classList.add('awaiting-viewport');
 },true);
 function reserveAccessory(){
   if(accessoryRisk&&state.selected&&installedApp()&&document.documentElement.classList.contains('ios'))
@@ -7839,7 +7849,8 @@ function releaseComposer(){
 }
 composerWrap.addEventListener('pointerdown',e=>{
   releaseComposer();
-  if(document.activeElement===$('input')&&e.target.closest('button')){
+  if(document.activeElement===$('input')&&e.target.closest('button')&&
+     !composerWrap.classList.contains('awaiting-viewport')){
     composerWrap.classList.add('hold-focus');
   }
 },true);
@@ -8077,6 +8088,9 @@ function viewportTick(){
     if(fitViewport())preserveReading();
   }
   if(performance.now()<trackUntil)viewportFrame=requestAnimationFrame(viewportTick);
+  // Reuse the existing viewport settling window for a hardware keyboard
+  // with no resize. returned-chat always protects OS resume immediately.
+  else composerWrap.classList.remove('awaiting-viewport');
 }
 function scheduleViewport(event) {
   if (!touchScreen) return;

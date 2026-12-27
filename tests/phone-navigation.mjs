@@ -68,6 +68,30 @@ try{
       assert(await p.evaluate(()=>!$('sidebar').inert&&!$('chat').style.transform))
     }
     await chat()
+    if(mode!=='tab'){
+      await p.evaluate(()=>{
+        for(const style of document.querySelectorAll('style'))
+          style.textContent=style.textContent.replace(/env\(safe-area-inset-bottom[^)]*\)/g,'34px')
+      })
+      await p.waitForFunction(()=>parseFloat($('chat').style.getPropertyValue('--comp-h'))===$('composerWrap').offsetHeight&&
+        Math.abs($('log').scrollHeight-$('log').clientHeight-$('log').scrollTop)<2)
+      const geometry=()=>p.evaluate(()=>[$('input').getBoundingClientRect().y,$('log').scrollTop])
+      const idle=await geometry()
+      await p.tap('#input')
+      await p.waitForTimeout(140)
+      assert.deepEqual(await geometry(),idle,'First focus cannot move the composer or transcript before a resize')
+      // No resize: still protect the hardware keyboard strip once settled.
+      await p.waitForFunction(()=>parseFloat(getComputedStyle($('composerWrap')).paddingBottom)>=58)
+      await p.evaluate(()=>$('input').blur())
+      await p.tap('#input')
+      const reserved=await p.evaluate(()=>{
+        window.dispatchEvent(new Event('pagehide'))
+        $('input').blur()
+        window.dispatchEvent(new Event('pageshow'))
+        return parseFloat(getComputedStyle($('composerWrap')).paddingBottom)
+      })
+      assert(reserved>=58,'OS resume must protect the accessory even with no focus and no resize')
+    }
     await p.fill('#input','unsent')
     const before=await p.evaluate(()=>{
       $('log').scrollTop=112
