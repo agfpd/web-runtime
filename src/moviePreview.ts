@@ -25,7 +25,7 @@ export function movieFormat(name:string,prefix:Buffer) {
 // Read ONE frame from an immutable snapshot. Non-faststart phone videos
 // need a seekable descriptor (moov after mdat). Unlink before writing any
 // bytes, and never reopen the journal path or allow file/network inputs.
-export async function moviePreview(bin:string,format:'mov'|'matroska',bytes:Buffer,signal:AbortSignal,count:number){
+export async function moviePreview(bin:string,format:'mov'|'matroska',bytes:Buffer,signal:AbortSignal,count:number,thumb=false){
   if(signal.aborted)return
   const path=join(tmpdir(),randomUUID())
   const fh=await open(path,'wx+',0o600)
@@ -38,7 +38,7 @@ export async function moviePreview(bin:string,format:'mov'|'matroska',bytes:Buff
       i+=bytesWritten
     }
     if(signal.aborted)return
-    const edge=Math.min(640,Math.floor(Math.sqrt(5000000/Math.max(count,1))))
+    const edge=Math.min(thumb?512:640,Math.floor(Math.sqrt(5000000/Math.max(count,1))))
     const args=[
       '-nostdin','-loglevel','error','-max_alloc','100663296','-filter_threads','1',
       '-protocol_whitelist','fd','-f',format,'-max_pixels','16777216','-threads','1',
@@ -64,7 +64,7 @@ export async function moviePreview(bin:string,format:'mov'|'matroska',bytes:Buff
       const done=(status:number|null)=>{
         signal.removeEventListener('abort',kill)
         clearTimeout(timer)
-        resolve(status===0&&!failed&&!signal.aborted?pixels(Buffer.concat(chunks)):undefined)
+        resolve(status===0&&!failed&&!signal.aborted?pixels(Buffer.concat(chunks),edge):undefined)
       }
       decoder.once('error',()=>done(null))
       decoder.once('close',done)

@@ -54,7 +54,9 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
   }
   async function download(req:Request,url:URL) {
     const match=/^\/api\/owner-file\/([a-z][a-z0-9-]{0,31})\/([1-9]\d{0,15})\/(0|[1-9]\d?)\/([a-f0-9]{64})$/.exec(url.pathname)
-    const preview=url.search==='?preview=1'
+    // Exact opt-in only. Both sizes share one decoder slot and all grant checks.
+    const thumb=url.search==='?thumb=1'
+    const preview=thumb||url.search==='?preview=1'
     if (!match || req.method!=='GET' || (url.search&&!preview) || req.headers.has('range') ||
         match[1]!==req.headers.get('x-iapeer-peer') || !Number.isSafeInteger(Number(match[2]))) return miss()
     const m=lookup(Number(match[2]))
@@ -95,8 +97,8 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
         if(preview){
           const count=m.attachments!.length
           const image=movie
-            ?await moviePreview(movie.bin,movie.format,Buffer.from(bytes.buffer),req.signal,count)
-            :await rasterPreview(Buffer.from(bytes.buffer),req.signal,count)
+            ?await moviePreview(movie.bin,movie.format,Buffer.from(bytes.buffer),req.signal,count,thumb)
+            :await rasterPreview(Buffer.from(bytes.buffer),req.signal,count,thumb)
           if(!image||req.signal.aborted||lookup(m.id)!==m)return miss()
           return new Response(new Uint8Array(image),{headers:{
             'content-length':String(image.length),'content-type':'application/octet-stream','cache-control':'private, no-store',

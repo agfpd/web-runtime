@@ -46,18 +46,21 @@ test.skipIf(!supported)('anonymous video snapshot: end moov, orientation, both g
       return manager.download(new Request(url,{headers:{'X-Iapeer-Peer':'echo'}}),url)
     }
     for(const m of [msg,sent]){
-      const res=await get(m)
-      expect(res.status).toBe(200)
-      expect(res.headers.get('X-Photo-Preview')).toBe('png')
-      const image=Buffer.from(await res.arrayBuffer())
-      expect(image.subarray(0,8).toString('hex')).toBe('89504e470d0a1a0a')
-      expect([image.readUInt32BE(16),image.readUInt32BE(20)]).toEqual([360,640])
-      expect(image.includes('must-not-escape')).toBe(false)
+      for(const [q,size] of [['?preview=1',[360,640]],['?thumb=1',[288,512]]] as const){
+        const res=await get(m,q)
+        expect(res.status).toBe(200)
+        expect(res.headers.get('X-Photo-Preview')).toBe('png')
+        const image=Buffer.from(await res.arrayBuffer())
+        expect(image.subarray(0,8).toString('hex')).toBe('89504e470d0a1a0a')
+        expect([image.readUInt32BE(16),image.readUInt32BE(20)]).toEqual([...size])
+        expect(image.includes('must-not-escape')).toBe(false)
+      }
     }
     expect((await get(sent,undefined,'a'.repeat(64))).status).toBe(404)
     for(const disabled of ['0',join(root,'missing')]){
       env.WEB_RUNTIME_FFMPEG=disabled
       expect((await get(msg)).status).toBe(404)
+      expect((await get(msg,'?thumb=1')).status).toBe(404)
       expect(Buffer.from(await (await get(sent,'')).arrayBuffer())).toEqual(bytes)
     }
     delete env.WEB_RUNTIME_FFMPEG

@@ -18,7 +18,7 @@ const opts=$.NSMutableDictionary.alloc.init
 opts.setObjectForKey($(true),ObjC.castRefToObject($.kCGImageSourceCreateThumbnailFromImageAlways))
 opts.setObjectForKey($(true),ObjC.castRefToObject($.kCGImageSourceCreateThumbnailWithTransform))
 // Share a 5 MP preview budget across the message, not per attachment.
-const edge=Math.min(2048,Math.floor(Math.max(w,h)*Math.sqrt(5000000/(Number(args[0])*w*h))))
+const edge=Math.min(Number(args[1]),Math.floor(Math.max(w,h)*Math.sqrt(5000000/(Number(args[0])*w*h))))
 opts.setObjectForKey($(edge),ObjC.castRefToObject($.kCGImageSourceThumbnailMaxPixelSize))
 const image=$.CGImageSourceCreateThumbnailAtIndex(source,0,opts)
 const out=$.NSMutableData.alloc.init
@@ -36,7 +36,7 @@ export function rasterHeader(b:Buffer){
 
 // Even a freshly encoded image can carry EXIF or a source colour profile.
 // Admit only the pixel stream, palette and transparency from the encoder.
-export function pixels(b:Buffer){
+export function pixels(b:Buffer,maxEdge=2048){
   if(!b.subarray(0,8).equals(signature))return
   const chunks:Buffer[]=[signature]
   let data=false
@@ -44,7 +44,7 @@ export function pixels(b:Buffer){
     const end=i+12+b.readUInt32BE(i)
     if(end>b.length)return
     const kind=b.toString('latin1',i+4,i+8)
-    if(i===8&&(kind!=='IHDR'||end!==33||b.readUInt32BE(i+8)>2048||b.readUInt32BE(i+12)>2048))return
+    if(i===8&&(kind!=='IHDR'||end!==33||b.readUInt32BE(i+8)>maxEdge||b.readUInt32BE(i+12)>maxEdge))return
     if(['IHDR','PLTE','tRNS','IDAT','IEND'].includes(kind))chunks.push(b.subarray(i,end))
     if(kind==='IDAT')data=true
     if(kind==='IEND')return data&&end===b.length?Buffer.concat(chunks):undefined
@@ -52,12 +52,13 @@ export function pixels(b:Buffer){
   }
 }
 
-export async function rasterPreview(bytes:Buffer,signal:AbortSignal,count:number){
+export async function rasterPreview(bytes:Buffer,signal:AbortSignal,count:number,thumb=false){
   if(process.platform!=='darwin'||signal.aborted||!rasterHeader(bytes))return
+  const maxEdge=thumb?640:2048
   return new Promise<Buffer|undefined>(resolve=>{
-    const child=execFile('/usr/bin/osascript',['-l','JavaScript','-e',decoder,String(Math.min(20,Math.max(1,count)))],{
+    const child=execFile('/usr/bin/osascript',['-l','JavaScript','-e',decoder,String(Math.min(20,Math.max(1,count))),String(maxEdge)],{
       env:{PATH:'/usr/bin:/bin'},encoding:'buffer',signal,timeout:8000,killSignal:'SIGKILL',maxBuffer:20*1024*1024,
-    },(err,out)=>resolve(err||signal.aborted?undefined:pixels(out)))
+    },(err,out)=>resolve(err||signal.aborted?undefined:pixels(out,maxEdge)))
     child.stdin!.on('error',()=>child.kill('SIGKILL'))
     child.stdin!.end(bytes)
   })
