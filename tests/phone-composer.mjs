@@ -56,12 +56,18 @@ try{
     await p.tap('#attachBtn')
     await (await event).setFiles(files)
   }
+  const checkField=async value=>{
+    assert.deepEqual(await p.locator('#input').evaluate(el=>[
+      el.placeholder,el.getAttribute('aria-label'),el.matches(':placeholder-shown'),el.value
+    ]),['Message','Message',value==='',value])
+  }
   const setup=async()=>{
     await p.goto('https://chat.invalid/')
     await p.tap('[data-peer=blue]')
     await p.waitForFunction(()=>state.historyLoaded.blue)
     await pick(clip)
     await p.waitForFunction(()=>window.release)
+    if(mode!=='before')await checkField('')
     await p.fill('#input','Caption 1')
     await p.waitForFunction(()=>document.querySelector('#chips img')?.naturalWidth>0)
   }
@@ -94,6 +100,7 @@ try{
     await p.tap('.photo-open')
     await p.waitForFunction(()=>document.querySelector('#draftVideo')?.currentTime>0)
     await p.tap('#draftClose')
+    await p.waitForFunction(()=>level===1&&!goingBack)
     assert.equal(await p.getAttribute('#draftVideo','src'),null)
     await p.focus('#input')
     await p.evaluate(()=>{
@@ -129,20 +136,21 @@ try{
     await p.tap('#back')
     await p.tap('[data-peer=blue]')
     await p.waitForSelector('.chip[data-photo=ready]')
-    assert.equal(await p.inputValue('#input'),'Caption 1')
+    await checkField('Caption 1')
     assert.match(await p.innerText('#sendError'),/Не отправлено/)
     assert.equal(await p.evaluate(()=>commits.length),0)
     await setup();await waitForSend()
     await p.tap('.photo-progress')
     await p.waitForFunction(()=>window.removed===1)
     assert.equal(await p.locator('.chip').count(),0)
-    assert.equal(await p.inputValue('#input'),'Caption 1')
+    await checkField('Caption 1')
     assert.equal(await p.evaluate(()=>commits.length),0)
     await pick({name:'unsupported.mp4',mimeType:'video/mp4',buffer:Buffer.from('0000ftypisom0000')})
     await p.waitForFunction(()=>document.querySelector('.photo-open')?.textContent.includes('Без превью'))
     await p.tap('.photo-open')
     await p.waitForSelector('#draftFallback')
     await p.tap('#draftClose')
+    await p.waitForFunction(()=>level===1&&!goingBack)
     assert.equal(await p.evaluate(()=>commits.length),0)
     await setup();await waitForSend();await hidden(true)
     await p.evaluate(()=>release())
@@ -158,6 +166,17 @@ try{
     assert.match(commits[0][2],/Caption 1/)
     assert.match(commits[0][2],/\.stage-.*\.video-clip\.mp4/)
     assert.equal(await p.inputValue('#input'),'Following draft')
+    await pick({name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('note')})
+    await p.waitForSelector('#chips .cname')
+    await checkField('Following draft')
+    await p.fill('#input','')
+    await checkField('')
+    await p.tap('#sendBtn')
+    await p.waitForFunction(()=>window.commits.length===2)
+    const form=await p.evaluate(()=>window.commits[1][2])
+    assert.match(form,/name="message"\r\n\r\n\r\n--/)
+    assert.match(form,/filename="note\.txt"/)
+    await checkField('')
     console.log(engine,'poster, playback, fallback, edit/offline/gate/cancel/switch, visibility, lost receipt PASS')
   }
   assert.deepEqual(errors,[])

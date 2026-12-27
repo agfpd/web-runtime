@@ -4159,7 +4159,9 @@ function actionView(s,live){
   const [icon,running,done,neutral,group]=actionPhrases[type];
   let label=state==='running'?running:state==='done'?done:neutral;
   if(state==='error')label+=' · ошибка';
-  if(state==='unknown')label+=type==='patch'?' · применение не подтверждено':' · результат неизвестен';
+  // Codex ImageView can record only a path. Keep the unknown state for
+  // disclosure and grouping, but give the observation a neutral heading.
+  if(state==='unknown'&&type!=='view')label+=type==='patch'?' · применение не подтверждено':' · результат неизвестен';
   if(state==='pending')label=type==='permission'?running:label+(s.outcome==='queued'?' · в очереди':' · жду подтверждения');
   if(type==='integration'&&['Edge','Figma','Chrome','Safari','GitHub','Gmail','Slack','Notion','Excel','Outlook','Drive','Calendar'].includes(s.appName)){
     label=state==='running'?'Работаю в '+s.appName:state==='done'?'Работал в '+s.appName:label+' · '+s.appName;
@@ -5927,9 +5929,6 @@ $('draftZoom').onclick=$('draftImage').onclick=zoomDraft;
 const draftTiles=new WeakMap();
 function renderChips(){
   const box=$('chips'),left=box.scrollLeft;
-  const caption=state.pendingFiles.length?'Подпись':'Message';
-  $('input').placeholder=caption;
-  $('input').setAttribute('aria-label',caption);
   box.style.display=state.pendingFiles.length?'flex':'none';
   const epoch=generation;
   for(const [i,f] of state.pendingFiles.entries()){

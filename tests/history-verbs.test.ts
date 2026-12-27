@@ -1,5 +1,6 @@
 import {expect,test} from 'bun:test'
 import {readFileSync} from 'node:fs'
+import {nativeParser} from '../src/activity.ts'
 
 const html=readFileSync(new URL('../src/client.html',import.meta.url),'utf8')
 const fragment=html.match(/\/\/ BEGIN ACTION PHRASES\n([\s\S]+?)\/\/ END ACTION PHRASES/)?.[1]
@@ -38,6 +39,29 @@ test('action headings: use native metadata and neutral fallbacks, not a script o
   for(const key of ['activity','__proto__','constructor','"><script>'])expect(actionIcon(key)).toBe(actionIcon('chip'))
   const raw=actionView({tool:'MCP',appName:'UNKNOWN',mcpTool:'web.search',outcome:'finished'})
   expect(raw.label).toBe('Использовал интеграцию')
+})
+
+test('Codex image views without a status have neutral headings, not a guessed success',()=>{
+  const parse=nativeParser('codex')!
+  parse({type:'session_meta',payload:{id:'session'}})
+  parse({type:'event_msg',payload:{type:'task_started',turn_id:'turn'}})
+  const view=(id:string,fields={})=>parse({type:'event_msg',payload:{type:'item_completed',
+    thread_id:'session',turn_id:'turn',item:{type:'ImageView',id,path:'/tmp/PRIVATE.png',...fields}}})[0]!
+  const observed=view('exec-image')
+  expect(observed).toMatchObject({tool:'Action',actionName:'ImageView',outcome:'unknown'})
+  const neutral={label:'Просмотр изображения',state:'unknown',family:''}
+  for(const live of [true,false])expect(actionView(observed,live)).toMatchObject(neutral)
+  const [call]=parse({type:'response_item',payload:{type:'function_call',name:'view_image',call_id:'direct',
+    arguments:'{"path":"/tmp/PRIVATE.png"}'}})
+  expect(actionView(call!,true).state).toBe('running')
+  expect(actionView(call!,false)).toMatchObject(neutral)
+  expect(actionView(view('exec-error',{status:'failed'}))).toMatchObject(
+    {label:'Просмотр изображения · ошибка',state:'error',family:''})
+  expect(actionView(view('exec-ok',{status:'completed'}))).toMatchObject(
+    {label:'Просмотрел изображение',state:'done',family:'view'})
+  for(const s of [shell,{tool:'Patch'},{tool:'image_generation'},{tool:'MCP',mcpTool:'view_image'}])
+    expect(actionView({...s,outcome:'unknown'}).label).toEndWith(' · результат неизвестен')
+  expect(actionView({tool:'apply_patch'}).label).toEndWith(' · применение не подтверждено')
 })
 
 test('only compatible completed actions form a group, counting invocations, not distinct files',()=>{
