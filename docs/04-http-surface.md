@@ -6,7 +6,7 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | Path | Method | Purpose |
 |---|---|---|
 | `/` | GET | the console client (self-contained HTML, no external assets) |
-| `/api/meta` | GET | `{ owner, runtime, version, daemon: { version, fleet } }` |
+| `/api/meta` | GET | owner, runtime, version, daemon information and negotiated client capabilities |
 | `/api/health` | GET | fleet discovery verdict (`{ ok, fleet: { base, version } \| null }`) |
 | `/api/messages` | GET | durable history; `?peer=&limit=&before=<id>` (scroll-up pagination) |
 | `/api/turns` | GET | completed turns; `?peer=&limit=&before=<startedAt>&beforeId=<id>` |
@@ -14,14 +14,14 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/send` | POST | JSON `{ peer, message, topic? }` **or** multipart (`peer`, `message`, `topic?`, `files`×N) → deliver from the owner's web identity; slash commands intercepted (below) |
 | `/api/photo-part`, `/api/photo-check`, `/api/photo-cancel` | POST | Temporary photo bytes, readiness or discard; no message, history, inbox or peer delivery |
 | `/api/file/<msgId>/<idx>` | GET | download a RECORDED attachment; `?download=1` forces attachment disposition |
-| `/api/owner-file/<peer>/<msgId>/<idx>/<token>` | GET | single verified original or `?preview=1` for a PNG preview only |
+| `/api/owner-file/<peer>/<msgId>/<idx>/<token>` | GET | single verified original, `?thumb=1` for a small PNG tile or `?preview=1` for a larger PNG |
 | `/api/peer/<p>/commands` | GET | composer menu: `{ control:[{name,hint}], aliases:[{name,preview}], activity }` |
 | `/api/peer/<p>/command` | POST | `{ command }` → daemon control verb via Fleet API |
 | `/api/activity?peer=<p>` | GET | SSE: live turn events for one peer (replays the current turn on connect) |
 | `/api/activity/summary` | GET | SSE: busy-peers summary for the panel (peer, busy; optional runtime, since, tool; no arguments) |
 | `/api/avatar/<peer>` | GET | no-store JPEG from the local Telegram cache, or 404 |
 | `/api/codex-limits?peer=<p>` | GET | legacy `{peer,windows}` for live Codex only, same source as below |
-| `/api/runtime-limits?peer=<p>` | GET | private, no-store; `{peer,codex,claude}`, each array contains only unexpired `{minutes,remaining,resetAt}` (300 or 10080, percent left, epoch seconds). No session or account identifiers. |
+| `/api/runtime-limits?peer=<p>` | GET | private, no-store; `{peer,codex,claude,models?}`, two arrays of unexpired windows and optional live model/effort by runtime. No session or account identifiers. |
 | `/api/detail-mode` | GET, POST | read revision or explicitly change the owner-wide Standard / Detailed preference |
 | `/api/current-tool` | POST | Detailed only: peer + current revision → active tool, since and a bounded label |
 | `/api/tool-detail` | POST | Detailed only: peer + turnId + detailId + revision → scoped detail or an explicit unavailable reason |
@@ -31,7 +31,7 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/approvals` | GET | pending approval queue (pass-through of daemon `GET /fleet/v1/approvals`) |
 | `/api/approvals/<id>` | GET | one request incl. the full verbatim `content` |
 | `/api/approvals/<id>/(approve\|deny)` | POST | `{reason?}` → the owner's decision, stamped with the console as approver |
-| `/api/fleet/snapshot` | GET | pass-through of daemon `GET /fleet/v1/snapshot` |
+| `/api/fleet/snapshot` | GET | daemon `GET /fleet/v1/snapshot` with assessment activity filtered for the owner panel |
 | `/api/fleet/events` | GET | SSE pass-through of daemon `GET /fleet/v1/events?replay=N` |
 | `/api/notices` | GET | owner notices; delivery incidents reduced to safe aggregates |
 | `/api/notices/<id>` | GET | one owner notice; same delivery projection |
@@ -95,15 +95,14 @@ queue and deliberately keeps no copy of it. Consequences, all inherited from the
 
 ## Activity stream (веха 2)
 
-Source: the peer's own transcript (claude `~/.claude/projects/<slug>/*.jsonl`, codex
-rollout jsonl) tailed by byte-offset polling (500 ms), plus pane-log mtime quiescence
-for turn boundaries (busy < 4 s; pane path from the supervisor's serve.json). Event
-kinds: `turn-start`, `tool` (FULL input, capped 32 KB/event with a truncation flag),
-`tool-result` (full output, capped), `thinking` (presence), `text`, `tokens` (context
-occupancy), `turn-end` (duration/steps/tokens). Richer than the telegram bridge by
-design: full bodies are owner-only behind the tunnel gate. The `/activity off` toggle
-disables a peer's stream. Live runtime resolution: `iapeer live-runtime` verb
-(TTL-cached) with a pane-mtime fallback.
+Web follows the peer's native transcript by byte offset: Claude project JSONL,
+Codex rollout JSONL or the OpenCode journal under Fleet's `private_dir`.
+Event kinds include `turn-start`, `tool`, `tool-result`, `thinking` (presence),
+`text`, `tokens` (context occupancy) and `turn-end` (duration/steps/tokens).
+Tool events describe actions and observed outcomes, **not** full arguments or
+output. See the separate protected detail requests below. `/activity off`
+removes the peer from the activity stream and panel summary. Pane freshness
+can help discover a transcript; it cannot extend the panel's Codex work clock.
 
 Codex activity, history windows, previews, action replay and quota use the
 root CLI rollout, never a helper with the same cwd and session ID. Explicit
@@ -137,28 +136,48 @@ assistant message must complete successfully with a stop. Claude uses
 the explicit end-turn stop reason. Older unmarked speech is not promoted
 based on position. Existing stored turns are not rewritten.
 
-One disclosure controls the intermediate activity of a turn, even if real
-messages split the turn into multiple chronological blocks. Public final
-answers and actual chat messages, including media, are not inside the
-fold. Delivery only suppresses a repeated final or accepted owner-Web preview
-in the display; every real message, attachment and IAP receipt is retained.
+The client orders messages and individual steps **before** building work
+blocks. A step uses its recorded `at` (milliseconds); legacy steps use the
+turn start plus their index. Messages precede steps at equal times. A
+message, another turn, public speech (including commentary and answers),
+owner IAP or a pending permission request breaks the run. Each contiguous
+run folds independently at that position, initially closed. The owner
+never needs to open a work block to see a reply, album or pending permission.
+Helper summaries and peer-to-peer IAP stay inside the work they belong to.
+
+Only the last work block carries the live indicator and elapsed turn time.
+The clock uses the same runtime's summary `since`, otherwise the turn
+start, not the age of the block or current command. If the last step is
+still running its action labels the header. Work continuing after a public
+reply gets a new live header, not a duplicate clock on earlier blocks.
+On completion the last header shows the recorded whole-turn duration or
+interruption; earlier blocks show their own action counts. Completed token
+statistics, when known, are inside the last disclosure. A failed send marks
+its block even when closed.
+
+Delivery only suppresses a repeated final or accepted owner-Web preview in
+the display; every real message, attachment and IAP receipt is retained.
 Without a common delivery ID, the comparison is conservative: exact complete
 non-placeholder text in a non-system incoming message from the same peer
-(runtime must agree when known), above the turn's message anchor, before
-the next turn starts and less than a minute from the step. Reconcile on
-either arrival order, including SSE delivery after turn-end. Owner web input occupies the
-cause position even when its envelope is omitted as a duplicate. Later
-incoming IAP remains a step. A wall-clock-only stamp has no implied time
-zone: show local receipt time when known, otherwise mark it unzoned.
+(runtime must agree when known), before the next turn starts and less than
+a minute from the step. The message must follow the turn's message anchor.
+For an accepted receipt only, a later owner follow-up may have advanced
+the anchor: both the delivery and the anchored outbound row must then
+fall in this turn, in that order. Reconcile on either arrival order,
+including SSE delivery after turn-end. Owner web input occupies the cause
+position even when its envelope is omitted as a duplicate. A wall-clock-only
+IAP stamp has no implied time zone: show local receipt time when known,
+otherwise mark it unzoned.
 
 The client groups adjacent completed actions from the same block, using
 public categories, not arguments. A mixed local group can summarize file
 inspection, changes and commands. Expanding restores the precise sequence
 including script wrappers, not a guessed invocation tree. User input,
 comments, receipts, unconfirmed outcomes and private title handles break
-runs. Pending and failed actions remain visible when the turn is folded.
-Authorized signed titles replace the generic heading; commands and outputs
-still require their own disclosure. User-opened details and reading
+runs. An image view without a recorded outcome has a neutral heading, not
+a claim of success. Explicit failures and unconfirmed edits keep their
+warnings. Authorized signed titles can replace the generic heading;
+commands and outputs still require their own disclosure. User-opened details and reading
 position survive a turn finishing and overlapping history loads; closing
 discards private detail DOM. Test with `tests/history-lab.mjs` and
 `tests/history-reading.mjs` using synthetic journals and a local fake IAP.
@@ -166,15 +185,18 @@ discards private detail DOM. Test with `tests/history-lab.mjs` and
 The browser applies each activity event and replay sequence immediately.
 It coalesces presentation of changes to the same turn at the next frame;
 structural changes, explicit disclosure and revocation do not wait for that
-frame. Folded turns keep ordered step data and stable timeline blocks, not
-hidden cards. Empty split blocks are skipped by the reading anchor search.
+frame. A folded block keeps ordered step data and its header, not hidden
+cards. Collapsing it discards its private content without closing other
+blocks in the same turn.
 For local regression checks, use the same package path, Playwright Core
 directory and engine (`wk` or `chrome`) as for the history lab:
 
 ```sh
 node tests/history-bench.mjs "$pkg" "$pw" wk "$out" --optimized
 node tests/history-anchor.mjs "$pkg" "$pw" wk
+node tests/runtime-limits.mjs "$pkg" "$pw" wk
 node tests/phone-navigation.mjs "$pkg" "$pw" wk
+swift tests/push-navigation.swift "$pkg"  # macOS system WKWebView
 ```
 
 Omit `--optimized` for the 0.22.61 baseline. Compare multiple alternating
@@ -183,10 +205,19 @@ forced layout and the following frame separately. The folded-history test
 starts with an empty DOM. These are synthetic, direct-Web checks, not a
 measurement of physical phone frame rate or gateway/network latency.
 
-On iOS and iPadOS, including home-screen installations, only native history
-owns the Back gesture. Touch events neither move the chat nor commit Back;
-a cancelled gesture without a traversal leaves the chat open. Other installed
-clients retain the edge fallback. If history changes while the gateway
+On iOS and iPadOS the client never translates the chat during Back.
+Manual chats and browser tabs use only native history. One exception in
+the installed app: opening a notification from the directory can create
+a chat without page interaction. With a predecessor before the directory
+WebKit can skip both entries and leave the document. Only on this route
+does the app claim a cancelable single-touch start at the left edge
+(16 CSS pixels), then request one real Back for a horizontal swipe.
+If the OS takes the gesture first or never delivers a cancelable start,
+the app cannot guarantee the destination. The Swift test separately
+reports that native-only control; it does not emulate a physical iPhone.
+Warm notification fragments can already occupy a browser history slot;
+the client reuses a verified slot instead of pushing another.
+Other installed clients retain the edge fallback. If history changes while the gateway
 protects the page, the client reconciles only the current same-document
 position when that session regains access (including authorized local
 sessions). It does not repeat the traversal or reopen confirmations.
@@ -241,7 +272,8 @@ infer the type from old trailing markers or rewrite already persisted turns.
 
 ## Attachments
 
-The client re-encodes JPEG and PNG pixels locally (up to 16 MP) before staging;
+The client checks bounded JPEG/PNG headers before decoding each selected
+photo once and re-encoding its pixels locally (up to 16 MP) before staging;
 unsupported images block the draft until removed. Videos are staged as originals.
 Draft previews use local pixels only; decoding failure does not transcode a video.
 Documents stay local until submission. Text edits do not upload another photo.
@@ -269,25 +301,51 @@ Old direct browser tabs cannot distinguish a cleaned image from a chosen
 original: reject image batches with an editable receipt, not a silent conversion.
 Use a fresh tab, preserving unsent drafts first.
 
-For messages with `files`, each index has a separate opaque, process-local
-grant bound to its owner, peer, recorded message and verified content. Both
-directions use the same grant for an explicitly requested original and for
-visible thumbnails. Web requires the matching `X-Iapeer-Peer` (set by Gate
-on the authenticated path); range requests are not accepted. A preview is
-always a new PNG (`X-Photo-Preview: png`, octet-stream, attachment, no-store)
-or an error, **never** a fallback to the original. The previous Gate `photos`
-projection is still supported. Only one preview and two total file reads
-can be in progress. Playback loads only the tapped video; seeking uses
-the local Blob. Hiding the viewer does not authorize any new file fetch.
+### Album tiles and originals
 
-In addition to JPEG/PNG on macOS, a local FFmpeg 8+ can extract one oriented
-video frame (up to 640 px) for MP4/M4V/MOV or WebM. The input must match both
+For messages with `files`, each index has a separate opaque, process-local
+grant bound to its owner, peer, recorded message and verified content.
+Both directions use the same `/api/owner-file/…` grant for all three GETs:
+
+| Exact query | Photo | Video |
+|---|---|---|
+| `?thumb=1` | PNG up to 640 px | PNG poster up to 512 px |
+| `?preview=1` | PNG up to 2048 px | PNG poster up to 640 px |
+| none | original | original |
+
+Web requires a matching `X-Iapeer-Peer`. On the protected path the browser
+sends `X-Owner: 1` and its current `X-Session-Family` instead; Gate checks
+the session and allowed peer and sets the upstream peer header. Neither
+range requests nor combined or repeated query parameters are supported.
+Both preview sizes share one decoder slot and the two-transfer limit.
+The response is a newly encoded PNG (`X-Photo-Preview: png`, octet-stream,
+attachment, private, no-store) or an error, **never** the original.
+
+The browser uses small tiles only with `mediaThumb: 1` in `/api/meta`
+and, behind Gate, `ownerFeatures.mediaThumb: 1`. Without negotiation it
+uses the previous preview URLs. A denied tile does not trigger a downgrade
+or an automatic original fetch. A fresh page negotiates again. Tapping a
+photo can replace the tile in the viewer with a larger preview; closing
+the viewer aborts that request and releases its temporary URL. Playback
+loads only the tapped video; seeking uses the local Blob.
+
+Gate's separate outgoing `photos` projection uses same-origin image URLs:
+`/api/photo/<peer>/<chatId>/<idx>/<id>?thumb=1` for a negotiated tile,
+the same URL without the query for the viewer. Gate checks the session,
+peer and photo reference itself. This is not Web's owner-file PNG API.
+
+On macOS, local ImageIO accepts single-frame JPEG/PNG up to 16 MiB and
+32 MP, with a shared 5 MP preview target per message. A local FFmpeg 8+
+can extract one oriented video frame for MP4/M4V/MOV or WebM up to
+50 MiB. The video input must match both
 signature and extension. The decoder receives a seekable anonymous copy of
 the hash-checked snapshot, not a filename, URL or inherited credentials.
 Only fd input, a fixed demuxer and selected codecs are enabled; external tracks
 are not enabled. Decoding has a 6.5 s deadline, a 16 Mi-pixel input limit,
 and a 2 MiB output limit. Only pixel chunks survive. Unsupported formats,
 missing decoder or timeouts leave the original available on demand.
+Run `node tests/media-thumb.mjs "$pkg" "$pw" "$chrome"` with FFmpeg
+and a Chrome executable path to check both browser engines on synthetic media.
 
 - **Browser → peer**: multipart `files` are persisted into
   `<IAPEER_ROOT>/runtimes/web/inbox/YYYY-MM/` (0600, sanitized basename) and delivered
@@ -439,26 +497,59 @@ source of both states is Doc via Fleet, never a local inference by Web.
 
 ## Owner directory and disclosure (0.22.27)
 
-The list keeps the original Fleet order (busy first, then last activity).
+The list puts working peers first, then sorts by decreasing Fleet
+`last_active_ms`, breaking ties by peer name. The same `peerWork` check
+drives ordering, the working indicator, runtime and elapsed time. It needs
+`busy: true` in the current activity summary. A missing, non-live or idle
+runtime in a newer snapshot vetoes that claim. An awake process, recent
+message or raw Fleet flag cannot create one. A summary stream error
+clears the indicators. A known tool stays beside the working indicator;
+the optional label comes from a separate Detailed request, never the SSE
+payload.
+
+Fleet events invalidate snapshots. For a live `working` runtime the daemon
+marker in `logs/iapeer/turns.log` supplies the turn start if retained.
+When no runtime reports `working`, Web can supplement an explicit live
+Codex `unknown` (not idle or missing activity). This requires an open root
+`task_started` more than ten minutes old and matching native activity
+within the last ten minutes: a tool, paired result, token sample or public
+text, not helper progress. The original start drives the clock. A terminal
+or abort, stale evidence, assessment filtering or `/activity off` removes
+the claim. Web reuses the open reader or follows a bounded cursor (16 MiB
+initial tail) even without a chat subscriber. A tail missing the start
+cannot prove the duration. No synthetic history turn is created.
+
 Incoming counts are per-tab, not Telegram read receipts. After a fleet snapshot one asynchronous, no-store
 GET /api/chat-previews (chatPreviews:1) projects up to 128 artificial peers.
 Only ordinary messages within the initial 40 rows and last two sessions
 qualify. Discovery runs in one worker (1.8 s timeout), not a request per
 chat. Missing session evidence gives an empty preview. A newer live message
 with previewSafe wins over an in-flight batch. Both paths cap at 160 Unicode
-code points. This changes neither push consent nor the push payload. Settings retain the existing
-controls; a missing capability stays hidden. The elapsed time is the turn's,
-not the age of a shell process. Fleet events invalidate snapshots. For a
-working runtime the daemon marker in logs/iapeer/turns.log supplies the start
-if retained. A terminal Codex marker stops a hot-pane watcher even without
-a final answer.
+code points. These directory reads do not authorize lock-screen previews.
+See [reply notification consent and captions](03-configuration.md#optional-reply-feed-for-a-separate-access-gateway).
+Settings retain the existing controls; a missing capability stays hidden.
 
 Optional avatars: current passport interfaces.telegram.bot_username → local
 state/telegram-runtime/avatars/<normalized username>.jpg under IAPEER_ROOT.
 Private file and directory, up to 256 KiB, refreshed by the producer within
 24 hours. Web has no Telegram credentials or external image URLs. Initials are
-the fallback. Limits use the latest recorded Codex rate-limit sample in the
-bounded transcript tail. The display uses Moscow time.
+the fallback.
+
+### Protected detail requests
+
+Read `GET /api/detail-mode` for the current revision. All three POSTs
+require same-origin JSON (`Content-Type: application/json`, at most 1024
+bytes), `X-Owner: 1` and that revision. A stale revision returns 409.
+The paired browser sends `X-Session-Family` to Gate; for peer requests
+Gate sets the upstream `X-Iapeer-Peer` after checking access. A trusted
+direct client supplies the matching peer header itself.
+
+- `/api/detail-mode`: `{enabled,revision}`. Changing mode rotates the revision.
+- `/api/current-tool`: `{peer,revision}`. The client accepts a label only
+  while the same summary row, tool, start and mode revision are current.
+- `/api/tool-detail`: `{peer,turnId,detailId,revision}`. The browser also
+  sends `X-Action-View: 1`; this is **not** a signature. Only the paired
+  gateway can add the optional upstream proof described below.
 
 Detailed requires explicit consent, affects all authorized sessions, and is
 revoked by switching back to Standard. Tool bodies are not in the list, replay
@@ -475,7 +566,7 @@ disclose another call. Discovery reads at most 1 MiB per header; native lookup
 has a 160 MiB journal budget and a 2.4 s cooperative deadline. Use a paired
 gateway with the correct HTML digest and explicit route support.
 
-Codex Patch: enable Detailed before the edit, expand the turn and select
+Codex Patch: enable Detailed before the edit, expand the work block and select
 the change action. Only an exact FileChange commitment can disclose a diff; the file
 itself is never read. The entire batch is checked before truncation.
 Unbound entries retain names only. Applied requires completed FileChange;
@@ -501,8 +592,8 @@ response and recheck access before delivery. Request proof is dot-separated
 v1, Unix seconds, random 16-byte hex nonce and HMAC-SHA256 hex over those first
 three components and SHA256 hex of the exact body, joined with LF. Window ±15 s,
 one use per process. Response proof is v1, nonce and HMAC over response-v1,
-nonce, X-Owner-Recipient (empty unless an outgoing IAP receipt), and body hash,
-joined with LF. Require an allowed recipient for IAP. Never forward internal
+nonce, X-Owner-Recipient (the other party for IAP, otherwise empty), and body hash,
+joined with LF. Require both parties to be allowed for IAP. Never forward internal
 proof headers. An invalid proof is not downgraded to unsigned access.
 
 This route returns recorded tool arguments and results **including sensitive
@@ -520,7 +611,17 @@ after 30 minutes idle; mode loss, suspension, leaving the chat or losing access
 clears the transient bodies earlier. Disable Detailed and the gateway option
 before removing the key or rolling back the paired client.
 
-For an open Detailed turn, the paired gateway may pass a separate opaque
+### Peer-to-peer IAP cards
+
+The initial cause, later inbound messages and outgoing receipts each get
+their own disclosure. Opening a work block shows peer message headers, not
+their bodies. No private body is requested for a closed peer card. Opening
+one shows its available text or requests that message alone. A separate
+receipt control can fetch the outgoing action details. Owner correspondence
+remains outside the work fold; the rules for its visible message slots
+are unchanged.
+
+In Detailed mode the paired gateway may pass a separate opaque
 `messageId` on the incoming cause, later incoming messages and outgoing
 IAP receipts. These handles are not authorization. The client uses them as
 `detailId` on the same signed endpoint, with the same access checks on both
@@ -529,26 +630,53 @@ peers. For incoming messages X-Owner-Recipient identifies the other party
 envelope, attachment paths, other arguments or receipt. A complete retained
 ledger body is authoritative even on older turns. A discarded or truncated
 outbound body requires a committed receipt; otherwise the response explains
-unavailability. Previews remain filtered. A collapsed turn never prefetches
-these bodies. The client prioritizes the clicked message and visible rows,
-loads at most two messages concurrently, and clears on collapse or lease
-loss. Returning to an open chat requires fresh authorized reads.
+unavailability. Previews remain filtered. The client prioritizes the
+clicked message and visible slots, with at most two concurrent message
+and caption reads combined. Closing a card or its block cancels its
+requests and discards private text and receipt details. A late response
+cannot repopulate a closed or replaced card. Lease loss clears all private
+bodies. Returning to an open chat requires fresh authorized reads.
 
 ### Live runtime limits
 
-Windows are the last measurement of the current supervised session, not a
-query to a provider or proof of the current billing account. The server
-checks Fleet live status, supervisor PID and start token, a unique child,
-working directory and sample time since process start. Codex requires one
-open root rollout under `CODEX_HOME/sessions` (default `~/.codex/sessions`) via
-macOS lsof, matching session metadata and a Codex token-count event.
-Claude requires `CLAUDE_CONFIG_DIR/sessions/<pid>.json` (default `~/.claude`)
-and the matching optional statusline-injector `state-<session_id>.json`
-under `STATUSLINE_STATE_DIR` (default `~/.claude/statusline-injector`).
-Configure roots in the web service environment when overriding defaults.
-No global state file, newest-file heuristic, session launch or provider
-credential is used. Missing evidence gives no values; the client shows
-only live agents, including a no-data row for unsupported runtimes.
+`/api/runtime-limits` reports observations, not launch configuration,
+provider queries or proof of a billing account. The `codex` and `claude`
+arrays contain `{minutes,remaining,resetAt}`: 300 or 10080 minutes,
+percent left and reset time in epoch seconds. The optional `models` map
+uses runtime IDs as keys, e.g. `{"codex":{"model":"gpt-6.3-astra","effort":"ultra"}}`.
+Either field may be absent. Model IDs must match
+`[A-Za-z0-9][A-Za-z0-9._-]{0,63}` and pass additional checks for paths,
+identifiers and credentials. Effort is one of `none`, `minimal`, `low`,
+`medium`, `high`, `xhigh`, `ultra`, `max`.
+
+Web checks the peer profile, working directory and Fleet live status.
+Codex and Claude also require a supervisor PID and start token, a unique
+child and evidence from this launch. Configure non-default roots in the
+Web service environment.
+
+- **Codex:** macOS `lsof` must identify one open root rollout under
+  `CODEX_HOME/sessions` (default `~/.codex/sessions`). The latest Codex
+  token-count sample in the last 512 KiB supplies quota. Model and
+  effort come from the root `turn_context`, not child activity. The first
+  read scans up to 32 MiB of complete records (2 MiB per line); subsequent
+  reads reuse a checked cursor and parse appends. A new task clears the
+  previous context until another is observed.
+- **Claude:** `CLAUDE_CONFIG_DIR/sessions/<pid>.json` (default root
+  `~/.claude`) selects the matching statusline-injector
+  `state-<session_id>.json` under `STATUSLINE_STATE_DIR` (default
+  `~/.claude/statusline-injector`). Read `rate_limits`, `model.id` and
+  `effort.level` independently. No global state file is used.
+- **OpenCode:** Fleet's `provider/model` must agree with the plugin's
+  `private_dir/state.json`, including peer identity, cwd, a session and
+  launch ID and a running or idle state. Only the model part of the last
+  assistant observation in that session is returned. No effort or quota
+  is inferred.
+
+Each live agent keeps its runtime marker in the same header. A model
+such as **GPT-6.3 Astra · Ultra** appears above the windows. A missing
+model does not hide valid windows, or vice versa. Reset times use Moscow
+time. The selected peer refreshes every minute while visible, not on each
+render. A peer or live runtime change invalidates earlier requests.
 
 ### MCP card headings
 
@@ -582,8 +710,10 @@ actionKinds from parsed command/change types, and webAction from the native
 action (search, openPage, findInPage, other). Only the opt-in gateway may
 forward webTitleId. This separate handle uses the signed detail POST and
 returns only the compact query/hostname/pattern or explicit Computer Use title
-as input. Web captions use at most three lines. Exact URLs and full search text remain in the expanded action. The client loads these on open Detailed turns, clears them like
-IAP bodies, and never treats them as HTML or links. Full action fields still
+as input. Web captions use at most three lines. Exact URLs and full search
+text remain in the expanded action. The client loads titles only for
+expanded work blocks and groups in Detailed mode, clears them like IAP
+bodies, and never treats them as HTML or links. Full action fields still
 require a separate disclosure. Unknown fields outside the recognized action
 schema are not automatically exposed. Arbitrary newly invented protocols
 cannot be classified on type strings alone.

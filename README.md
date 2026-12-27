@@ -13,22 +13,30 @@ browser one more runtime of the owner's single identity:
   envelope and is pushed live into the open browser page (SSE). Both directions carry
   attachments: uploads (button / drag&drop / paste) travel as `iapeer send
   --attachment`; downloads use allowlisted endpoints. History is durable (JSONL,
-  survives restarts). For visible messages in either direction, a verified owner-file handle
-  can also return a PNG preview (`?preview=1`), never an original as fallback.
+  survives restarts). With `mediaThumb` support, visible album tiles request small
+  images (`?thumb=1`, up to 640 px for photos and 512 px for video posters).
+  Tap a photo for a larger preview. On the owner-file route both PNG sizes use
+  the same verified handle in either direction; a failed preview never returns
+  the original.
   On macOS this uses local ImageIO via a fixed, non-interactive osascript program
   with bytes on stdin. Single-frame JPEG/PNG only, up to 16 MiB and 32 MP input;
-  preview edge up to 2048 px with a shared 5 MP target per message. Video posters
+  larger preview (`?preview=1`) up to 2048 px with a shared 5 MP target per message. Video posters
   (MP4, MOV, M4V, WebM up to 50 MiB) use a local FFmpeg 8+ process to extract one
   oriented frame up to 640 px from a verified, anonymous snapshot. Missing
-  decoders and unsupported media retain file downloads. Open an album tile
-  to view a photo or fetch and play that video, or save its original.
+  decoders and unsupported media retain file downloads. Tap a video to
+  fetch and play it, or save its original separately.
 - **Slash commands.** `/new` `/compact` `/stop` (+ `/wake`, `/refresh`) go to the
   daemon's Fleet control endpoint — never as chat text; `/activity on|off|status` is a
   console-level per-peer toggle; the peer's own `/alias_*` expansions work exactly as
   in Telegram. The composer autocompletes all of them.
-- **Fleet panel.** Peer list with live statuses, fed by a loopback pass-through proxy
-  of the daemon's Fleet API (`/fleet/v1/snapshot` + `/fleet/v1/events`). The browser
-  never talks to the daemon; the daemon stays loopback-only.
+- **Fleet panel.** The browser gets Fleet status and events through Web, never
+  directly from the daemon. The activity summary puts working peers first,
+  with runtime, elapsed turn time and current tool when known. An awake process
+  alone is not a working peer.
+- **Live runtimes.** The chat header shows the observed model and effort above
+  the remaining 5-hour and 7-day allowances and reset times (Moscow time).
+  These are independent readings, not launch settings or provider queries.
+  OpenCode reports the last assistant model only.
 
 ## Security model
 
@@ -36,8 +44,10 @@ browser one more runtime of the owner's single identity:
 - External access is the operator's business: a tunnel (e.g. Cloudflare Tunnel) with
   its own auth gate (e.g. Cloudflare Access) terminating on this host and forwarding
   to the loopback port. Nothing in this package is ever exposed directly.
-- Every local request is treated as the owner (same trust class as the daemon's own
-  tokenless loopback surface). The perimeter auth lives at the tunnel edge.
+- Treat local access as owner access. The perimeter auth lives at the tunnel
+  edge. Individual file grants and detail requests still have their own checks.
+  Only a paired, explicitly enabled owner gateway can request signed action
+  details, which can include sensitive arguments and results.
 - The optional daemon bearer (`IAPEER_BEARER_TOKEN`) is read from the environment.
   Web Push generates a local VAPID private key and stores subscriptions under the
   runtime's private state directory (0600 files); protect this state in backups.
@@ -76,10 +86,12 @@ web-runtime run [--port <n>]
 web-runtime doctor [--json]
 ```
 
-- **Activity stream.** While a peer works, the console tails its own transcript and
-  shows the turn live: every tool call with expandable FULL arguments and results,
-  thinking presence, context tokens, turn boundaries — richer than the Telegram
-  bridge. The panel shows what every busy peer is doing right now.
+- **Activity stream.** While a peer works, the console follows its native
+  transcript. Each run of work folds independently, in place. Messages,
+  public commentary, answers and pending permission requests stay visible.
+  Open a work block, then an individual peer-to-peer IAP card to read it.
+  Detailed mode can request additional fields for a specific action; opening
+  a block alone does not fetch every message or tool result.
 - **Voice.** Record in the browser (MediaRecorder) → voice-connect STT → the peer
   gets `🎤 [voice] <text>`; any reply can be spoken via voice-connect TTS (Ogg/Opus),
   and agent-sent `.ogg` attachments play inline.
