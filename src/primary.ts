@@ -1,7 +1,8 @@
 import {actionInput,actionResult,nativeFields,type ActionFields} from './actionFields.ts'
 import {fields,restricted} from './visibility.ts'
-import {codexRoot,codexSessions,sessionMeta} from './sessionHead.ts'
+import {codexRoot,codexSessions,dialogMeta,sessionMeta} from './sessionHead.ts'
 import {CodexScope} from './codexScope.ts'
+import {activeDialog,dialogEnd,dialogFile,readDialog,sameDialog,type DialogInterval} from './dialogBinding.ts'
 // On-demand replay only. No client-supplied locator, no network, no raw row
 // leaves this module. Match immutable row commitments, not "latest session".
 import {constants} from 'node:fs'
@@ -64,10 +65,10 @@ export async function primary(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked
 
 // Bounded snapshot: never read past the original file length, even while the
 // agent appends. Keep at most one partial line across chunks; yield between reads.
-async function* batches(fd:FileHandle,size:number,guard:()=>void){
+async function* batches(fd:FileHandle,size:number,guard:()=>void,from=0){
  const buf=Buffer.allocUnsafe(128*1024),decoder=new TextDecoder('utf-8',{fatal:true})
  let partial=''
- for(let offset=0;offset<size;){
+ for(let offset=from;offset<size;){
    guard()
    const {bytesRead}=await fd.read(buf,0,Math.min(size-offset,buf.length),offset)
    if(!bytesRead)throw 'incomplete'
@@ -125,8 +126,15 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
   if(found.length!==1||!found[0].cwd)return unavailable('missing')
   const cwd=resolve(found[0].cwd),home=env.HOME||homedir()
   const oc=runtime==='opencode', codex=runtime==='codex'
+  const dialog=codex?readDialog(peer,cwd,env):undefined
+  if(dialog===null)return unavailable('missing')
   const matches=(r:any)=>r.cwd&&(codex?resolve(r.cwd)===cwd:claudeProjectDirName(resolve(r.cwd))===claudeProjectDirName(cwd))
-  if(!oc&&rows.filter(matches).length!==1)return unavailable('ambiguous')
+  const unique=oc||rows.filter(matches).length===1
+  if(!dialog&&!unique)return unavailable('ambiguous')
+  // A signed pre-upgrade (or embedded rollback) CLI commitment is still
+  // valid. Never use this exception to walk unbound vscode transcripts.
+  const prior=!!(dialog?.first&&step?.at&&step.at<dialog.first)
+  const embedded=dialog&&unique&&!!(step?.sourceHash||scan)&&!!(prior||dialog.legacyHost||scan)
   const files:string[]=[]
   const journal=oc?opencodeJournalPath(peer):null
   let budget=160*1024*1024,entries=0
@@ -143,7 +151,8 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
   if(oc){
     if(!journal)return unavailable('missing')
     for(let i=4;i>=0;i--)files.push(journal+(i?'.'+i:''))
-  }else if(codex)await walk(codexSessions(env),3)
+  }else if(dialog&&!embedded)files.push(...new Set(dialog.intervals.map(b=>b.path)))
+  else if(codex)await walk(codexSessions(env),3)
   else await walk(join(home,'.claude','projects',claudeProjectDirName(cwd)),0)
   const reducer=newOpencodeReducer()
   const calls:Call[]=[], byId=new Map<string,Call>()
@@ -152,16 +161,22 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
   const prefix=step?.sourceHash||previous
   const probe='sequence' in t&&!prefix&&codex?t.sequence.find(s=>s.input&&s.output&&!s.inputTruncated&&!s.outputTruncated&&!s.outbound):undefined
   const wanted=probe?anchor(probe):undefined
-  const sessions=new Set<string>()
+  const sessions=new Map<string,string>()
   let parsed=0
   if(scan&&!oc)files.sort().reverse()
-  for(const path of files){
+  const windows=files.flatMap<{path:string;range?:DialogInterval;limit?:number}>(path=>{
+    const ranges=dialog?.intervals.filter(b=>b.path===path)??[]
+    if(!ranges.length&&dialog?.managed.has(path))return [] // a lost pin is never a legacy grant
+    if(prior&&embedded&&ranges[0]?.from)return [{path,limit:ranges[0].from}]
+    return ranges.length?ranges.map(range=>({path,range})):[{path}]
+  })
+  for(const {path,range,limit} of windows){
     guard()
     if(scan&&!oc&&!scan.prefixes.has(sourcePrefix(path)))continue
     if(prefix&&!oc&&!prefix.startsWith(sourcePrefix(path)))continue
     const actual=await realpath(path).catch(()=>null)
     if(!actual){if(scan||oc&&path!==journal)continue;throw 'incomplete'}
-    if(actual!==path){if(scan)continue;throw 'incomplete'}
+    if(actual!==path&&!range){if(scan)continue;throw 'incomplete'}
     const fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
     try{
       const st=await fd.stat()
@@ -169,28 +184,35 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
       let sid=basename(path,'.jsonl')
       if(codex){
         const meta=await sessionMeta(fd,st.size)
-        if(meta.type!=='session_meta'||meta.payload?.cwd!==cwd||!codexRoot(meta.payload))continue
+        if(range){
+          if(!dialogFile(range,st)||meta.type!=='session_meta'||!dialogMeta(meta.payload)||
+             meta.payload.id!==range.threadId||await realpath(meta.payload.cwd)!==await realpath(cwd))throw 'incomplete'
+          if(range.to===undefined&&!sameDialog(range,await activeDialog(peer,cwd,env)))continue
+        }else if(meta.type!=='session_meta'||meta.payload?.cwd!==cwd||!codexRoot(meta.payload))continue
         sid=meta.payload.id??meta.payload.session_id
         if(typeof sid!=='string'||!sid||!path.endsWith(sid+'.jsonl'))throw 'incomplete'
-        if(sessions.has(sid))return unavailable('ambiguous')
-        sessions.add(sid)
+        if(sessions.has(sid)&&sessions.get(sid)!==path)return unavailable('ambiguous')
+        sessions.set(sid,path)
       }
-      const stamp=[st.dev,st.ino,st.size,st.ctimeMs,st.mtimeMs].join(':')
+      const stamp=[st.dev,st.ino,st.size,st.ctimeMs,st.mtimeMs,limit].join(':')
       const titles:NameIndex=new Map()
       const timeline=new Timeline(titles)
-      const cached=scan&&!oc?headings.get(path):undefined
+      const cached=scan&&!oc&&!range?headings.get(path):undefined
       if(cached?.stamp===stamp&&scan){
         for(const [hash,v] of cached.names)names.set(hash,v)
         continue
       }
-      const index=journals.get(path)
+      const index=range?undefined:journals.get(path)
       if(wanted&&index?.stamp===stamp&&!index.anchors.has(wanted))continue
       const first=calls.length
-      budget-=st.size;guard()
+      const until=dialogEnd(range,limit??st.size),from=range?.from??0
+      budget-=until-from;guard()
+      // Do not pair calls and results across an unobserved interval.
+      if(range)byId.clear()
       let turn:string|undefined
-      const scope=codex?new CodexScope(sid):undefined
+      const scope=codex?new CodexScope(sid,range):undefined
       const parse=nativeParser(runtime,undefined,undefined,sid,scope)
-      for await(const lines of batches(fd,st.size,guard))for(const line of lines){
+      for await(const lines of batches(fd,until,guard,from))for(const line of lines){
         if(!line)continue
         if(++parsed%200===0){await new Promise<void>(r=>setImmediate(r));guard()}
         if(line.length>16*1024*1024)throw 'limit'
@@ -270,7 +292,7 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
             // commitment AND the entire visible receipt, never time alone.
             const prior=calls.at(-2)
             const match=step.sourceHash?step.sourceHash===e.sourceHash:
-              previous&&prior?.step.sourceHash===previous&&JSON.parse(prior.key)[0]===sid&&
+              previous&&(!range||calls.length-first>1)&&prior?.step.sourceHash===previous&&JSON.parse(prior.key)[0]===sid&&
               e.outbound&&e.at===step.at&&e.input===step.input&&e.label===step.label&&e.outcome===step.outcome
             if(match){
               const item=native||patch||mcp||other
@@ -302,12 +324,12 @@ async function replay(env:NodeJS.ProcessEnv,peer:string,t:Target|HeadingScan,blo
       if(end.nlink!==1||end.size<st.size || end.size===st.size&&end.mtimeMs!==st.mtimeMs)throw 'incomplete'
       if(scan){
         for(const [hash,v] of titles)names.set(hash,v)
-        if(!oc&&end.size===st.size&&end.ctimeMs===st.ctimeMs&&titles.size<=4096){
+        if(!oc&&!range&&end.size===st.size&&end.ctimeMs===st.ctimeMs&&titles.size<=4096){
           if(headings.size>=32)headings.delete(headings.keys().next().value!)
           headings.set(path,{stamp,names:titles})
         }
       }
-      if(wanted&&end.size===st.size&&end.ctimeMs===st.ctimeMs){
+      if(wanted&&!range&&end.size===st.size&&end.ctimeMs===st.ctimeMs){
         if(journals.size>=64)journals.delete(journals.keys().next().value!)
         journals.set(path,{stamp,anchors:new Set(calls.slice(first).map(c=>anchor(c.step)))})
       }

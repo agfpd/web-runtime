@@ -30,7 +30,7 @@ function mock(){
     const {peer,message}=JSON.parse(opts.body)
     const chatId=new Headers(opts.headers).get('X-Chat-ID')
     const row={id:posts.length+10,peer,text:message,dir:'out',ts:new Date().toISOString(),...(chatId?{chatId}:{})}
-    return new Promise((resolve,reject)=>posts.push({row,lose:()=>reject(new TypeError('Load failed')),answer:()=>resolve(ok({ok:true,message:row})),deny:()=>resolve(ok({ok:false,status:'rejected',peer,chatId,error:'Not submitted'}))}))
+    return new Promise((resolve,reject)=>posts.push({row,lose:()=>reject(new TypeError('Load failed')),answer:()=>resolve(ok({ok:true,message:row})),deny:(error='Not submitted')=>resolve(ok({ok:false,status:'rejected',peer,chatId,error}))}))
    }
    default: unexpected.push(path);return ok({})
   }
@@ -105,6 +105,16 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
   await input.fill('do not overwrite')
   await p.evaluate(()=>posts[0].lose())
   assert.equal(await input.inputValue(),'do not overwrite')
+  await send(' \tFirst\n')
+  await p.evaluate(()=>posts.at(-1).deny('subagent-view'))
+  await p.waitForFunction(()=>document.querySelector('#sendError').innerText.includes('iapeer attach blue codex'))
+  assert.equal(await input.inputValue(),' \tFirst\n')
+  await send('later')
+  await input.fill('new draft')
+  await p.evaluate(()=>posts.at(-1).deny('subagent-view'))
+  await p.waitForFunction(()=>document.querySelector('#sendError').innerText.includes('iapeer attach blue codex'))
+  assert.equal(await input.inputValue(),'new draft')
+  assert.equal(await p.evaluate(()=>posts.length),3)
   await send('interrupted')
   await p.reload();await peer('blue')
   assert.match(await pend.innerText(),/interrupted/)

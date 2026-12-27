@@ -102,6 +102,7 @@ async function verifyChannel(stage:string) {
   const stub=join(tmp,'fake-iap-'+stage)
   writeFileSync(stub,`#!/bin/sh
 set -eu
+if [ "$*" = 'submission --protocol --binary-only --dialog' ]; then echo '{"version":2,"ready":false}'; exit 0; fi
 [ "$1:$2:$3" = send:echo:--message-file ] || exit 1
 [ "$PEER_PERSONALITY:$PEER_IDENTITY:$PEER_RUNTIME" = proof-owner:web-proof-owner:web ] || exit 2
 /bin/cat "$4" > "$CAPTURE"

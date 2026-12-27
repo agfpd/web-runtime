@@ -112,6 +112,7 @@ export async function runIapSendCommand(args: {
   cwd: string
   env: NodeJS.ProcessEnv
   targetPersonality: string
+  runtime?: 'claude'|'opencode'
   message: string
   topic?: string
   attachments?: string[]
@@ -121,7 +122,7 @@ export async function runIapSendCommand(args: {
   const tmp = join(tmpdir(), `${BIN_NAME}-${process.pid}-${Date.now()}-${randomUUID()}.txt`)
   writeFileSync(tmp, args.message || '(message)', { mode: 0o600 })
   try {
-    const argv = ['send', args.targetPersonality, '--message-file', tmp]
+    const argv = ['send', args.targetPersonality, ...(args.runtime?['--runtime',args.runtime]:[]), '--message-file', tmp]
     if (args.topic) argv.push('--topic', args.topic)
     for (const attachment of args.attachments ?? []) argv.push('--attachment', attachment)
     return await new Promise<IapSendResult>(resolve => {
@@ -164,6 +165,10 @@ export async function runIapSendCommand(args: {
           return
         }
         if (status === 0) {
+          if (/^(?:(?:pending|unconfirmed) acceptance |pending for |queued for )/m.test(stdout)) {
+            finish({ ok:false, detail:'delivery not confirmed', stdout, stderr })
+            return
+          }
           const deliveredRuntime = parseDeliveredRuntime(stdout)
           finish({ ok: true, stdout, stderr, ...(deliveredRuntime ? { deliveredRuntime } : {}) })
           return

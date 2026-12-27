@@ -256,6 +256,7 @@ export async function topicFor(tag: string): Promise<string> {
 
 export type PushSendResult =
   | { ok: true; status: number }
+  | { ok: false; skipped: true }
   /** Подписка мертва (410, у Apple также 404) — вычистить из стора. */
   | { ok: false; gone: true; status: number; detail: string }
   | { ok: false; gone: false; status: number; detail: string; retryAfterSec?: number }
@@ -267,6 +268,8 @@ export interface PushMessage {
   url?: string
   /** Коалесцирование: новый пуш с тем же tag вытесняет старый баннер. */
   tag?: string
+  /** Opaque single-use locator for a direct Web reply. */
+  route?: string
 }
 
 export async function sendPush(
@@ -274,6 +277,7 @@ export async function sendPush(
   message: PushMessage,
   keys: VapidKeys,
   fetchImpl: typeof fetch = fetch,
+  allowed?: () => boolean,
 ): Promise<PushSendResult> {
   let encrypted: EncryptedPush
   try {
@@ -290,6 +294,8 @@ export async function sendPush(
     Authorization: await vapidAuthHeader(keys, sub.endpoint),
   }
   if (message.tag) headers.Topic = await topicFor(message.tag)
+  // Visibility or consent may change while encrypting and signing.
+  if (allowed && !allowed()) return { ok: false, skipped: true }
   try {
     const res = await fetchImpl(sub.endpoint, {
       method: 'POST',

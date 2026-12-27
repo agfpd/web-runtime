@@ -53,6 +53,8 @@ import { PushDispatcher, SubscriptionStore, subscriptionsFilePath } from './push
 import { fleetGetJson } from './fleet.ts'
 import { noteFleetSnapshot } from './opencode.ts'
 import { MessageHub, startConsoleServer, type SendVerdict } from './server.ts'
+import { DialogBridge } from './dialogBridge.ts'
+import { DialogCli } from './dialogCli.ts'
 import { readRouterInfo, resolveFleetEndpoint, routerJsonPath } from './fleet.ts'
 import { readManifest } from './manifest.ts'
 
@@ -333,14 +335,11 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     profilePort: webInterface(owner).port,
   })
   const iapBin = process.env.WEB_RUNTIME_IAP_BIN ?? process.env.IAP_BIN ?? 'iapeer'
-  const hub = new MessageHub()
-
-  // Durable history: load the persisted tail, continue ids after it, and persist
-  // every recorded message (the subscriber runs synchronously inside record()).
+  // Durable history is shared by old envelopes and native dialog.
   const store = new HistoryStore(historyFilePath(process.env))
+  const hub = new MessageHub(undefined,store)
   const loaded = store.load()
   hub.adopt(store.lastId, store.query({ limit: 500 }))
-  hub.subscribe(m => store.append(m))
   logEvt('history.loaded', { file: historyFilePath(process.env), messages: loaded, lastId: store.lastId })
 
   const send = async (
@@ -348,19 +347,20 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     message: string,
     topic?: string,
     attachments?: string[],
-  ): Promise<SendVerdict> => {
+    runtime?: 'claude'|'opencode',
+  ): Promise<SendVerdict & {runtime?:string}> => {
     const result = await runIapSendCommand({
       bin: iapBin,
       cwd: process.cwd(),
       env: iapEnv(owner.personality),
       targetPersonality: target,
+      runtime,
       message: frameConsoleInbound(message, owner.personality),
       ...(topic ? { topic } : {}),
       ...(attachments?.length ? { attachments } : {}),
     })
     if (result.ok) {
-      if (result.deliveredRuntime) activity.noteDelivery(target, result.deliveredRuntime)
-      return { ok: true }
+      return { ok: true, runtime:result.deliveredRuntime }
     }
     return { ok: false, rejected: result.notStarted, detail: iapDeliveryFailureVerdict(result) }
   }
@@ -393,12 +393,6 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     },
   })
 
-  // Своё сообщение записалось — переякорить стартовавший ход на него (гонка
-  // «turn-start раньше вердикта демона» перестаёт путать хронологию ленты).
-  hub.subscribe(m => {
-    if (m.dir === 'out') activity.noteOwnerMessage(m.peer, m.id)
-  })
-
   // Наблюдение включено ВСЕГДА, а не только пока открыт браузер. Иначе история
   // работы записывалась бы лишь когда владелец смотрит — а он хочет видеть ходы,
   // которые случились ДО того, как он открыл консоль. Цена невелика: скан —
@@ -415,8 +409,8 @@ async function runCommand(extraArgs: string[]): Promise<void> {
   logEvt('push.ready', { subscriptions: loadedSubs, vapid: vapidFileNote(process.env) })
 
   // Повод 1: ответ пира владельцу. Хаб у нас и так есть — просто ещё один подписчик.
-  hub.subscribe(m => {
-    void pushes.onInboundMessage(m).catch(() => {})
+  hub.subscribe((m,notify) => {
+    if(notify)void pushes.onInboundMessage(m).catch(() => {})
   })
 
   // Повод 2: заявка на подтверждение. Опрашиваем очередь брокера, а не держим своё
@@ -495,7 +489,18 @@ async function runCommand(extraArgs: string[]): Promise<void> {
     void pollNotices().catch(() => {})
   }, 5_000)
 
+  const dialog=new DialogBridge({
+    env:process.env,store,hub,log:logEvt,
+    peers:()=>listRegistryPeers(process.env).filter(p=>p!==owner.personality),
+    delivered:(peer,runtime,id)=>{
+      if(runtime)activity.noteDelivery(peer,runtime)
+      activity.noteOwnerMessage(peer,id)
+    },
+    cli:new DialogCli(iapBin,process.cwd(),iapEnv(owner.personality),
+      (m,runtime)=>send(m.peer,m.text,m.topic,m.attachments,runtime)),
+  })
   const server = startConsoleServer({
+    dialog,
     port,
     owner: owner.personality,
     send,
@@ -511,8 +516,10 @@ async function runCommand(extraArgs: string[]): Promise<void> {
   const stopGatePush = await startGatePush(process.env.WEB_RUNTIME_GATE_PUSH_SOCKET, hub)
     .catch(() => { logEvt('gate-push.disabled', { reason: 'socket unavailable' }) })
   if (stopGatePush) logEvt('gate-push.ready', {})
+  dialog.start()
 
   const cleanup = () => {
+    try { dialog.stop() } catch {}
     try { stopGatePush?.() } catch {}
     try {
       clearInterval(approvalTimer)

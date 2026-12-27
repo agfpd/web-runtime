@@ -5,6 +5,7 @@ import {restricted} from './visibility.ts'
 import {turnStarts} from './panel.ts'
 import {codexSessions,sessionCwd,sessionHead} from './sessionHead.ts'
 import {CodexScope} from './codexScope.ts'
+import {dialogEnd,dialogFile,dialogSource,readDialog,sameDialog,webInput,type DialogInterval} from './dialogBinding.ts'
 import {candidate,CodexAnswer,type Confirmation} from './answer.ts'
 import {helperFallback,HelperSummaries} from './codexHelpers.ts'
 import {supervisedRoot} from './supervised.ts'
@@ -33,7 +34,7 @@ import {supervisedRoot} from './supervised.ts'
 //     silently parsed as Claude (a wrong parser would mint someone else's history).
 //   • live runtime: `iapeer live-runtime <p>` verb (TTL-cached), pane-mtime fallback.
 
-import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'fs'
 import { createHash } from 'node:crypto'
 import { homedir } from 'os'
 import { basename, join } from 'path'
@@ -521,6 +522,8 @@ export function claudeTranscriptPath(cwd: string, env: NodeJS.ProcessEnv = proce
 }
 
 export function codexTranscriptPath(cwd: string, env: NodeJS.ProcessEnv = process.env, peer?:string): string | null {
+  const dialog=peer?dialogSource(peer,cwd,env):undefined
+  if(dialog!==undefined)return dialog?.path??null
   const root = codexSessions(env)
   const want = cwd.replace(/\/+$/, '').toLowerCase()
   const cutoff = Date.now() - CODEX_SESSION_WINDOW_MS
@@ -556,7 +559,12 @@ export function codexTranscriptPath(cwd: string, env: NodeJS.ProcessEnv = proces
       }
     } catch {}
   }
-  return peer&&matches.length>1?supervisedRoot(peer,matches,env):matches[0]??null
+  if(peer){
+    const managed=readDialog(peer,cwd,env,true)
+    if(managed!==undefined&&!managed?.legacyHost)return null
+    if(managed||matches.length>1)return supervisedRoot(peer,matches,env,!!managed)
+  }
+  return matches[0]??null
 }
 
 /** Transcript of a cwd-addressed runtime. Explicit dispatch: an unknown runtime has
@@ -688,6 +696,8 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
   if (runtime !== 'codex' && runtime !== 'claude') return null
   const completed = new Set<string>()
   const messages = new Set<string>()
+  const inputs = new Set<string>()
+  let knownStart=false
   const answer = new CodexAnswer()
   const direct = new Set<string>()
   const failed = new Set<string>()
@@ -702,10 +712,34 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
       trace.bind(scope.session)
       if(scope.started){
         completed.clear(); direct.clear(); failed.clear(); requests.clear()
+        inputs.clear();knownStart=true
         helpers?.reset()
         messages.clear(); answer.reset(turn)
       }
       const key = p?.turn_id ?? turn
+      if(scope.dialog&&o.type==='event_msg'){
+        // Native speech is ingested as ConsoleMessage. Do not render either
+        // its public item or any of the compatibility mirrors here.
+        if(p.type==='agent_message'||p.type==='user_message'||
+           p.type==='item_completed'&&p.item?.type==='AgentMessage')return []
+        if(p.type==='item_completed'&&p.item?.type==='UserMessage'){
+          const id=p.item.id
+          if(!turn||p.turn_id!==turn||p.thread_id!==scope.session||typeof id!=='string'||!id||inputs.has(id))return []
+          const boundary=knownStart&&!inputs.size
+          inputs.add(id)
+          // Classify BEFORE assessment and envelope parsing, including on
+          // replay. A later real IAP is a separate step, not a new cause.
+          const origin=webInput(scope.dialog,p)
+          if(origin){
+            if(origin==='web')trace.input('',at,key)
+            return []
+          }
+          const text=codexEventMessage(o,'UserMessage')
+          if(text)trace.input(text,at,key)
+          const inbound=inboundFromNativeInput(text)
+          return inbound&&!trace.suppress(key)?stampTime([{kind:'inbound-step',boundary,...inbound}],at):[]
+        }
+      }
       const text = codexEventMessage(o, 'UserMessage')
       if (text) trace.input(text, at, key)
       if (trace.suppress(key)) {
@@ -758,7 +792,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
         messages.add(p.item.id)
       }
       const events = codexRichEvents(o, hiddenCalls)
-      const correction=answer.observe(o,turn,at,events[0]?.kind==='text'?events[0]:undefined)
+      const correction=scope.dialog?undefined:answer.observe(o,turn,at,events[0]?.kind==='text'?events[0]:undefined)
       if(helpers&&scope.terminal)return [...helpers.finish(),...(correction?[correction]:events)]
       if(correction)return [correction]
       if (events[0]?.kind === 'tool-result' && failed.delete(p.call_id)) events[0].isError = true
@@ -914,12 +948,24 @@ export function locationStarts(loc:PeerLocation,count:number,env:NodeJS.ProcessE
       if (journal) starts.push(...opencodeSessionStarts(journal).slice(0, count))
       continue
     }
+    const dialog=rt==='codex'?readDialog(loc.personality,loc.cwd,env):undefined
+    if(dialog===null)continue
+    if(dialog){
+      const seen=new Set<string>()
+      for(const b of dialog.intervals){
+        if(seen.has(b.threadId))continue
+        seen.add(b.threadId)
+        // The first HTTP submit can precede creation of session_meta.
+        try{starts.push(Math.min(b.startedAt,sessionHead(b.path,b.fileKey)?.started||b.startedAt))}catch{}
+      }
+    }
     const files = rt === 'codex' ? (index?index.get(normalizeCwd(loc.cwd))??[]:codexTranscripts(loc.cwd, env)) : rt === 'claude' ? claudeTranscripts(loc.cwd, env) : []
-    for (const f of files.slice(0, count)) {
+    for (const f of dialog?files:files.slice(0, count)) {
+      if(dialog?.managed.has(f))continue
       // The meta line alone can be larger than the generic timestamp probe.
       try{
         const at = rt==='codex'?sessionHead(f)?.started||transcriptStartedAt(f):transcriptStartedAt(f)
-        if (at > 0) starts.push(at)
+        if (at > 0&&(!dialog||dialog.legacyHost||dialog.first&&at<dialog.first)) starts.push(at)
       }catch{/* A journal may have rotated since the index scan. */}
     }
   }
@@ -1019,6 +1065,7 @@ export interface RichReader {
   trace: AssessmentTrace
   terminal?: () => boolean
   codex?:CodexScope
+  seeded?:()=>boolean
   /** Native clocks only. Neither poll time nor pane heat extends a claim. */
   work?:{start?:number;at?:number}
   position?:()=>number
@@ -1051,21 +1098,25 @@ function isTurnBoundary(obj: unknown, runtime: string): boolean {
  *  Общий примитив для добора шагов и для поиска конверта-причины: оба смотрят один и
  *  тот же хвост текущего хода. Обрезанная границей окна первая строка отбрасывается;
  *  недописанная прямо сейчас последняя строка молча пропускается. */
-export function readTailObjects(path: string, maxBytes: number, end?: number): unknown[] {
+export function readTailObjects(path: string, maxBytes: number, end?: number,dialog?:DialogInterval,complete?:(offset:number)=>void): unknown[] {
   let text: string
   try {
-    const size = end ?? statSync(path).size
-    const from = Math.max(0, size - maxBytes)
+    if(dialog&&dialog.path!==path)return []
+    const size = dialogEnd(dialog,end ?? statSync(path).size)
+    const from = Math.max(dialog?.from??0, size - maxBytes)
     const len = size - from
     const buf = Buffer.allocUnsafe(len)
-    const fd = openSync(path, 'r')
+    const fd = openSync(path, constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
     try {
+      if(dialog&&!dialogFile(dialog,fstatSync(fd)))return []
       const read = readSync(fd, buf, 0, len, from)
-      text = buf.toString('utf8', 0, read)
+      const bytes=dialog?buf.subarray(0,read).lastIndexOf(10)+1:read
+      if(dialog&&(bytes||from===dialog.from))complete?.(from+bytes)
+      text = buf.toString('utf8', 0, bytes)
     } finally {
       closeSync(fd)
     }
-    if (from > 0) {
+    if (from > (dialog?.from??0)) {
       const nl = text.indexOf('\n')
       text = nl >= 0 ? text.slice(nl + 1) : '' // первая строка обрезана окном — пропускаем
     }
@@ -1123,21 +1174,21 @@ function isBoundaryEvent(e: RawEvent): boolean {
   return e.kind === 'boundary' || (e.kind === 'inbound-step' && e.boundary === true)
 }
 
-export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BACKFILL_BYTES, bind=false,end?:number): RawEvent[] {
+export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BACKFILL_BYTES, bind=false,end?:number,dialog?:DialogInterval): RawEvent[] {
   if (runtime === OPENCODE_RUNTIME) {
     const all = reduceOpencodeTail(path, maxBytes, bind)
     let bi = -1
     for (let i = all.length - 1; i >= 0; i--) if (isBoundaryEvent(all[i]!)) { bi = i; break }
     return all.slice(bi + 1)
   }
-  const scope=runtime==='codex'?CodexScope.file(path):undefined
+  const scope=runtime==='codex'?CodexScope.file(path,dialog):undefined
   const helpers=scope?new HelperSummaries(path,readTailObjects):undefined
   const parse = nativeParser(runtime, undefined, undefined, undefined,scope,helpers)
   if (!parse) return []
-  const parsed = readTailObjects(path, maxBytes,end)
+  const parsed = readTailObjects(path, maxBytes,end,dialog)
   let bi = -1
   if(scope){
-    const fence=new CodexScope(scope.session)
+    const fence=new CodexScope(scope.session,dialog)
     for(let i=0;i<parsed.length;i++)if(fence.accept(parsed[i])&&fence.started)bi=i
   }else bi=lastBoundaryIndex(parsed,runtime)
   const events: RawEvent[] = []
@@ -1287,19 +1338,20 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
   return inboundFromNativeInput(inboundCarrierText(parsed[bi], 'claude'))
 }
 
-export function createRichReader(path: string, runtime: string, startAtEof = true, bind?:()=>boolean, summaryOnly=false): RichReader | null {
+export function createRichReader(path: string, runtime: string, startAtEof = true, bind?:()=>boolean, summaryOnly=false,dialog?:DialogInterval,replayAfter?:number): RichReader | null {
   let offset = 0
   let ino = 0
   try {
     const st = statSync(path)
-    offset = startAtEof ? st.size : 0
+    if(dialog&&(dialog.path!==path||!dialogFile(dialog,st)))return null
+    offset = startAtEof ? dialogEnd(dialog,st.size) : dialog?.from??0
     ino = st.ino
   } catch {
     return null
   }
   const hiddenCalls = new Set<string>()
   let trace = new AssessmentTrace()
-  const scope=runtime==='codex'?CodexScope.file(path):undefined
+  const scope=runtime==='codex'?CodexScope.file(path,dialog):undefined
   const helpers=scope&&!summaryOnly?new HelperSummaries(path,readTailObjects):undefined
   const requests=new Set<string>()
   let parse = nativeParser(runtime, hiddenCalls, trace, undefined,scope,helpers,requests)
@@ -1320,6 +1372,12 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
       if(work.start&&scope.turn&&scope.session){
         const action=helpers?.actionAt
         if(action!==undefined&&action>=work.start&&action<=Date.now())work.at=Math.max(work.at??0,action)
+        if(dialog){
+          const p=(obj as any).payload,at=lineTime(obj)
+          if(p?.thread_id===scope.session&&p.turn_id===scope.turn&&(p.item?.phase==='commentary'||p.item?.phase==='final_answer')&&
+             at!==undefined&&at>=work.start&&at<=Date.now()&&
+             codexEventMessage(obj,'AgentMessage').trim())work.at=Math.max(work.at??0,at)
+        }
         for(const e of rows){
           if(e.at===undefined||e.at<work.start||e.at>Date.now()||helperFallback(e))continue
           if(e.kind==='tool-result'&&(!e.callId||!requests.has(e.callId)))continue
@@ -1330,9 +1388,20 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
       return rows
     }
   }
+  const seed:RawEvent[]=[]
   if (parse && startAtEof) {
     // Restore native ownership even when active/ was already unlinked.
-    for (const obj of readTailObjects(path, summaryOnly?SUMMARY_TAIL_BYTES:INBOUND_SCAN_BYTES, offset)) parse(obj)
+    for (const obj of readTailObjects(path, summaryOnly?SUMMARY_TAIL_BYTES:INBOUND_SCAN_BYTES, offset,dialog,n=>{offset=n})){
+      const events=parse(obj)
+      // A whole native task can finish while the supervisor is publishing
+      // the first fileKey or while ps is pending. Only seed complete starts
+      // observed since attach, never a sealed historical turn.
+      if(dialog&&replayAfter!==undefined){
+        const at=lineTime(obj)
+        if(scope?.started&&at!==undefined&&at>replayAfter&&at<=Date.now())seed.push({kind:'boundary',at})
+        if(seed.length)seed.push(...(bind?.()?bindSource(path,runtime,obj,events):events))
+      }
+    }
     if (!trace.session) {
       const stem = basename(path, '.jsonl')
       trace.bind(runtime === 'claude' ? stem : stem.match(/[a-f0-9-]{36}$/)?.[0])
@@ -1358,9 +1427,10 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
     if (size <= from) return { events, consumed: 0 }
     helpers?.begin()
     const buf = Buffer.allocUnsafe(size - from)
-    const fd = openSync(file, 'r')
+    const fd = openSync(file, constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
     let read: number
     try {
+      if(dialog&&!dialogFile(dialog,fstatSync(fd)))throw Error('dialog changed')
       read = readSync(fd, buf, 0, buf.length, from)
     } finally {
       closeSync(fd)
@@ -1394,13 +1464,17 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
     trace,
     ...(openWork ? { openWork } : {}),
     terminal:()=>!!scope?.terminal,
+    seeded:()=>seed.length>0,
     codex:scope,work,position:()=>offset,
     poll(active,withBoundaries): RawEvent[] {
       try {
         // Path-based (reopened every poll), so a rename never pins us to the old file.
         const st = statSync(path)
-        if(summaryOnly&&(st.ino!==ino||st.size<offset||st.size-offset>SUMMARY_TAIL_BYTES))throw Error('rollout changed')
-        const drained: RawEvent[] = []
+        if(dialog&&(!dialogFile(dialog,st)||dialogEnd(dialog,st.size)<offset))throw Error('dialog changed')
+        if(summaryOnly&&(st.ino!==ino||st.size<offset||dialogEnd(dialog,st.size)-offset>SUMMARY_TAIL_BYTES))throw Error('rollout changed')
+        const pending=seed.splice(0)
+        const drained: RawEvent[] = active&&!trace.id&&trace.quiet(active)
+          ?pending.filter(e=>e.kind==='inbound-step'||e.at!==undefined&&e.at<active.atMs):pending
         if (st.ino !== ino) {
           // Rotated (core docs/20: events.jsonl → events.jsonl.1 before the append that
           // would cross 8 MiB). Lines appended to the old file after our last poll now
@@ -1422,7 +1496,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
           offset = 0
           hiddenCalls.clear()
         }
-        const { events, consumed } = readLines(path, offset, st.size, active,withBoundaries)
+        const { events, consumed } = readLines(path, offset, dialogEnd(dialog,st.size), active,withBoundaries)
         offset += consumed
         return drained.length ? [...drained, ...events] : events
       } catch(error) {
@@ -1523,8 +1597,10 @@ export class ActivityEngine {
   private ownerPersonality: string
   private lastRecordedTurnEnd: (peer: string) => number
   private watchers = new Map<string, Watcher>()
+  private dialogMarks = new Map<string,string>()
   /** Endpoint the core actually delivered the console's last message to. */
   private delivered = new Map<string, { runtime: string; at: number }>()
+  private solo = new Map<string,{runtime:string;at:number}>()
   private summary = new Map<string, PeerActivitySummary>()
   private summarySubscribers = new Set<() => void>()
   private scanTimer: ReturnType<typeof setInterval> | null = null
@@ -1575,12 +1651,20 @@ export class ActivityEngine {
   private lastVisible = new Map<string, { ms: number; runtime: string }>()
   projectFleet(snapshot: { peers?: any[] }): void {
     if (!Array.isArray(snapshot?.peers)) return
+    this.solo.clear()
     const starts=turnStarts(this.env)
     const previous=this.board
     this.board=new Map()
     let profiles:ReturnType<typeof profileRows>|undefined
     for (const p of snapshot.peers) {
       if (typeof p?.personality !== 'string' || !Array.isArray(p.runtimes)) continue
+      const endpoints=p.runtimes.filter((r:any)=>OBSERVABLE_RUNTIMES.includes(r?.runtime))
+      const awake=endpoints.filter((r:any)=>r.status==='live')
+      if(awake.length===1&&endpoints.every((r:any)=>['live','stopped'].includes(r.status))){
+        const runtime=awake[0].runtime
+        this.solo.set(p.personality,{runtime,at:Date.now()})
+        if(this.delivered.get(p.personality)?.runtime!==runtime)this.delivered.delete(p.personality)
+      }
       const w = this.watchers.get(p.personality)
       for (const rt of p.runtimes) {
         if (!OBSERVABLE_RUNTIMES.includes(rt?.runtime)) continue
@@ -1637,9 +1721,13 @@ export class ActivityEngine {
    *  console last delivered to → the live one. undefined: peer unknown. */
   controlRuntime(peer: string): string | undefined {
     const w = this.watchers.get(peer)
-    if (w?.turnActive) return w.runtime
     const loc = w?.loc ?? locatePeer(peer, this.env)
     if (!loc) return undefined
+    // A late receipt or a draining watcher cannot reselect an endpoint
+    // which the latest panel snapshot shows has stopped.
+    const sole=this.solo.get(peer)
+    if(sole&&Date.now()-sole.at<LIVE_RUNTIME_TTL_MS&&loc.runtimes.includes(sole.runtime))return sole.runtime
+    if (w?.turnActive) return w.runtime
     const working = this.busyRuntime(loc, undefined, true)
     if (working) return working
     const d = this.delivered.get(peer)
@@ -1657,8 +1745,19 @@ export class ActivityEngine {
   private switchRuntime(watcher: Watcher, runtime: string): void {
     watcher.runtime = runtime
     const path = sourcePathFor(watcher.loc, runtime, this.env)
-    watcher.reader = path ? createRichReader(path, runtime, true, ()=>this.primaryEnabled) : null
+    watcher.reader = path ? this.readerFor(watcher.loc,runtime,path) : null
     this.log('activity.runtime', { peer: watcher.peer, runtime, source: path })
+  }
+
+  private readerFor(loc:PeerLocation,runtime:string,path:string){
+    const b=runtime==='codex'?dialogSource(loc.personality,loc.cwd,this.env):undefined
+    if(b===null||b&&path!==b.path)return null
+    return b?this.dialogReader(b):createRichReader(path,runtime,true,()=>this.primaryEnabled)
+  }
+
+  private dialogReader(b:DialogInterval){
+    const after=Math.max(this.lastRecordedTurnEnd(b.peer),Date.now()-TRANSCRIPT_LIVE_SLACK_MS)
+    return createRichReader(b.path,'codex',true,()=>this.primaryEnabled,false,b,after)
   }
 
   /** Read-only snapshot for an authorized disclosure. Never activate a watcher. */
@@ -1731,7 +1830,11 @@ export class ActivityEngine {
       else{
         // With a quiet pane there may be no history watcher. Keep only
         // an EOF cursor for this projection; never create a ledger turn.
-        if(long.reader===undefined||discover&&!long.reader?.codex?.inTask){
+        const b=dialogSource(peer,long.cwd,this.env)
+        if(b!==undefined||long.reader?.codex?.dialog){
+          if(b&&sameDialog(b,long.reader?.codex?.dialog))Object.assign(long.reader!.codex!.dialog!,b)
+          else long.reader=b?createRichReader(b.path,'codex',true,undefined,true,b):null
+        }else if(long.reader===undefined||discover&&!long.reader?.codex?.inTask){
           const path=codexTranscriptPath(long.cwd,this.env,peer)
           if(path!==long.reader?.path)long.reader=path?createRichReader(path,'codex',true,undefined,true):null
         }
@@ -1795,6 +1898,7 @@ export class ActivityEngine {
   stop(): void {
     for (const w of this.watchers.values()) clearInterval(w.timer)
     this.watchers.clear()
+    this.dialogMarks.clear()
     this.board?.clear()
     if (this.scanTimer) clearInterval(this.scanTimer)
     this.scanTimer = null
@@ -1802,19 +1906,19 @@ export class ActivityEngine {
 
   // ── internals ────────────────────────────────────────────────────────────────
 
-  private ensureWatcher(peer: string): Watcher | null {
+  private ensureWatcher(peer: string, selected?:string): Watcher | null {
     const existing = this.watchers.get(peer)
     if (existing) return existing
     if (!this.enabled(peer)) return null
     const loc = locatePeer(peer, this.env)
     if (!loc) return null
-    const runtime = this.busyRuntime(loc) ?? this.activeRuntime(loc)
+    const runtime = this.busyRuntime(loc) ?? selected ?? this.activeRuntime(loc)
     const path = sourcePathFor(loc, runtime, this.env)
     const watcher: Watcher = {
       peer,
       loc,
       runtime,
-      reader: path ? createRichReader(path, runtime, true, ()=>this.primaryEnabled) : null,
+      reader: path ? this.readerFor(loc,runtime,path) : null,
       timer: setInterval(() => this.tick(watcher), POLL_MS),
       turnActive: false,
       turnStartedAt: 0,
@@ -1923,7 +2027,8 @@ export class ActivityEngine {
   private catchUp(watcher: Watcher, path: string, end=watcher.reader?.codex?watcher.reader.position?.():undefined): void {
     if (this.quiet(watcher.peer, watcher.runtime, watcher.reader)) return
     const recordedUpTo = this.lastRecordedTurnEnd(watcher.peer)
-    for (const raw of backfillCurrentTurn(path, watcher.runtime, BACKFILL_BYTES, this.primaryEnabled,end)) {
+    const dialog=watcher.reader?.codex?.dialog
+    for (const raw of backfillCurrentTurn(path, watcher.runtime, dialog?INBOUND_SCAN_BYTES:BACKFILL_BYTES, this.primaryEnabled,end,dialog)) {
       if (raw.at !== undefined && recordedUpTo > 0 && raw.at <= recordedUpTo) continue
       this.ingest(watcher, raw)
     }
@@ -1956,6 +2061,7 @@ export class ActivityEngine {
       if (boundary && !watcher.inbound) watcher.ownerCause = true
       return 'drop'
     }
+    if(watcher.reader?.codex?.dialog)return boundary&&!watcher.inbound&&!watcher.ownerCause?'cause':'step'
     if (watcher.inbound && this.sameInbound(watcher.inbound, inb)) return 'drop'
     if (boundary && !watcher.inbound && !watcher.ownerCause) {
       if (watcher.causeFloor > 0 && at !== undefined && at >= watcher.causeFloor) return 'cause'
@@ -2007,7 +2113,7 @@ export class ActivityEngine {
    *  мёртвый файл прошлой сессии). Ход пересобирается с нуля по живому файлу:
    *  накопленное со стало-файла — не этот ход, а прошлый, ему в ходе не место. */
   private rebindMidTurn(watcher: Watcher, path: string): void {
-    watcher.reader = createRichReader(path, watcher.runtime, true, ()=>this.primaryEnabled)
+    watcher.reader = this.readerFor(watcher.loc,watcher.runtime,path)
     watcher.attachedMidTurn = false
     if (this.quiet(watcher.peer, watcher.runtime, watcher.reader)) return
     watcher.steps = 0
@@ -2035,6 +2141,7 @@ export class ActivityEngine {
    *  событие `inbound` (оно же уедет в replay-кольцо и в durable-ход). Идемпотентно и
    *  ограничено по попыткам: транскрипт может отстать от pane-busy на пару тиков. */
   private captureInbound(watcher: Watcher): void {
+    if(watcher.reader?.codex?.dialog)return // already classified in chronological item-id order
     if (watcher.inbound || watcher.ownerCause || watcher.inboundTries >= INBOUND_MAX_TRIES) return
     // Конверт читаем из файла, за которым СЛЕДИМ (ридер), и только если файл живой:
     // у мёртвого файла прошлой сессии на последней границе лежит ПРОШЛЫЙ конверт —
@@ -2102,6 +2209,7 @@ export class ActivityEngine {
     }
 
     let busy = runtimeBusy(watcher.peer, watcher.runtime, this.env, watcher.reader?.openWork)
+    if(watcher.reader?.codex?.dialog&&(watcher.reader.codex.inTask||watcher.reader.seeded?.()))busy=true
     // A declared runtime flip (e.g. claude → codex) surfaces as a fresher OTHER pane.
     if ((!busy || this.quiet(watcher.peer, watcher.runtime, watcher.reader)) && !watcher.turnActive) {
       const working = this.busyRuntime(watcher.loc, watcher.runtime)
@@ -2119,6 +2227,22 @@ export class ActivityEngine {
       const path = sourcePathFor(watcher.loc, watcher.runtime, this.env)
       if (path) watcher.reader = createRichReader(path, watcher.runtime, true, ()=>this.primaryEnabled)
     }
+    // /resume can switch epochs on the very same pathname and inode.
+    // Refresh the supervisor's byte grant before every poll, even mid-task.
+    const dialog=watcher.runtime==='codex'?dialogSource(watcher.peer,watcher.loc.cwd,this.env):undefined
+    const prior=watcher.reader?.codex?.dialog
+    if(dialog!==undefined||prior){
+      if(prior&&dialog&&sameDialog(prior,dialog))Object.assign(prior,dialog)
+      else{
+        if(watcher.turnActive)this.finish(watcher)
+        watcher.reader=dialog?this.dialogReader(dialog):null
+        watcher.attachedMidTurn=!!watcher.reader
+      }
+      if(!dialog||!watcher.reader)return
+      this.dialogMarks.set(watcher.peer,dialog.epoch+':'+dialog.observedTo)
+      busy=!!watcher.reader.codex?.inTask
+      if(!watcher.turnActive)watcher.attachedMidTurn=busy&&!watcher.reader.seeded?.()
+    }
 
     // Materialize the task open at EOF BEFORE polling. Its terminal and
     // the next task may both have arrived since subscribe. Catch-up and
@@ -2133,11 +2257,11 @@ export class ActivityEngine {
 
     // A sleeping watcher may have no reader or still point at an earlier
     // session. Bind before deciding whether pane heat is a visible turn.
-    if (!watcher.turnActive && busy && (watcher.runtime==='codex'||!watcher.reader || watcher.reader.trace.id)) {
+    if (!dialog&&!watcher.turnActive && busy && (watcher.runtime==='codex'||!watcher.reader || watcher.reader.trace.id)) {
       const path = sourcePathFor(watcher.loc, watcher.runtime, this.env)
       if(!path&&watcher.runtime==='codex')return // no root yet or pending descriptor proof
       if (path && path !== watcher.reader?.path) {
-        watcher.reader = createRichReader(path, watcher.runtime, true, ()=>this.primaryEnabled)
+        watcher.reader = this.readerFor(watcher.loc,watcher.runtime,path)
         watcher.attachedMidTurn = true
       }
     }
@@ -2152,7 +2276,7 @@ export class ActivityEngine {
       // Once a root owns a native turn, even another CLI writing the same
       // cwd cannot replace it. Keep probing only for a delayed first write.
       const pinned=watcher.reader?.codex?.inTask&&!watcher.attachedMidTurn
-      const livePath = pinned?watcher.reader!.path:sourcePathFor(watcher.loc, watcher.runtime, this.env)
+      const livePath = dialog?.path??(pinned?watcher.reader!.path:sourcePathFor(watcher.loc, watcher.runtime, this.env))
       if (livePath && watcher.reader?.path !== livePath) {
         this.rebindMidTurn(watcher, livePath)
       } else if (watcher.attachedMidTurn && livePath && this.transcriptIsLive(livePath, watcher.turnStartedAt)) {
@@ -2165,6 +2289,7 @@ export class ActivityEngine {
     const cursor=watcher.reader?.codex?watcher.reader.position?.():undefined
     const events = watcher.reader?.poll(active,true) ?? []
     const codex=watcher.reader?.codex
+    if(dialog)busy=!!codex?.inTask
     if(codex&&!watcher.turnActive&&!events.length&&Date.parse(codex.timestamp??'')<=this.lastRecordedTurnEnd(watcher.peer)){
       watcher.attachedMidTurn=false
       busy=false
@@ -2227,7 +2352,7 @@ export class ActivityEngine {
       // /new rotates the transcript — re-locate at each turn start.
       const path = watcher.runtime==='codex'?watcher.reader?.path:sourcePathFor(watcher.loc, watcher.runtime, this.env)
       if (path && watcher.reader?.path !== path) {
-        watcher.reader = createRichReader(path, watcher.runtime, true, ()=>this.primaryEnabled)
+        watcher.reader = this.readerFor(watcher.loc,watcher.runtime,path)
       }
       // Якорь едет ВМЕСТЕ со стартом: только сервер знает его достоверно (стор
       // целиком). Клиент раньше вычислял его сам и при непрогруженной истории
@@ -2285,7 +2410,7 @@ export class ActivityEngine {
     // Завершённый ход — в durable-стор: он и есть история работы, которая должна
     // пережить перезагрузку страницы. Пустые ходы (пир дёрнулся без единого тула)
     // не пишем — они бы засоряли ленту пустыми блоками.
-    if (this.onTurnComplete && watcher.turnSteps.length) {
+    if (this.onTurnComplete && (watcher.turnSteps.length||watcher.reader?.codex?.dialog&&watcher.inbound)) {
       try {
         this.onTurnComplete({
           id: `${watcher.peer}:${watcher.turnStartedAt}`,
@@ -2338,8 +2463,13 @@ export class ActivityEngine {
       const loc = locatePeer(peer, this.env)
       if (!loc) continue
       const busy = loc.runtimes.some(rt => runtimeBusy(peer, rt, this.env))
-      if (busy) {
-        this.ensureWatcher(peer) // its first tick emits turn-start + summary
+      // An app-server can publish an entire turn without a hot PTY. The
+      // watermark wakes a watcher only; PID proof still precedes every read.
+      const b=!busy&&loc.runtimes.includes('codex')?readDialog(peer,loc.cwd,this.env,true)?.active:null
+      const mark=b?b.epoch+':'+b.observedTo:null
+      if (busy||mark&&mark!==this.dialogMarks.get(peer)) {
+        if(mark)this.dialogMarks.set(peer,mark)
+        this.ensureWatcher(peer,mark?'codex':undefined) // its first tick emits turn-start + summary
         changed = true
       } else if (this.summary.get(peer)?.busy) {
         this.summary.set(peer, { peer, busy: false })

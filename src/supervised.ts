@@ -51,12 +51,12 @@ export async function openRoot(pid:number,env:NodeJS.ProcessEnv){
 // its native turn independently and does not poll process state mid-turn.
 type Binding={key:string,until:number,path?:string}
 const bindings=new Map<string,Binding>()
-export function supervisedRoot(peer:string,candidates:string[],env:NodeJS.ProcessEnv){
+export function supervisedRoot(peer:string,candidates:string[],env:NodeJS.ProcessEnv,required=false){
   const path=join(resolveIapeerRoot(env),'state','supervisor','codex-'+peer+'.pid')
   let record
   try{record=small(path).trim()}catch(e:any){
     // Older installations without a supervisor record keep legacy discovery.
-    return e.code==='ENOENT'?candidates[0]!:null
+    return e.code==='ENOENT'&&!required?candidates[0]!:null
   }
   // A different most-recent root may be an in-process /resume.
   const key=JSON.stringify([record,candidates])

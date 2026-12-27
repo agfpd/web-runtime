@@ -10,27 +10,9 @@ import { join } from 'path'
 const html = readFileSync(join(import.meta.dir, '..', 'src', 'client.html'), 'utf8')
 const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
 
-// Вырезаем только нужные чистые функции (esc + markdown-цепочку), без DOM-обвязки.
-function extract(name: string): string {
-  const start = script.indexOf(`function ${name}(`)
-  if (start < 0) throw new Error(`${name} not found in client.html`)
-  let depth = 0
-  for (let i = script.indexOf('{', start); i < script.length; i++) {
-    if (script[i] === '{') depth++
-    else if (script[i] === '}') {
-      depth--
-      if (depth === 0) return script.slice(start, i + 1)
-    }
-  }
-  throw new Error(`unbalanced ${name}`)
-}
-
+const md = script.slice(script.indexOf('function mdLiteral('), script.indexOf('// END MARKDOWN RENDERER'))
 const escLine = /const esc = [^\n]+/.exec(script)?.[0] ?? ''
-const mdUrl = /const MD_URL = [^\n]+/.exec(script)?.[0] ?? ''
-const mdNul = /const MD_NUL = [^\n]+/.exec(script)?.[0] ?? ''
-const renderMarkdown = new Function(
-  `${escLine};${mdUrl};${mdNul};${extract('mdInline')};${extract('renderMarkdown')};return renderMarkdown;`,
-)() as (s: string) => string
+const renderMarkdown = new Function(escLine + '\n' + md + '\nreturn renderMarkdown;')() as (s: string) => string
 
 describe('renderMarkdown — sanitization (инвариант безопасности)', () => {
   test('<script> в теле сообщения рендерится ТЕКСТОМ, не исполняется', () => {
@@ -83,6 +65,23 @@ describe('renderMarkdown — sanitization (инвариант безопасно
     expect(out).toContain('B0')
     expect(out).toContain('I0')
   })
+
+  test('атрибуты не повторно интерпретируются как разметка', () => {
+    const out = renderMarkdown('[**Отчёт** `x`](https://example.test/f(a)?one=1&two=**name**)')
+    expect(out).toContain('href="https://example.test/f(a)?one=1&amp;two=**name**"')
+    expect(out).toContain('<strong>Отчёт</strong> <code>x</code></a>')
+    expect(renderMarkdown('см. https://example.test/a_(b).')).toContain('>https://example.test/a_(b)</a>.')
+    expect(renderMarkdown('<mailto:echo@example.test>')).toContain('href="mailto:echo@example.test"')
+    for (const url of ['data:text/html,evil', 'javascript&colon;bad', '//example.test', 'file:///home/doc',
+      'https://user:password@example.test', 'https://bad/"a"', 'https://host/`"`']) {
+      expect(renderMarkdown('[текст](' + url + ')')).not.toContain('<a ')
+    }
+    const malicious = '`<img src=x>` \0' + '0\0 | изображение\n---|---\n![<svg>](https://example.test/) | <object>'
+    const table = renderMarkdown(malicious)
+    expect(table).not.toMatch(/<(?:img|svg|object)\b/)
+    expect(table.match(/<code>/g)).toHaveLength(1)
+    expect(table).toContain('&lt;object&gt;')
+  })
 })
 
 describe('renderMarkdown — форматирование (критерий владельца)', () => {
@@ -105,15 +104,39 @@ describe('renderMarkdown — форматирование (критерий вл
     expect(renderMarkdown('- раз\n- два')).toContain('<ul><li>раз</li><li>два</li></ul>')
     expect(renderMarkdown('1. первый\n2. второй')).toContain('<ol><li>первый</li><li>второй</li></ol>')
     expect(renderMarkdown('> цитата')).toContain('<blockquote>цитата</blockquote>')
-    expect(renderMarkdown('## Заголовок')).toContain('<div class="mdh">Заголовок</div>')
+    expect(renderMarkdown('## Заголовок')).toContain('<h2 class="mdh">Заголовок</h2>')
   })
 
   test('голая ссылка автолинкуется, snake_case не превращается в курсив', () => {
     expect(renderMarkdown('см. https://example.com/a?b=1')).toContain('<a href="https://example.com/a?b=1"')
     expect(renderMarkdown('файл some_long_name.ts')).not.toContain('<em>')
+    expect(renderMarkdown('файл список_лиц_проверен.txt')).not.toContain('<em>')
   })
 
   test('переводы строк сохраняются как <br> внутри абзаца', () => {
     expect(renderMarkdown('строка один\nстрока два')).toContain('строка один<br>строка два')
+  })
+
+  test('таблица с выравниванием, экранированной чертой и кодом', () => {
+    const table=renderMarkdown('Поле | Значение | Доля\n:--- | :---: | ---:\n**Итог** | `a|b` | 80%\nx\\|y | 2 | 20%\n\nПосле')
+    expect(table.match(/<th\b/g)).toHaveLength(3)
+    expect(table.match(/<td\b/g)).toHaveLength(6)
+    expect(table).toContain('<td class="md-right">80%</td>')
+    expect(table).toContain('<td class="md-center"><code>a|b</code></td>')
+    expect(table).toContain('<td>x|y</td>')
+    expect(table).toEndWith('</table></div><p>После</p>')
+    expect(renderMarkdown('не | таблица\n---|--|---')).not.toContain('<table>')
+  })
+
+  test('списки, продолжение элемента, подсписок и цитата остаются вложенными', () => {
+    const result=renderMarkdown('3. Начало\n   ещё\n   - **Один**\n   - `Два`\n4. Конец\n\n> Готово')
+    expect(result).toBe('<ol start="3"><li>Начало<br>ещё<ul><li><strong>Один</strong></li><li><code>Два</code></li></ul></li><li>Конец</li></ol><blockquote>Готово</blockquote>')
+  })
+
+  test('копируемый код: отступы, пустые строки и вложенная короткая ограда', () => {
+    const result=renderMarkdown('````js\r\n\tconst x = 1;  \r\n```\r\n\r\n````')
+    expect(result).toContain('aria-label="Копировать код"')
+    expect(result).toContain('<code>\tconst x = 1;  \n```\n<span class="md-eol" aria-hidden="true"></span></code>')
+    expect(renderMarkdown('~~~<bad>\n  `raw`')).toContain('<code>  `raw`</code>')
   })
 })

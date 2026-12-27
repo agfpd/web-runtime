@@ -52,6 +52,7 @@ test('private live replies: explicit Unix socket, no TCP, no replay or service t
     hub.record({...row,intelligence:'absent'})
     hub.record({...row,intelligence:undefined})
     hub.record({...row,text:''})
+    const excluded=hub.record({...row,topic:'delivery-acceptance',attachments:['/secret/path']})
     const id=answer().id
     expect(await next()).toBe('event: message\ndata: {"id":'+id+',"peer":"echo"}\n\n')
     const file=hub.record({...row,text:'',attachments:['/secret/path']})
@@ -62,10 +63,9 @@ test('private live replies: explicit Unix socket, no TCP, no replay or service t
     expect(await result.json()).toEqual({id,peer:'echo',preview:'SECRET'})
     for(const n of [1,id-1])expect((await read(path+n)).status).toBe(404)
     expect(await (await read(path+file.id)).json()).toEqual({id:file.id,peer:'echo',preview:'Вложение'})
-    const excluded=hub.record({...row,topic:'delivery-acceptance',attachments:['/secret/path']})
     const denied=await read(path+excluded.id)
     expect(denied.status).toBe(404)
-    expect(denied.headers.get('X-Preview-Reason')).toBe('excluded')
+    expect(denied.headers.get('X-Preview-Reason')).toBe('missing')
     const photos=new Proxy(['/private/first.png','/private/second.png'],{
       get(paths,key){
         if(key!=='length')throw Error('must not read attachment paths')

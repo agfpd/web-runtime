@@ -10,6 +10,7 @@
 
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()))
+const locator = value => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value)
 
 self.addEventListener('push', event => {
   // КРИТИЧНО: showNotification строго внутри waitUntil. Apple дословно: не показал
@@ -20,29 +21,46 @@ self.addEventListener('push', event => {
   } catch {
     data = {}
   }
-  const title = data.title || 'iapeer console'
+  const title = data?.title || 'iapeer console'
   const options = {
-    body: data.body || '',
+    body: data?.body || '',
     // На iOS в баннере видны только title и body: icon/badge/actions игнорируются
     // (иконку берёт от установленного приложения). Ставим icon для не-iOS.
     icon: '/icons/icon-192.png',
-    tag: data.tag || undefined,
-    data: { url: data.url || '/' },
+    tag: data?.tag || undefined,
+    data: locator(data?.route) ? { route: data.route } : {},
   }
   event.waitUntil(self.registration.showNotification(title, options))
 })
 
+async function openConsole(route) {
+  const target = new URL('/', self.location.origin)
+  if (locator(route)) target.hash = 'reply=' + route
+  try {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    const client = list.find(c => {
+      const url = new URL(c.url)
+      return url.origin === target.origin && ['/', '/index.html'].includes(url.pathname) && c.frameType !== 'nested'
+    })
+    if (client) {
+      const focused = client.focus()
+      if (!target.hash) return await focused
+      const channel = new MessageChannel()
+      let timer
+      try {
+        const ack = new Promise(resolve => {
+          channel.port1.onmessage = e => resolve(e.data?.ok === true)
+          timer = setTimeout(() => resolve(false), 900)
+        })
+        client.postMessage({ type: 'web-reply', route }, [channel.port2])
+        if (await focused && await ack) return
+      } finally { clearTimeout(timer); channel.port1.close() }
+    }
+  } catch { /* No ready client: start the console behind access control. */ }
+  return self.clients.openWindow(target.href)
+}
+
 self.addEventListener('notificationclick', event => {
   event.notification.close()
-  const url = (event.notification.data && event.notification.data.url) || '/'
-  // Кнопок «разрешить/отклонить» в баннере iOS не бывает — тап ведёт в консоль,
-  // решение принимается там, за Access.
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-      for (const client of list) {
-        if (client.url.includes(self.registration.scope) && 'focus' in client) return client.focus()
-      }
-      return self.clients.openWindow(url)
-    }),
-  )
+  event.waitUntil(openConsole(event.notification.data?.route))
 })

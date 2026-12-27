@@ -50,6 +50,7 @@ test('strict alias binds current peer, name and template, no control or fallback
     expect((await post('/sample',updated['/sample'],'/sample','blue',id)).status).toBe(409)
     expect(await (await post('/sample',updated['/sample'],'/sample args')).json()).toMatchObject({ok:true})
     await post('','','/unknown')
-    expect(calls).toEqual(['blue:second\n\nargs','blue:/unknown'])
+    await post('/sample',updated['/sample'],'/sample   x\n\ty  \n')
+    expect(calls).toEqual(['blue:second\n\nargs','blue:/unknown','blue:second\n\n  x\n\ty  \n'])
   }finally{server.stop(true);rmSync(root,{recursive:true,force:true})}
 })

@@ -252,7 +252,7 @@
   }
   #warnList.open { display: block; }
   #warnList div { overflow-wrap: anywhere; }
-  #chatPeer { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #chatPeer { font-family:inherit; color:inherit; border:0; background:none; padding:0; cursor:pointer; text-align:left; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #log {
     position: absolute; inset: 0; overflow-y: auto;
     padding: calc(var(--head-h) + 12px) 16px calc(var(--comp-h) + 12px);
@@ -268,27 +268,52 @@
   .history-start { display:grid; place-items:center }
   .msg { max-width: 72ch; width: fit-content; padding: 8px 12px; border-radius: 16px; word-break: break-word; }
   /* rich-рендер тел (markdown), санитизированный — см. renderMarkdown */
-  .md > p { margin: 0; }
-  .md > p + p, .md > ul + p, .md > ol + p, .md > pre + p, .md > blockquote + p, .md > .mdh { margin-top: 7px; }
-  .md .mdh { font-weight: 600; }
-  .md ul, .md ol { margin: 5px 0; padding-left: 20px; }
-  .md li { margin: 2px 0; }
+  .md {min-width:0; overflow-wrap:anywhere; --md-line:color-mix(in srgb,currentColor 16%,transparent)}
+  .md > * + *, .md li > * + * {margin-top:9px}
+  .md .mdh {font-size:1.08em;line-height:1.32;font-weight:650}
+  .md .mdh:first-child {padding-top:3px}
+  .md .mdh:is(h1,h2) {font-size:1.18em}
+  .md hr {border:0;border-top:1px solid var(--md-line)}
+  .md ul, .md ol {padding-inline-start:1.45em}
+  .md li + li, .md li > :is(ul,ol) {margin-top:4px}
+  .md li::marker {font-weight:550}
   .md blockquote {
-    margin: 6px 0; padding: 2px 0 2px 10px; border-left: 2px solid currentColor;
-    opacity: .8;
+    padding:1px 0 1px 10px; border-inline-start:3px solid var(--separator);
   }
   .md a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-  .msg.in .md a { color: var(--tint); }
+  .msg.in .md a, .md-copy {color:color-mix(in srgb,var(--tint) 85%,var(--label))}
+  .msg.out .mtext {white-space:pre-wrap;tab-size:4;overflow-wrap:anywhere;min-width:0}
+  .md-eol {display:inline-block;width:0;height:1px}
   .md code {
-    font: 12.5px/1.45 ui-monospace, "SF Mono", Menlo, monospace;
+    font: 13.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
     background: var(--chip-bg); border-radius: 5px; padding: 1px 5px;
   }
-  .md pre.cb {
-    background: var(--chip-bg); border-radius: 10px; padding: 9px 11px; margin: 6px 0;
-    overflow-x: auto; max-width: 100%;
+  .md .md-code, .md .md-grid {
+    border:1px solid var(--md-line);border-radius:11px;max-width:100%;
+    background:color-mix(in srgb,var(--bg) 68%,transparent)
   }
-  .md pre.cb code { background: none; padding: 0; font-size: 12px; white-space: pre; }
-  .msg.out .md code, .msg.out .md pre.cb { background: rgba(255,255,255,.18); }
+  .md .md-grid, .md pre.cb {overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+  .md table {border-collapse:collapse;width:100%;font-size:.91em;line-height:1.36;font-variant-numeric:tabular-nums}
+  .md :is(th,td) {vertical-align:top;text-align:left;padding:7px 10px;min-width:4.5em;overflow-wrap:normal}
+  .md th {background:var(--chip-bg);font-weight:600}
+  .md td {border-top:1px solid var(--md-line)}
+  .md :is(th,td) + :is(th,td) {border-inline-start:1px solid var(--md-line)}
+  .md .md-center {text-align:center}
+  .md .md-right {text-align:right}
+  .md .md-toolbar {
+    display:flex;align-items:center;justify-content:space-between;gap:6px;padding-left:11px;
+    border-radius:10px 10px 0 0;background:var(--chip-bg);font:500 13px/17px system-ui;user-select:none;-webkit-user-select:none
+  }
+  .md .md-copy {display:flex;align-items:center;justify-content:center;gap:7px;min-height:36px;min-width:min(112px,100%);
+    border:0;background:none;padding:0 10px;cursor:pointer}
+  .md .md-copy::before {content:"";width:9px;height:11px;border:1.5px solid currentColor;border-radius:3px;
+    box-shadow:-3px -3px 0 -1.5px var(--bg),-4px -4px 0 -1px currentColor;transform:translate(1px,1px)}
+  .md :is(.md-copy,.md-grid):focus-visible {outline:2px solid var(--tint);outline-offset:-2px;border-radius:8px}
+  .md pre.cb {padding:10px 11px;tab-size:4;user-select:text;-webkit-user-select:text}
+  .md pre.cb code {display:block;background:none;padding:0;white-space:pre}
+  @media (pointer:coarse),(max-width:720px) {
+    .md .md-copy {min-height:var(--tap)}
+  }
   .md del { opacity: .7; }
   @media (prefers-reduced-motion: no-preference) {
     .msg.fresh { animation: appear .18s ease-out; }
@@ -1103,6 +1128,19 @@ html.ios:not(.keyboard):not(.short) body:has(#composerWrap.returned-chat) #movie
 html:not(.pageZoom) :is(#viewerPhoto,#draftFrame:not(:has(.zoom))) {touch-action:pinch-zoom}
 dialog:not(#settings) p:not(:empty) {margin-block:8px}
 dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:4px 0 0}
+#peerPush .peerPushHead {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+#peerPushTitle {text-transform:capitalize;font-size:19px}
+#peerPush #peerPushDone {margin:0;padding:0 4px;color:var(--tint);background:none;font-weight:600}
+#peerPush label {display:flex;align-items:center;gap:10px;min-height:56px;padding:0 12px;border-radius:14px;background:var(--bg);cursor:pointer}
+#peerPushIcon {display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:var(--accent);color:#fff}
+#peerPushIcon svg {display:block;width:20px;height:20px}
+#peerNotifications {appearance:none;-webkit-appearance:none;flex:none;cursor:pointer;width:46px;height:28px;margin-left:auto;padding:3px;border-radius:16px;background:color-mix(in srgb,var(--label) 24%,transparent)}
+#peerNotifications::before {content:"";display:block;border-radius:50%;width:22px;height:22px;background:white;box-shadow:0 1px 4px #0003}
+#peerNotifications:checked {background:var(--accent)}
+#peerNotifications:checked::before {transform:translateX(18px)}
+#peerNotifications:disabled {opacity:.5;cursor:default}
+#peerPushStatus {font-size:14px;line-height:1.4;min-height:calc(4.2em + 4px);color:var(--secondary-label);padding:2px 6px}
+#log .msg.push-target {outline:2px solid var(--tint);outline-offset:2px}
 :is(#detailDialog,#pendingDialog)>button+button {margin-inline-start:8px}
 @media(max-width:375px){
   :is(#detailDialog,#pendingDialog)>button {width:100%}
@@ -1442,10 +1480,12 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
   #log .msg {--extra:0px}
   #log .has-checks {--extra:13px}
   #log .has-speech {--extra:21px}
+  #log .msg:has(.mode-iap) {--mode-width:24px}
+  #log .mode-iap {display:inline-block;width:var(--mode-width);text-align:left;font-weight:600}
   #log :is(.compact-time:not(.details),.caption-time) .md>p:last-child::after {
     content:"\2060 00:00";visibility:hidden;display:inline;width:auto;
     font:400 10.5px/0 system-ui;font-variant-numeric:tabular-nums;white-space:nowrap;
-    padding-right:calc(3px + var(--extra))
+    padding-right:calc(3px + var(--extra) + var(--mode-width,0px))
   }
   #log .msg:is(.compact-time:not(.details),.caption-time):has(.md>p:last-child)>.mmeta {
     position:absolute;right:7px;bottom:4px;padding:0;margin:0;white-space:nowrap;
@@ -1668,7 +1708,7 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
       <div id="peerPill" class="bar">
         <button id="back" title="Back to chats and settings" aria-label="Back to chats and settings"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12L15 20" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="unreadTotal"></span></button>
         <span id="peerAvatar"></span>
-        <span id="chatPeer" data-link="Agent">—</span>
+        <button type="button" id="chatPeer" aria-haspopup="dialog" aria-controls="peerPush" data-link="Agent">—</button>
         <span id="peerWarn" title=""></span><span id="limits"></span>
       </div>
       <div id="warnList"></div>
@@ -1705,6 +1745,11 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   <p>Local counts only · up to 3 minutes. HTTP status is not proof of delivery.</p>
   <div id="healthRows"></div>
   <button type="button" id="healthClose">Close</button>
+</dialog>
+<dialog id="peerPush" aria-labelledby="peerPushTitle" lang="ru">
+  <div class="peerPushHead"><strong id="peerPushTitle"></strong><button type="button" id="peerPushDone" autofocus>Готово</button></div>
+  <label><span id="peerPushIcon" aria-hidden="true"></span>Уведомления<input type="checkbox" id="peerNotifications" disabled aria-describedby="peerPushStatus"></label>
+  <p id="peerPushStatus" role="status"></p>
 </dialog>
 <dialog id="pushDialog" aria-labelledby="pushTitle">
   <strong id="pushTitle">Notifications</strong>
@@ -1789,73 +1834,170 @@ const state = {
 };
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-// ── Markdown-рендер тел сообщений (правка владельца), САНИТИЗИРОВАННЫЙ ──────────
-// Инвариант безопасности: тела приходят от агентов и могут нести чужой контент.
-// Порядок операций — ключ: код-блоки вынимаются, ВЕСЬ текст экранируется, и только
-// потом разметка превращается в теги. Значит любой <script>/onerror из тела уже
-// превращён в &lt;script&gt; ДО того, как мы что-то собираем — исполниться нечему.
-// Ссылки — только http(s)/mailto (javascript: не матчится регуляркой), с noopener.
-const MD_URL = '(?:https?:\\/\\/|mailto:)[^\\s<>()]+';
-// Сентинел-плейсхолдеров: управляющий символ — он переживает экранирование (esc
-// трогает только &<>"') и не встречается в реальных телах сообщений, поэтому
-// столкнуться с текстом пользователя не может.
-const MD_NUL = String.fromCharCode(0);
-
-function mdInline(s) {
-  return s
-    .replace(new RegExp('\\[([^\\]\\n]+)\\]\\((' + MD_URL + ')\\)', 'g'),
-      (m, t, u) => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + t + '</a>')
-    .replace(new RegExp('(^|[\\s(])(' + MD_URL + ')', 'g'),
-      (m, p, u) => p + '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>')
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, '$1<em>$2</em>')
-    .replace(/(^|[^\w_])_([^_\n]+)_(?![\w_])/g, '$1<em>$2</em>')
-    .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+// BEGIN DIALOG MARKDOWN
+const IAP_STAMP='<span class="mode-iap" title="Отправлено через IAP">IAP</span>';
+// Chromium drops a trailing LF from a manual selection unless there is a
+// last line box. A zero-width box preserves it without adding characters.
+function mdLiteral(text){
+  return esc(text)+(String(text).endsWith('\n')?'<span class="md-eol" aria-hidden="true"></span>':'');
+}
+// Keep the renderer pure: it also builds detached pages and old turn comments.
+// The source never supplies a tag, attribute name or CSS value. Inline tokens
+// are escaped once; don't run emphasis substitutions over a generated href.
+const MD_URL = /^(?:https?:\/\/|mailto:)/i;
+function mdInline(line){
+  const safe=[];
+  const save=html=>'\0'+(safe.push(html)-1)+'\0';
+  const restore=text=>text.replace(/\0(\d+)\0/g,(_,n)=>safe[n]);
+  const style=text=>restore(esc(text)
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/(^|[^\p{L}\p{N}_])__([^_]+)__(?![\p{L}\p{N}_])/gu,'$1<strong>$2</strong>')
+    .replace(/(^|[^\w*])\*([^*]+)\*(?![\w*])/g,'$1<em>$2</em>')
+    .replace(/(^|[^\p{L}\p{N}_])_([^_]+)_(?![\p{L}\p{N}_])/gu,'$1<em>$2</em>')
+    .replace(/~~([^~]+)~~/g,'<del>$1</del>'));
+  let text=line.replace(/\\([\\`*_|~[\]])|(`{1,3})([^`]+)\2/g,
+    (_,literal,mark,code)=>save(literal?esc(literal):'<code>'+esc(code)+'</code>'));
+  const link=(url,label)=>{
+    if(!MD_URL.test(url)||/[\x00-\x20<>"`\\\u202a-\u202e\u2066-\u2069]/.test(url))return;
+    try{
+      const u=new URL(url);
+      if(u.username||u.password)return;
+    }catch{return}
+    return save('<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+label+'</a>');
+  };
+  // Only explicit web/email destinations. Images remain links, never loads.
+  text=text.replace(/\[([^[\]]+)\]\(((?:https?:\/\/|mailto:)(?:[^()\s\0<>]|\([^()\s\0<>]*\))+)\)|<((?:https?:\/\/|mailto:)[^\s\0<>]+)>/gi,
+    (all,label,url,auto)=>link(url||auto,auto?esc(auto):style(label))||all);
+  text=text.replace(/(^|[\s(])((?:https?:\/\/|mailto:)(?:[^()\s\0<>"'\\]|\([^()\s\0<>]*\))+)/gi,
+    (all,prefix,raw,index)=>{
+      if(prefix==='('&&text[index-1]===']')return all;
+      let end=raw.length;
+      while(end&&'.,;:!?]»'.includes(raw[end-1]))end--;
+      const url=raw.slice(0,end);
+      const tag=link(url,esc(url));
+      return tag?prefix+tag+raw.slice(url.length):all;
+    });
+  return style(text);
 }
 
-function renderMarkdown(src) {
-  const blocks = [];
-  // 1. код-блоки и инлайн-код — вынимаем ДО экранирования, тела экранируем сами
-  let text = String(src == null ? '' : src).replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (m, lang, code) => {
-    blocks.push('<pre class="cb"><code>' + esc(code.replace(/\n$/, '')) + '</code></pre>');
-    return MD_NUL + 'B' + (blocks.length - 1) + MD_NUL;
-  });
-  const inlines = [];
-  text = text.replace(/`([^`\n]+)`/g, (m, code) => {
-    inlines.push('<code>' + esc(code) + '</code>');
-    return MD_NUL + 'I' + (inlines.length - 1) + MD_NUL;
-  });
-  // 2. ЭКРАНИРУЕМ всё остальное — после этой строки чужой HTML уже безвреден
-  text = esc(text);
-  // 3. блочная разметка по строкам
-  const out = [];
-  let list = null, quote = [];
-  const flushList = () => { if (list) { out.push('<' + list.tag + '>' + list.items.map(i => '<li>' + mdInline(i) + '</li>').join('') + '</' + list.tag + '>'); list = null; } };
-  const flushQuote = () => { if (quote.length) { out.push('<blockquote>' + quote.map(mdInline).join('<br>') + '</blockquote>'); quote = []; } };
-  let para = [];
-  const flushPara = () => { if (para.length) { out.push('<p>' + para.map(mdInline).join('<br>') + '</p>'); para = []; } };
-  for (const raw of text.split('\n')) {
-    const line = raw;
-    const bm = new RegExp('^' + MD_NUL + 'B(\\d+)' + MD_NUL + '$').exec(line.trim());
-    if (bm) { flushList(); flushQuote(); flushPara(); out.push(blocks[Number(bm[1])]); continue; }
-    const h = /^(#{1,4})\s+(.+)$/.exec(line);
-    if (h) { flushList(); flushQuote(); flushPara(); out.push('<div class="mdh">' + mdInline(h[2]) + '</div>'); continue; }
-    const q = /^&gt;\s?(.*)$/.exec(line);
-    if (q) { flushList(); flushPara(); quote.push(q[1]); continue; }
-    const ul = /^\s*[-*•]\s+(.+)$/.exec(line);
-    const ol = /^\s*(\d+)[.)]\s+(.+)$/.exec(line);
-    if (ul) { flushQuote(); flushPara(); if (!list || list.tag !== 'ul') { flushList(); list = { tag: 'ul', items: [] }; } list.items.push(ul[1]); continue; }
-    if (ol) { flushQuote(); flushPara(); if (!list || list.tag !== 'ol') { flushList(); list = { tag: 'ol', items: [] }; } list.items.push(ol[2]); continue; }
-    if (!line.trim()) { flushList(); flushQuote(); flushPara(); continue; }
-    flushList(); flushQuote();
-    para.push(line);
+function mdCells(line){
+  // Do not split the pipe in a code span or an escaped table delimiter.
+  const cells=[];
+  let start=0;
+  for(const m of line.matchAll(/\\.|`[^`]*`|\|/g)){
+    if(m[0]!=='|')continue;
+    if(start||line.slice(0,m.index).trim())cells.push(line.slice(start,m.index).trim());
+    start=m.index+1;
   }
-  flushList(); flushQuote(); flushPara();
-  let html = out.join('');
-  // 4. возвращаем инлайн-код (его тело уже экранировано)
-  html = html.replace(new RegExp(MD_NUL + 'I(\\d+)' + MD_NUL, 'g'), (m, i) => inlines[Number(i)]);
-  return html;
+  if(line.slice(start).trim())cells.push(line.slice(start).trim());
+  return cells;
 }
+function mdBlocks(lines,depth=0){
+  const out=[];
+  let paragraph=[];
+  function flush(){
+    if(!paragraph.length)return;
+    const body=paragraph.map(mdInline).join('<br>');
+    out.push(depth&&!out.length?body:'<p>'+body+'</p>');
+    paragraph=[];
+  }
+  const marker=/^([ \t]*)([-*+•]|\d{1,9}[.)])([ \t]+)(.*)$/;
+  let i=0;
+  while(i<lines.length){
+    const line=lines[i++],next=lines[i];
+    if(!line.trim()){flush();continue}
+    const fence=/^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if(fence&&(fence[1][0]==='~'||!fence[2].includes('`'))){
+      flush();
+      const code=[];
+      while(i<lines.length){
+        const raw=lines[i++],end=/^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(raw);
+        if(end&&end[1].startsWith(fence[1]))break;
+        code.push(raw);
+      }
+      const lang=fence[2].trim().split(/\s/,1)[0];
+      out.push('<div class="md-code"><div class="md-toolbar"><span>'+
+        (/^[a-z0-9_+#.-]{1,24}$/i.test(lang)?esc(lang):'Код')+'</span>'+
+        '<button type="button" class="md-copy" aria-label="Копировать код"><span aria-live="polite">Копировать</span></button></div>'+
+        '<pre class="cb"><code>'+mdLiteral(code.join('\n'))+'</code></pre></div>');
+      continue;
+    }
+    if(line.includes('|')&&next?.includes('|')&&/^[-|: \t]+$/.test(next)){
+      const names=mdCells(line),rule=mdCells(next);
+      if(names.length&&names.length<=32&&names.length===rule.length&&rule.every(s=>/^:?-+:?$/.test(s))){
+        flush();i++;
+        const align=rule.map(s=>s.endsWith(':')?(s.startsWith(':')?' class="md-center"':' class="md-right"'):'');
+        const row=(tag,cells)=>'<tr>'+align.map((a,k)=>'<'+tag+a+(tag==='th'?' scope="col"':'')+'>'+
+          mdInline(cells[k]||'')+'</'+tag+'>').join('')+'</tr>';
+        out.push('<div class="md-grid" role="region" aria-label="Таблица" tabindex="0"><table><thead>'+row('th',names)+'</thead><tbody>');
+        while(i<lines.length&&lines[i].includes('|')&&!/^ {0,3}(`{3}|~{3})/.test(lines[i]))
+          out.push(row('td',mdCells(lines[i++])));
+        out.push('</tbody></table></div>');
+        continue;
+      }
+    }
+    const h=/^ {0,3}(#{1,6})\s+(.+)$/.exec(line);
+    if(h){
+      flush();
+      const tag='h'+h[1].length;
+      out.push('<'+tag+' class="mdh">'+mdInline(h[2])+'</'+tag+'>');continue;
+    }
+    if(/^ {0,3}(?:-{3,}|_{3,}|\*{3,})\s*$/.test(line)){flush();out.push('<hr>');continue}
+    if(depth<6&&/^ {0,3}>/.test(line)){
+      flush();
+      const quote=[];
+      i--;
+      while(i<lines.length&&/^ {0,3}>/.test(lines[i]))quote.push(lines[i++].replace(/^ {0,3}> ?/,''));
+      out.push('<blockquote>'+mdBlocks(quote,depth+1)+'</blockquote>');continue;
+    }
+    const first=depth<6&&marker.exec(line);
+    if(first){
+      flush();
+      const indent=first[1].length,start=parseInt(first[2],10),tag=Number.isNaN(start)?'ul':'ol';
+      out.push(tag==='ol'&&start!==1?'<ol start="'+start+'">':'<'+tag+'>');
+      i--;
+      while(i<lines.length){
+        const item=marker.exec(lines[i]);
+        if(!item||item[1].length!==indent||(/^\d/.test(item[2])?'ol':'ul')!==tag)break;
+        i++;
+        const body=[item[4]],width=item[0].length-item[4].length;
+        while(i<lines.length){
+          const spaces=lines[i].search(/\S/);
+          if(spaces>=0&&spaces<=indent)break;
+          body.push(lines[i++].slice(Math.min(width,spaces<0?0:spaces)));
+        }
+        out.push('<li>'+mdBlocks(body,depth+1)+'</li>');
+      }
+      out.push('</'+tag+'>');continue;
+    }
+    paragraph.push(line);
+  }
+  flush();return out.join('');
+}
+function renderMarkdown(src){
+  return mdBlocks(String(src??'').replace(/\0/g,'\ufffd').replace(/\r\n?/g,'\n').split('\n'));
+}
+// END MARKDOWN RENDERER
+$('log').addEventListener('click',async event=>{
+  const button=event.target.closest('.md-code .md-copy');
+  if(!button||!event.isTrusted||gateLocked()||button.dataset.copying)return;
+  const code=button.closest('.md-code').querySelector('pre code'),label=button.querySelector('span');
+  const scope=readGeneration,peer=state.selected;
+  const current=()=>button.isConnected&&!gateLocked()&&scope===readGeneration&&peer===state.selected;
+  button.dataset.copying='1';
+  try{
+    await navigator.clipboard.writeText(code.textContent);
+    if(current())label.textContent='Скопировано';
+  }catch{
+    if(!current())return;
+    const selection=getSelection();
+    if(selection?.isCollapsed)selection.selectAllChildren(code);
+    label.textContent=selection?.containsNode(code,true)&&String(selection)===code.textContent?'Код выделен':'Выделите код';
+  }finally{
+    setTimeout(()=>{label.textContent='Копировать';delete button.dataset.copying},1800);
+  }
+});
+// END DIALOG MARKDOWN
 
 // Иконки интерфейса — только линейные SVG в тон набору композера (правка
 // владельца: «ни одного эмодзи в роли UI-иконки»). Эмодзи остаётся лишь в ТЕКСТЕ
@@ -2154,6 +2296,11 @@ async function loadSnapshot() {
   banner.hidden = body.peers.length > 0;
   banner.textContent = banner.hidden ? '' : 'No peers';
   state.peers = body.peers.filter(p=>p && typeof p.personality==='string' && p.personality && (full || (!isSystemPeer(p) && !isHumanPeer(p))));
+  if(confirmation&&confirmation.route!==commandRoute(confirmation.peer)){
+    confirmation=null;
+    $('confirmControl').close();
+    showSendError('Runtime changed. Check the chat and confirm again.');
+  }
   loadLimits(false);
   if(state.selected && !allowed(state.selected)) $('back').click();
   for(const peer of state.previews.keys())if(!allowed(peer))state.previews.delete(peer);
@@ -2922,7 +3069,8 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   const time=Number.isFinite(d.getTime())?String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
   const checks=confirmed?'<svg class="confirmed" role="img" aria-label="Confirmed by server, not a read receipt" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><title>Confirmed by server, not a read receipt</title><path d="M1 5l3 3 6-7M7 7l1 1 6-7"/></svg>':attempt?'<svg class="sending-check" role="img" aria-label="Sending, not confirmed" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5l3 3 6-7"/></svg>':'';
   const via=source?'<span class="sourceText"> · через '+esc(m.runtime)+'</span>':'';
-  metaBits.push((source&&compact?'<button type="button" class="sourceToggle" aria-expanded="false" title="Message source">'+time+via+'</button>':time+via)+checks);
+  const marker=!attempt&&m.dir==='out'&&m.mode==='iap'?IAP_STAMP:'';
+  metaBits.push(marker+(source&&compact?'<button type="button" class="sourceToggle" aria-expanded="false" title="Message source">'+time+via+'</button>':time+via)+checks);
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
   const images=full?[]:photos(m);
@@ -2932,7 +3080,8 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   const incoming=files.length&&m.peer===recipient;
   return '<div class="msg ' + esc(m.dir) + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
     (attempt?' pending optimistic '+attempt.status+'" data-chat-id="'+esc(attempt.chatId)+'">':'" data-row="'+m.id+'">') +
-    album(images,photoSizes.get(attempt||m))+'<span class="mtext md">'+renderMarkdown(m.text) + '</span>' + atts +
+    album(images,photoSizes.get(attempt||m))+'<div class="mtext md">'+
+    (m.dir==='out'?(m.text?'<p>'+mdLiteral(m.text)+'</p>':''):renderMarkdown(m.text))+'</div>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span>'+(attempt?uploadControl(attempt):'')+'</div>';
 }
 
@@ -3082,6 +3231,21 @@ function beginAttempt(peer,text,files) {
 function setVerdict(p,body) {
   if (!state.pending.includes(p) || body?.peer !== p.peer || body.chatId !== p.chatId) return false;
   if (body.status === 'rejected') {
+    if(body.ok===false&&body.error==='subagent-view'){
+      const message='После просмотра помощника в терминале не удалось подтвердить основной чат. Сообщение не отправлено.'+
+        ' Дождитесь завершения работы и пустой очереди. В терминале Codex выполните /exit, дождитесь закрытия и подключитесь: iapeer attach '+p.peer+' codex';
+      const files=p.originalFiles||[];
+      for(const f of files){
+        const j=jobs.get(f);
+        if(j){j.submitted=false;j.status='paused'}
+      }
+      closePending(p);
+      discardAttempt(p);
+      state.pending.splice(state.pending.indexOf(p),1);
+      savePending();renderPeers();paintPending(false);
+      recoverDraft(p.peer,p.text,files,message);
+      return true;
+    }
     if(p.peer===state.selected && p.text.trimStart().startsWith('/'))loadCommands(p.peer);
     p.status='rejected';
     if(vault)sealAttempt(p,true).catch(storageWarning);
@@ -3406,7 +3570,7 @@ function uploadControl(p){
 }
 function renderPending(p) {
   if((p.status==='sending'||p.status==='delivered')&&(!p.files||p.originalFiles)){
-    return renderMessage({dir:'out',ts:p.at,text:p.text.trim(),peer:p.peer},false,p);
+    return renderMessage({dir:'out',ts:p.at,text:p.text,peer:p.peer},false,p);
   }
   const label={sending:'✓',unknown:'? Delivery unknown · not resent',rejected:'! Not sent',recorded:'Command recorded',delivered:'✓✓'}[p.status];
   const stamp=p.at ? esc(fmtTs(p.at))+' ' : '';
@@ -3416,7 +3580,7 @@ function renderPending(p) {
     : p.status==='rejected' ? '<button type="button" class="edit-send">Edit draft</button>' : '';
   const help=p.status==='unknown'?'No confirmation. It may still arrive. Sending again could duplicate it.':p.status==='rejected'?'This attempt was rejected. Edit the draft to make a new attempt.':'';
   const badge=help?'<button type="button" class="pending-status">'+label+'</button><span hidden class="status-help">'+help+'</span>':label;
-  return '<div class="msg out pending receipt-issue '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+esc(p.text)+'</span>'+
+  return '<div class="msg out pending receipt-issue '+p.status+'" data-chat-id="'+esc(p.chatId)+'"><span class="mtext">'+mdLiteral(p.text)+'</span>'+
     '<span class="mmeta">'+(p.files ? p.files+' file(s) · '+(!p.originalFiles?'Attachment not stored; reselect if needed · ':''):'')+stamp+badge+(staged.has(p)?' · <span class="upload-progress">'+esc(p.reason)+'</span>':p.reason?' · '+esc(p.reason):'')+'</span>'+button+'</div>';
 }
 $('log').addEventListener('click',e=>{
@@ -5671,20 +5835,24 @@ effects.set('/refresh','Refresh the session on the next input.');
 effects.set('/interrupt',effects.get('/stop'));
 function action(text){
   if(state.pendingFiles.length)return '';
-  return full?text.toLowerCase().split(/\s+/).join(' '):text;
+  return full?text.trim().toLowerCase().split(/\s+/).join(' '):text;
 }
 const aliases=new Map();
 const reserved=new Set(['new','compact','stop','interrupt','start','wake','refresh','activity','__proto__','constructor']);
 let writable=false,commandRequest=0;
 const pins=new Map();
 function pinTypedAlias(){
-  const text=$('input').value.trim();
+  const text=$('input').value;
   const cmd=text.split(/\s+/,1)[0];
   const old=pins.get(state.selected);
   if(old && old.cmd!==cmd)pins.delete(state.selected);
   if(aliases.has(cmd)&&!pins.has(state.selected))pins.set(state.selected,{cmd,revision:aliases.get(cmd)});
 }
 let generation=0, commands=null, highlight=0, checking=false, confirmation=null, recording=null;
+function commandRoute(peer){
+  const p=state.peers.find(x=>x.personality===peer);
+  return JSON.stringify([p?.default_runtime,p?.last_active_runtime,...liveAgents(peer)]);
+}
 function selected(peer,epoch) {
   return generation===epoch && peer===state.selected && allowed(peer) &&
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
@@ -5733,11 +5901,11 @@ function showCommands(all=false) {
     item.addEventListener('mousedown',e=>e.preventDefault());
     item.onclick=()=>{
       if(epoch!==generation || !commands?.has(cmd) || state.pendingFiles.length) return;
-      const prev=input.value.trim();
+      const prev=input.value;
       hideMenu();
       const partial=prev.startsWith('/')&&!/\s/.test(prev)&&[...commands.keys()].some(c=>c.startsWith(prev));
       if(prev&&!partial&&!aliases.has(cmd)){showSendError('Keep your draft first · this command takes no message',true);return}
-      input.value=aliases.has(cmd)&&prev.startsWith(cmd+' ')?prev:cmd+' '+(partial?'':prev);
+      input.value=aliases.has(cmd)?(prev.startsWith(cmd+' ')?prev:cmd+' '+(partial?'':prev)):cmd;
       pins.delete(state.selected);pinTypedAlias();
       showSendError(''); input.focus(); autosize(); updateSendState();
     };
@@ -5773,12 +5941,25 @@ async function loadCommands(peer) {
   }
   if(menu.childElementCount)showCommands(true);
 }
+function literalSlash(text){
+  // This opt-in can only REMOVE authority to interpret a command. Do not
+  // downgrade a failed alias/control check into an ordinary send.
+  if(!(full?state.meta?.literalInput===1:state.meta?.gateDialog===1))return false;
+  const left=text.trimStart();
+  if(!left.startsWith('/')||left.trim()==='/')return false;
+  const first=left.split(/\s+/,1)[0];
+  if(reserved.has(first.slice(1).toLowerCase())||aliases.has(first)||pins.get(state.selected)?.cmd===first)return false;
+  return left!==text||first.includes('/',1)||text.includes('\n')||!/^\/[a-z0-9_]{1,32}$/i.test(first);
+}
 function invalidText(text) {
   if(text.length>16000)return 'Message too long · maximum 16000';
   if(text.includes('\uFFFD')||text.isWellFormed?.()===false)return 'Check message encoding';
-  if(!text.startsWith('/'))return '';
-  if(state.pendingFiles.length)return full?'':'Commands cannot include attachments';
+  if(!text.trimStart().startsWith('/'))return '';
+  if(state.pendingFiles.length)return full||state.meta?.gateDialog===1?'':'Commands cannot include attachments';
+  if(literalSlash(text))return '';
+  if(!text.startsWith('/'))return 'Check the command arguments';
   const cmd=text.split(/\s+/,1)[0];
+  if(!full&&cmd.toLowerCase()==='/interrupt')return 'Use /stop to interrupt all live runtimes';
   if(full && !commands)return 'Commands unavailable · refresh /';
   if(!full && !commands?.has(cmd))return 'Command unavailable for this peer';
   if(full && pins.get(state.selected)?.cmd===cmd && !aliases.has(cmd))return 'Alias removed · check /';
@@ -5837,8 +6018,8 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)advanceWai
 function sendCurrent() {
   const peer=state.selected;
   if(!peer || gateLocked() || document.hidden || checking || recording || confirmation || waitingDraft) return;
-  const original=$('input').value, text=original.trim();
-  if (!text && !state.pendingFiles.length) return;
+  const original=$('input').value, text=original;
+  if (!text.trim() && !state.pendingFiles.length) return;
   if(blockedBatch()&&!canWait())return;
   const error=invalidText(text);
   if(error){showSendError(error,true);return}
@@ -5856,7 +6037,7 @@ function sendCurrent() {
     return;
   }
   if(effects.has(action(text))){
-    confirmation=job;
+    confirmation={...job,route:commandRoute(peer)};
     $('confirmPeer').textContent=peer+' · '+text;
     $('confirmEffect').textContent=effects.get(action(text));
     present($('confirmControl'));
@@ -5865,8 +6046,9 @@ function sendCurrent() {
   }
   dispatchDraft(job);
 }
-function dispatchDraft({peer,original,epoch,files},confirmed=false){
-  const text=original.trim();
+function dispatchDraft({peer,original,epoch,files,route},confirmed=false){
+  const text=original;
+  if(confirmed&&route!==commandRoute(peer))return;
   if(!selected(peer,epoch)||gateLocked()||checking||recording||$('input').value!==original||state.pendingFiles!==files||
      invalidText(text)||effects.has(action(text))!==confirmed)return;
   const headers=ownerHeaders(peer);
@@ -5896,7 +6078,8 @@ function dispatchDraft({peer,original,epoch,files},confirmed=false){
   for(const f of photos)jobs.get(f).submitted=true;
   const name=text.split(/\s+/,1)[0];
   const alias=!files.length && aliases.get(name);
-  if(alias){
+  if(!files.length&&literalSlash(text))headers['X-Web-Literal']='1';
+  else if(alias){
     headers['X-Alias-Revision']=alias;
     if(full)headers['X-Require-Alias']=name;
   }else if(full && !files.length && text.startsWith('/'))headers['X-No-Alias']='1';
@@ -5928,6 +6111,14 @@ function menuKey(e){
   if(!menu.childElementCount)return false;
   if(e.key==='Escape'){hideMenu();return true}
   if(!menu.firstElementChild.dataset.cmd)return false;
+  // An exact verb (including a disabled one) or alias is not a prefix
+  // completion. Enter runs its normal validation; only a deliberate menu
+  // selection may replace it with a longer suggestion.
+  if(e.key==='Enter'&&!e.shiftKey){
+    const typed=$('input').value.trim();
+    if(typed.startsWith('/')&&(reserved.has(typed.slice(1).toLowerCase())||commands?.has(typed)||
+       pins.get(state.selected)?.cmd===typed)){hideMenu();return false}
+  }
   if(e.key==='Tab'||(e.key==='Enter'&&!e.shiftKey)){menu.children[highlight].click();return true}
   if(!['ArrowDown','ArrowUp'].includes(e.key))return false;
   menu.children[highlight].classList.remove('hl');
@@ -6316,7 +6507,7 @@ async function prepareFiles(files,peer,epoch){
   const next=state.pendingFiles.concat(files);
   const error=next.length>20?'Up to 20 files':next.some(f=>!f.size)?'Empty files cannot be sent':
     next.reduce((n,f)=>n+f.size,0)>52428800?'Files exceed 50 MiB total':
-    !full&&$('input').value.trimStart().startsWith('/')?'Commands cannot include attachments':'';
+    !full&&state.meta?.gateDialog!==1&&$('input').value.trimStart().startsWith('/')?'Commands cannot include attachments':'';
   if(error){showSendError(error,true);return}
   cancelWait('черновик изменён');
   state.pendingFiles=next;
@@ -8467,7 +8658,7 @@ $('input').addEventListener('input', () => {
   if(gateLocked())return;
   pinTypedAlias();showCommands();
   if($('input').value.trim()==='/')loadCommands(state.selected);
-  if ($('sendError').dataset.validation==='yes') showSendError(batchError(state.pendingFiles)||invalidText($('input').value.trim()),true);
+  if ($('sendError').dataset.validation==='yes') showSendError(batchError(state.pendingFiles)||invalidText($('input').value),true);
 });
 $('input').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
@@ -9266,6 +9457,168 @@ async function localEndpoint(reg){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
   return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
 }
+// Replies: mute is per subscription. A document can only attest to its
+// own visible chat, and never by changing the read cursor or the scroll.
+const peerPush=$('peerPush'),peerToggle=$('peerNotifications');
+const viewTab=crypto.randomUUID?.().replaceAll('-','');
+const isPushId=s=>typeof s==='string'&&/^[a-f0-9]{32}$/.test(s);
+let viewSeq=0,device=null,deviceRead=0,deviceReading=false,deviceStatus='',viewPeer='',viewCheck=0;
+let viewPaused=false,viewAway=false,pushChannel;
+const pendingMutes=new Map();
+const muteKey=(info,peer)=>info.subscriptionId+':'+peer;
+const peerPushCapable=()=>full?state.meta?.pushDialog===1:state.meta?.gateDialog===1&&state.meta.gatePush===true;
+function deviceAllowed(){
+  return peerPushCapable()&&!viewPaused&&!viewAway&&!document.hidden&&!gateLocked()&&navigator.onLine!==false&&
+    !!receiptScope&&(full||window.gateReady===true&&receiptScope===state.meta.sessionFamily&&
+      (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope));
+}
+async function deviceHash(){
+  const reg=await navigator.serviceWorker?.getRegistration?.('/');
+  return localEndpoint(reg);
+}
+async function devicePost(action,data,family,keepalive=false){
+  const headers={'Content-Type':'application/json','X-Owner':'1'};
+  if(!full)headers['X-Session-Family']=family;
+  const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),action==='view'?3500:8000);
+  try{
+    const r=await fetch((full?'/api/push/':'/api/gate-push/')+action,{
+      method:'POST',cache:'no-store',priority:'low',redirect:'error',headers,keepalive,
+      body:JSON.stringify(data),signal:ctl.signal,
+    });
+    return {status:r.status,body:r.status===200&&action!=='view'?await r.json():null};
+  }finally{clearTimeout(timer)}
+}
+function viewBody(peer){
+  const {subscriptionId,viewEpoch,serverMs,received}=device;
+  return {subscriptionId,viewEpoch,tab:viewTab,seq:++viewSeq,at:serverMs+Math.floor(performance.now()-received),peer};
+}
+function dropView(suspend=false){
+  ++viewCheck;
+  if(!viewPeer||!device)return;
+  viewPeer='';
+  const body=viewBody('');
+  if(suspend&&!full&&window.gateDropView){
+    try{window.gateDropView(body,device.family)}catch{}
+  }else devicePost('view',body,device.family,true).catch(()=>{});
+}
+function visiblePeer(){
+  const peer=state.selected;
+  return peer&&deviceAllowed()&&allowed(peer)&&peer!=='iapeer-system'&&state.historyLoaded[peer]&&
+    document.body.classList.contains('chatting')&&chatLog.dataset.peer===peer&&chatLog.clientHeight?peer:'';
+}
+async function syncPeerView(beat=false,recheck=true){
+  const peer=visiblePeer(),info=device;
+  if(viewPeer!==peer)dropView();
+  if(!peer||!info||!viewTab||info.family!==receiptScope||(!beat&&viewPeer===peer))return;
+  viewPeer=peer;
+  const check=++viewCheck;
+  const current=()=>check===viewCheck&&device===info&&peer===visiblePeer();
+  try{
+    const hash=await deviceHash();
+    if(!current())return;
+    if(hash!==info.endpointHash){dropView();refreshDevice(false);return}
+    const r=await devicePost('view',viewBody(peer),info.family);
+    if(!current())return;
+    if(r.status===409&&recheck)refreshDevice(false);
+  }catch{} // A lost heartbeat expires server-side; never keep a lease locally.
+}
+function paintPeerPush(note=''){
+  const peer=peerPush.dataset.peer;
+  if(!peerPush.open||peer!==state.selected)return;
+  const on=peer!=='iapeer-system'&&deviceAllowed()&&device?.family===receiptScope;
+  const pending=on&&pendingMutes.get(muteKey(device,peer));
+  peerToggle.disabled=!on||deviceReading||!!pending;
+  peerToggle.checked=pending?!pending.muted:!!on&&!device.muted.includes(peer);
+  $('peerPushIcon').innerHTML=peerToggle.checked?ICON_BELL:ICON_BELL_OFF;
+  $('peerPushStatus').textContent=note||(pending?'Сохраняем…':deviceReading?'Проверяем подписку…':
+    on?peerToggle.checked?'Настройка для этого устройства. Пока чат виден, уведомления не приходят.':
+      'Сообщения останутся в чате. Настройки других устройств не изменятся.':
+    deviceStatus||'Включите уведомления на этом устройстве в настройках консоли.');
+}
+async function refreshDevice(recheck=true){
+  if(!deviceAllowed())return paintPeerPush();
+  const read=++deviceRead,family=receiptScope;
+  const current=()=>read===deviceRead&&family===receiptScope&&deviceAllowed();
+  deviceReading=true;deviceStatus='';paintPeerPush();
+  let next;
+  try{
+    const hash=await deviceHash();
+    if(!hash||!current())return;
+    const {status,body}=full?await devicePost('device',{endpointHash:hash},family):
+      await fetchJson('/api/gate-push/key',{cache:'no-store',priority:'low',redirect:'error'});
+    if(!current()||status===404||body?.enabled===false)return;
+    if(status!==200||body?.enabled!==true||body.endpointHash!==hash||!isPushId(body.subscriptionId)||
+      !isPushId(body.viewEpoch)||!Number.isSafeInteger(body.serverMs)||body.serverMs<=0||
+      !Array.isArray(body.muted)||!body.muted.every(p=>typeof p==='string'))throw Error();
+    const {viewEpoch,subscriptionId,endpointHash,muted,serverMs}=body;
+    next={viewEpoch,subscriptionId,endpointHash,muted,serverMs,received:performance.now(),family};
+  }catch{if(current())deviceStatus='Не удалось проверить подписку. Попробуйте ещё раз.'}
+  finally{
+    if(current()){
+      if(device&&(!next||next.subscriptionId!==device.subscriptionId||next.viewEpoch!==device.viewEpoch))dropView();
+      device=next||null;
+      deviceReading=false;
+      paintPeerPush();
+      syncPeerView(true,recheck);
+    }
+  }
+}
+function pushChanged(){
+  pushChannel?.postMessage('refresh');
+  return refreshDevice();
+}
+try{
+  pushChannel=new BroadcastChannel('web-peer-push');
+  pushChannel.onmessage=e=>{if(e.data==='refresh')refreshDevice()};
+}catch{}
+$('chatPeer').onclick=e=>{
+  const peer=state.selected;
+  if(!e.isTrusted||!peer||!allowed(peer)||gateLocked()||document.hidden||peerPush.open)return;
+  peerPush.dataset.peer=peer;
+  $('peerPushTitle').textContent=peer;
+  present(peerPush);
+  if(peerPushCapable()&&peer!=='iapeer-system')refreshDevice();
+  else paintPeerPush('Настройка уведомлений для этого чата недоступна.');
+};
+$('peerPushDone').onclick=()=>peerPush.close();
+peerToggle.addEventListener('click',async e=>{
+  const info=device,peer=peerPush.dataset.peer,muted=!peerToggle.checked;
+  const current=()=>peerPush.open&&peer===state.selected&&peer===peerPush.dataset.peer&&
+    info&&info.family===receiptScope&&deviceAllowed()&&allowed(peer);
+  if(!e.isTrusted||peerToggle.disabled||!current()||peer==='iapeer-system')return paintPeerPush();
+  const key=muteKey(info,peer);
+  if(pendingMutes.has(key))return;
+  pendingMutes.set(key,{muted});paintPeerPush();
+  let note='';
+  try{
+    if(await deviceHash()!==info.endpointHash||device?.subscriptionId!==info.subscriptionId||!current())throw Error();
+    const r=await devicePost('mute',{subscriptionId:info.subscriptionId,peer,muted},info.family);
+    if(r.status!==200||r.body?.ok!==true)throw Error();
+    await pushChanged();
+  }catch{
+    note='Изменение не подтверждено. Проверьте настройку ещё раз.';
+    await refreshDevice();
+  }finally{
+    pendingMutes.delete(key);
+    paintPeerPush(current()?note:'');
+  }
+});
+function pauseView(suspend=false){
+  dropView(suspend);
+  ++deviceRead;deviceReading=false;device=null;
+}
+window.addEventListener('gate-suspend',()=>{viewPaused=true;pauseView(true)});
+window.addEventListener('gate-resume',()=>{viewPaused=false;refreshDevice()});
+window.addEventListener('pagehide',()=>{viewAway=true;pauseView()});
+window.addEventListener('pageshow',()=>{if(viewAway){viewAway=false;refreshDevice()}});
+window.addEventListener('online',()=>refreshDevice());
+document.addEventListener('visibilitychange',()=>document.hidden?pauseView():refreshDevice());
+new MutationObserver(()=>{if(peerPushCapable()&&viewPeer!==visiblePeer())syncPeerView()})
+  .observe(chatLog,{childList:true,attributes:true,attributeFilter:['data-peer']});
+setInterval(()=>{
+  if(visiblePeer()&&!deviceReading&&!device&&deviceStatus)refreshDevice();
+  else if(device)syncPeerView(true);
+},4000);
 // Check the *active* worker, not the file that register() just downloaded.
 function workerReady(reg){
   const worker=reg?.active;
@@ -9318,6 +9671,7 @@ async function changePreview(e){
     }
     sent=true;
     if(!await pushPost('preview',data))throw Error();
+    pushChanged();
     if(!current())return;
     pushBusy=false;
     await readPush();
@@ -9423,6 +9777,7 @@ async function changePush(e,enable){
         pushBusy=false;
         await readPush();
       }else if(current())pushStatus('Notifications on',true);
+      pushChanged();
     }else{
       if(full&&!info.sub)throw Error();
       if(!await pushPost('disable',full?{endpoint:info.sub.endpoint}:{}))throw Error();
@@ -9432,6 +9787,7 @@ async function changePush(e,enable){
       if(info.sub)await info.sub.unsubscribe();
       if(!current())return;
       info.sub=null;
+      pushChanged();
       pushStatus('Notifications off',false,!!info.reg&&Notification.permission!=='denied');
     }
   }catch{
@@ -9445,16 +9801,67 @@ window.gatePendingReply=()=>pendingReply?.route||null;
 function acceptReply(route){
   if(typeof route!=='string'||!/^([0-9a-f]{32})$/.test(route))return false;
   cancelEdge();
+  replyJump?.abort();
+  chatLog.querySelector('.push-target')?.classList.remove('push-target');
   if(pendingReply?.route!==route)pendingReply={route};
   queueMicrotask(openPendingReply);
   return true;
 }
 function replyReady(){
-  return !full&&window.gateReady===true&&state.meta?.gatePush===true&&
+  return (full?state.meta?.pushDialog===1:window.gateReady===true&&state.meta?.gatePush===true&&
     receiptScope&&receiptScope===state.meta.sessionFamily&&
-    (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope)&&
+    (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope))&&
     !gateLocked()&&!document.hidden&&navigator.onLine!==false&&state.peers.length&&
     !goingBack&&!screens[level].dialog;
+}
+let replyJump=null;
+function jumpToReply({peer,id,family}){
+  replyJump?.abort();
+  if(!Number.isSafeInteger(id)||id<=0||state.selected!==peer)return;
+  const ctl=replyJump=new AbortController(),{signal}=ctl;
+  const timer=setTimeout(()=>ctl.abort(),12000);
+  const observer=new MutationObserver(find);
+  const cancel=()=>ctl.abort();
+  for(const event of ['pointerdown','wheel','keydown','pagehide','gate-suspend','popstate'])
+    window.addEventListener(event,cancel,{capture:true,signal});
+  signal.addEventListener('abort',()=>{observer.disconnect();clearTimeout(timer)},{once:true});
+  const valid=()=>!signal.aborted&&replyReady()&&family===receiptScope&&allowed(peer)&&state.selected===peer;
+  let checked=false;
+  async function find(){
+    if(!valid())return cancel();
+    if(!state.historyLoaded[peer]||chatLog.dataset.peer!==peer)return;
+    const row=chatLog.querySelector('.msg.in[data-row="'+id+'"]');
+    if(!row){
+      // Reconcile a warm or paged chat only within its existing scope.
+      // Do not touch showAll, the older cursor or another session.
+      if(checked)return;
+      checked=true;
+      const {status,body}=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&scope=sessions',
+        {cache:'no-store',signal,redirect:'error'});
+      if(!valid()||status!==200||!body||!scopedMessages(peer,body,1000)||
+        (body.cutoff??null)!==(state.cutoff[peer]??null)||!body.messages.some(m=>m.id===id&&m.dir==='in'&&!m.kind))return;
+      if(mergeMessages(body.messages))renderLog(true);
+      return;
+    }
+    if(!state.messages.some(m=>m.id===id&&m.peer===peer&&m.dir==='in'&&!m.kind))return cancel();
+    observer.disconnect();
+    requestAnimationFrame(()=>{
+      if(!valid()||!row.isConnected)return cancel();
+      cancel();
+      const box=chatLog.getBoundingClientRect(),r=row.getBoundingClientRect();
+      const top=Math.max(box.top,$('chatHeader').getBoundingClientRect().bottom)+8;
+      const bottom=Math.min(box.bottom,$('composerWrap').getBoundingClientRect().top)-8;
+      iapPin=null;
+      if(disclosure)disclosure.pin=false;
+      chatLog.scrollTop+=Math.round(r.top-top-Math.max(0,(bottom-top-r.height)/2));
+      notePosition();
+      chatLog.querySelector('.push-target')?.classList.remove('push-target');
+      row.classList.add('push-target');
+      setTimeout(()=>row.classList.remove('push-target'),5000);
+    });
+  }
+  observer.observe(chatLog,{childList:true});
+  find();
 }
 async function openPendingReply(){
   const job=pendingReply;
@@ -9479,10 +9886,13 @@ async function openPendingReply(){
     job.busy=true;
     const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),12000);
     try{
-      const res=await fetchJson('/api/gate-push/resolve',{
+      const endpointHash=full?await deviceHash():null;
+      if(full&&!endpointHash){pendingReply=null;return}
+      if(job!==pendingReply||family!==receiptScope||!replyReady())return;
+      const res=await fetchJson(full?'/api/push/resolve':'/api/gate-push/resolve',{
         method:'POST',cache:'no-store',redirect:'error',signal:ctl.signal,
-        headers:{'Content-Type':'application/json','X-Session-Family':family,'X-Owner':'1'},
-        body:JSON.stringify({route:job.route}),
+        headers:{'Content-Type':'application/json','X-Owner':'1',...full?{}:{'X-Session-Family':family}},
+        body:JSON.stringify({route:job.route,...full?{endpointHash}:{}}),
       });
       if(job!==pendingReply)return;
       if(res.status!==200||typeof res.body?.peer!=='string'){
@@ -9490,16 +9900,21 @@ async function openPendingReply(){
         return;
       }
       job.peer=res.body.peer;
+      job.id=res.body.id;
       job.family=family;
-    }finally{clearTimeout(timer);job.busy=false}
+    }catch{if(job===pendingReply)pendingReply=null;return}
+    finally{clearTimeout(timer);job.busy=false}
   }
-  if(!replyReady())return;
+  if(job!==pendingReply||!replyReady())return;
   pendingReply=null;
-  if(job.family!==receiptScope||!allowed(job.peer)||state.selected===job.peer)return;
+  if(job.family!==receiptScope||!allowed(job.peer))return;
   // A notification replaces the current chat; Back goes to the directory.
-  const replace=level===1&&!!screens[level].peer;
-  if(replace)screens[level]={...screens[level],peer:job.peer};
-  selectPeer(job.peer,replace,true);
+  if(state.selected!==job.peer){
+    const replace=level===1&&!!screens[level].peer;
+    if(replace)screens[level]={...screens[level],peer:job.peer};
+    selectPeer(job.peer,replace,true);
+  }
+  jumpToReply(job);
 }
 function takeReplyFragment(event){
   if(location.hash.startsWith('#reply=')&&acceptReply(location.hash.slice(7))){
@@ -9522,8 +9937,8 @@ function takeReplyFragment(event){
 takeReplyFragment();
 window.addEventListener('hashchange',takeReplyFragment);
 navigator.serviceWorker?.addEventListener?.('message',e=>{
-  if(e.origin!==location.origin||e.source?.scriptURL!==new URL('/gate-sw.js',location.origin).href||
-     e.data?.type!=='gate-reply'||full||!acceptReply(e.data.route))return;
+  if(e.origin!==location.origin||e.source?.scriptURL!==new URL(full?'/sw.js':'/gate-sw.js',location.origin).href||
+     e.data?.type!==(full?'web-reply':'gate-reply')||!acceptReply(e.data.route))return;
   e.ports[0]?.postMessage({ok:true});
 });
 for(const type of ['gate-resume','focus','pageshow','online','popstate'])
@@ -9533,7 +9948,8 @@ function initPush(){
   if(full?!pushSupported:state.meta.gatePush!==true)return;
   $('pushBtn').hidden=false;
   pushStatus('Reply notifications');
-  if(full)readPush(true);
+  if(!full&&peerPushCapable())refreshDevice();
+  if(full)readPush(true).finally(()=>refreshDevice());
   else if(pushSupported&&navigator.serviceWorker.getRegistration){
     // Upgrade in place even when the settings panel isn't opened.
     navigator.serviceWorker.getRegistration('/').then(reg=>{
@@ -9555,6 +9971,7 @@ function cancelPush(){
   pushEpoch++;
   pushInfo=null;
   if($('pushDialog')?.open)$('pushDialog').close();
+  if(peerPush.open)peerPush.close();
 }
 window.addEventListener('gate-suspend',cancelPush);
 window.addEventListener('pagehide',cancelPush);

@@ -10,7 +10,7 @@ import type { MessageHub, ConsoleMessage } from './server.ts'
 function reply(m: ConsoleMessage): boolean {
   return m.dir === 'in' && !m.kind && m.intelligence === 'artificial' &&
     NAME_RE.test(m.peer) && m.peer !== 'iapeer-system' && !!m.runtime &&
-    NAME_RE.test(m.runtime) && m.runtime !== 'core' &&
+    NAME_RE.test(m.runtime) && m.runtime !== 'core' && m.topic !== 'delivery-acceptance' &&
     (!!m.text.trim() || !!m.attachments?.length)
 }
 
@@ -18,7 +18,7 @@ function reply(m: ConsoleMessage): boolean {
 // render markdown, read attachments, or include topics / diagnostics. This is
 // an excerpt of user-visible text, not a general-purpose secret scrubber.
 function excerpt(m: ConsoleMessage): { preview: string } | { reason: string } {
-  if (!reply(m) || m.topic === 'delivery-acceptance') return { reason: 'excluded' }
+  if (!reply(m)) return { reason: 'excluded' }
   // The caption is the ordinary message body. Only the fact of attachment
   // is needed, and even the fixed fallback goes through the preview grant.
   const neutral = { preview: m.attachments?.length ? 'Вложение' : 'Новое сообщение' }
@@ -150,8 +150,8 @@ export async function startGatePush(path: string | undefined, hub: MessageHub) {
               controller.enqueue(encoder.encode(line))
             } catch { close() }
           }
-          const off = hub.subscribe(m => {
-            if (!reply(m)) return
+          const off = hub.subscribe((m,notify) => {
+            if (!notify||!reply(m)) return
             emitted.set(m, performance.now() + 15_000)
             send('event: message\ndata: ' + JSON.stringify({ id: m.id, peer: m.peer }) + '\n\n')
           })

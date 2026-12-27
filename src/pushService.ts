@@ -20,12 +20,15 @@ import { RUNTIME } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { previewText, sendPush, type PushMessage, type PushSubscriptionJson, type VapidKeys } from './push.ts'
 import type { ConsoleMessage } from './server.ts'
+import { PushDialogs, pushId } from './pushDialog.ts'
 
 export function subscriptionsFilePath(env: NodeJS.ProcessEnv = process.env): string {
   return join(resolveIapeerRoot(env), 'runtimes', RUNTIME, 'push-subscriptions.jsonl')
 }
 
 export interface StoredSubscription extends PushSubscriptionJson {
+  subscriptionId?: string
+  muted?: string[]
   /** Когда клиент последний раз подтвердил, что подписка жива (ресинк при запуске). */
   seenAt: number
   /** Отметка об удалении — журнал append-only, «удаление» это запись-надгробие. */
@@ -37,10 +40,12 @@ const ROTATE_BYTES = 4 * 1024 * 1024
 /** Append-only журнал подписок: endpoint — ключ, последняя запись побеждает. */
 export class SubscriptionStore {
   private byEndpoint = new Map<string, StoredSubscription>()
+  readonly dialogs = new PushDialogs()
 
   constructor(private file: string) {}
 
   load(): number {
+    for (const endpoint of this.byEndpoint.keys()) this.dialogs.forget(endpoint, true)
     this.byEndpoint.clear()
     for (const path of [`${this.file}.1`, this.file]) {
       if (!existsSync(path)) continue
@@ -52,7 +57,10 @@ export class SubscriptionStore {
             const s = JSON.parse(t) as StoredSubscription
             if (!s?.endpoint) continue
             if (s.removed) this.byEndpoint.delete(s.endpoint)
-            else this.byEndpoint.set(s.endpoint, s)
+            else {
+              s.subscriptionId ??= pushId()
+              this.byEndpoint.set(s.endpoint, s)
+            }
           } catch {
             // порванный хвост после падения — пропускаем строку, не весь журнал
           }
@@ -62,7 +70,7 @@ export class SubscriptionStore {
     return this.byEndpoint.size
   }
 
-  private append(record: StoredSubscription): void {
+  private append(record: StoredSubscription): boolean {
     try {
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
       if (existsSync(this.file) && statSync(this.file).size >= ROTATE_BYTES) {
@@ -70,20 +78,46 @@ export class SubscriptionStore {
         renameSync(this.file, `${this.file}.1`)
       }
       appendFileSync(this.file, `${JSON.stringify(record)}\n`, { mode: 0o600 })
+      return true
     } catch {
       // запись best-effort: диск не должен ломать живую консоль
+      return false
     }
   }
 
   upsert(sub: PushSubscriptionJson): void {
-    const record: StoredSubscription = { ...sub, seenAt: Date.now() }
+    const prior = this.byEndpoint.get(sub.endpoint)
+    const same = prior && prior.keys.auth === sub.keys.auth && prior.keys.p256dh === sub.keys.p256dh
+    // A regular startup resync must not erase another tab's preference.
+    if (!same && prior) this.dialogs.forget(sub.endpoint, true)
+    const record: StoredSubscription = { endpoint: sub.endpoint, keys: sub.keys, seenAt: Date.now(),
+      subscriptionId: same ? prior.subscriptionId : pushId(), muted: same ? prior.muted : [] }
     this.byEndpoint.set(sub.endpoint, record)
     this.append(record)
   }
 
   remove(endpoint: string): void {
     if (!this.byEndpoint.delete(endpoint)) return
+    this.dialogs.forget(endpoint, true)
     this.append({ endpoint, keys: { p256dh: '', auth: '' }, seenAt: Date.now(), removed: true })
+  }
+
+  setMuted(sub: StoredSubscription, peer: string, muted: boolean): boolean {
+    if (this.byEndpoint.get(sub.endpoint) !== sub) return false
+    const peers = new Set(sub.muted)
+    if (muted) peers.add(peer)
+    else peers.delete(peer)
+    const next = { ...sub, subscriptionId: pushId(), muted: [...peers] }
+    if (!this.append(next)) return false
+    this.byEndpoint.set(sub.endpoint, next)
+    this.dialogs.forget(sub.endpoint)
+    return true
+  }
+
+  canNotify(sub: StoredSubscription, peer: string) {
+    const current = this.byEndpoint.get(sub.endpoint)
+    return !!current && current.subscriptionId === sub.subscriptionId && !current.muted?.includes(peer) &&
+      !this.dialogs.visible(sub.endpoint, peer)
   }
 
   list(): StoredSubscription[] {
@@ -163,7 +197,7 @@ export class PushDispatcher {
   }
 
   /** Разослать на все живые подписки владельца; мёртвые — вычистить. */
-  async broadcast(message: PushMessage): Promise<{ sent: number; gone: number; failed: number }> {
+  async broadcast(message: PushMessage, reply?: Pick<ConsoleMessage, 'peer' | 'id'>): Promise<{ sent: number; gone: number; failed: number }> {
     const subs = this.opts.store.list()
     let sent = 0
     let gone = 0
@@ -172,7 +206,11 @@ export class PushDispatcher {
     for (const sub of subs) {
       const until = this.backoffUntil.get(sub.endpoint) ?? 0
       if (until > now) continue // ждём окончания бэкоффа по этому устройству
-      const r = await sendPush(sub, message, this.opts.keys, this.fetchImpl)
+      const allowed = reply ? () => this.opts.store.canNotify(sub, reply.peer) : undefined
+      if (allowed && !allowed()) continue
+      const payload = reply ? { ...message, route: this.opts.store.dialogs.locate(sub.endpoint, reply.peer, reply.id) } : message
+      const r = await sendPush(sub, payload, this.opts.keys, this.fetchImpl, allowed)
+      if ('skipped' in r) continue
       if (r.ok) {
         sent++
         continue
@@ -214,9 +252,9 @@ export class PushDispatcher {
       title: m.peer,
       body,
       url: '/',
-      // Коалесцирование по пиру: серия ответов не превращается в стену баннеров.
-      tag: `msg-${m.peer}`,
-    })
+      // Coalesce redelivery of one event, never two distinct public replies.
+      tag: `msg-${m.peer}-${m.id}`,
+    }, m)
   }
 
   // Claim before network I/O. Only opaque IDs and retention deadlines go

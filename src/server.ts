@@ -30,6 +30,7 @@ import { ownerFiles } from './ownerFiles.ts'
 import { historicalNames } from './primary.ts'
 import { ToolDetails } from './toolDetails.ts'
 import { PhotoStage } from './photoStage.ts'
+import { pushDialogRoute } from './pushDialog.ts'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { CHAT_ID, SendReceipts } from './sendReceipts.ts'
 import { noteFleetSnapshot } from './opencode.ts'
@@ -81,6 +82,7 @@ const swJs = swJsRaw as unknown as string
 
 export interface ConsoleMessage {
   chatId?: string
+  mode?: 'native' | 'iap'
   id: number
   /** ISO instant the console recorded the message (server clock). */
   ts: string
@@ -106,15 +108,14 @@ export interface ConsoleMessage {
 
 const RING_CAP = 500
 
-/** Bounded in-memory message ring + fan-out to live SSE subscribers. Durable
- *  persistence is a subscriber too (cli wires HistoryStore.append via subscribe —
- *  record() calls subscribers synchronously, so the append order equals ring order). */
+/** Synchronous persistence before fan-out. Replayed history is visible over
+ *  SSE but is never an instruction to send another notification. */
 export class MessageHub {
   private ring: ConsoleMessage[] = []
   private nextId = 1
-  private subscribers = new Set<(m: ConsoleMessage) => void>()
+  private subscribers = new Set<(m: ConsoleMessage, notify:boolean) => void>()
 
-  constructor(private cap = RING_CAP) {}
+  constructor(private cap = RING_CAP, private store?:HistoryStore) {}
 
   /** Adopt persisted history: continue ids after `lastId`, pre-fill the ring with the
    *  tail of `messages` (newest last). Call once at boot, before any record(). */
@@ -123,13 +124,15 @@ export class MessageHub {
     this.ring = messages.slice(-this.cap)
   }
 
-  record(m: Omit<ConsoleMessage, 'id'>): ConsoleMessage {
+  record(m: Omit<ConsoleMessage, 'id'>, projection?:{prepare:(m:ConsoleMessage)=>void;notify:boolean}): ConsoleMessage {
     const message: ConsoleMessage = { ...m, id: this.nextId++ }
+    projection?.prepare(message)
+    this.store?.append(message,!!projection)
     this.ring.push(message)
     if (this.ring.length > this.cap) this.ring.splice(0, this.ring.length - this.cap)
     for (const fn of this.subscribers) {
       try {
-        fn(message)
+        fn(message,projection?.notify??true)
       } catch {
         // A broken subscriber must never break the others / the recorder.
       }
@@ -159,7 +162,7 @@ export class MessageHub {
     return this.ring.find(m => m.id === id)
   }
 
-  subscribe(fn: (m: ConsoleMessage) => void): () => void {
+  subscribe(fn: (m: ConsoleMessage, notify:boolean) => void): () => void {
     this.subscribers.add(fn)
     return () => this.subscribers.delete(fn)
   }
@@ -177,6 +180,7 @@ export interface ConsoleServerOptions {
   owner: string
   /** Deliver one message to a fleet peer from the owner's web identity. */
   send: (target: string, message: string, topic?: string, attachments?: string[]) => Promise<SendVerdict>
+  dialog?: import('./dialogBridge.ts').DialogBridge
   hub: MessageHub
   /** Durable history (queries + the /api/file allowlist). Absent in some tests —
    *  the hub ring then backs both. */
@@ -401,7 +405,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const details = new ToolDetails(env)
   const photos = new PhotoStage()
   if(opts.activity)details.listen(mode=>{opts.activity!.primaryEnabled=mode.enabled})
-  const receipts = new SendReceipts(env)
+  const receipts = opts.dialog?.receipts ?? new SendReceipts(env)
   const projected: IncidentIndex = new Map()
   const incidents: IncidentIndex = new Map()
   const ingress = new WebIngress(assessmentRoot(env))
@@ -514,6 +518,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         })
       }
 
+      if (['/api/push/device','/api/push/mute','/api/push/view','/api/push/resolve'].includes(path))
+        return pushDialogRoute(req, url, opts.push?.store, findMessage)
       if (path === '/api/push/key') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
         // Публичный VAPID-ключ → applicationServerKey у клиента. Приватный не
@@ -572,6 +578,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           olderMessagePage: 250,
           olderTurnPage: 50,
           chatReceipts: 1,
+          literalInput: 1, ...(opts.push ? { pushDialog: 1 } : {}),
           strictAlias: 1,
           accessProfile: 'console-v1',
           daemon: router ? { version: router.version ?? null, fleet: (router.fleet ?? 0) >= 1 } : null,
@@ -763,6 +770,12 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           const m = (opts.store?.query({ peer, limit: 1000 }) ?? opts.hub.list())
             .find(x => x.dir === 'out' && x.peer === peer && x.chatId === chatId)
           if (m) row = { status: m.kind ? 'recorded' : 'delivered', messageId: m.id }
+          else if(opts.dialog){
+            try{
+              await opts.dialog.check(peer,chatId)
+              row=receipts.lookup(chatId,peer)
+            }catch{return json(503,{error:'receipt unavailable'})}
+          }
         }
         return Response.json({ peer, chatId, status: row?.status ?? 'unknown',
           ...(row?.messageId ? { messageId: row.messageId } : {}) }, { headers: { 'cache-control': 'no-store' } })
@@ -784,12 +797,15 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             return json(400, { error: `invalid multipart body: ${err instanceof Error ? err.message : String(err)}` })
           }
           peer = String(form.get('peer') ?? '').trim().toLowerCase()
-          message = String(form.get('message') ?? '')
+          // FormData serializes textarea line breaks as CRLF on the wire.
+          message = String(form.get('message') ?? '').replace(/\r\n/g, '\n')
           const topicRaw = String(form.get('topic') ?? '').trim()
           topic = topicRaw || undefined
           for (const entry of form.getAll('files')) {
-            if (entry instanceof File && entry.size > 0) files.push(entry)
+            if (!(entry instanceof File) || !entry.size || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(entry.name)) return json(400,{error:'invalid attachment'})
+            files.push(entry)
           }
+          if(!files.length)return json(400,{error:'missing attachment'})
           if(form.has('stagePeer')){
             if(form.has('peer'))return json(400,{})
             peer=String(form.get('stagePeer'))
@@ -802,6 +818,9 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           } catch (err) {
             return json(400, { error: `invalid JSON body: ${err instanceof Error ? err.message : String(err)}` })
           }
+          if(!body||typeof body!=='object'||Array.isArray(body)||
+            (req.headers.has('x-web-literal')&&Object.keys(body).some(k=>k!=='message'&&k!=='peer')))
+            return json(400,{error:'invalid body'})
           peer = typeof body.peer === 'string' ? body.peer.trim().toLowerCase() : ''
           message = typeof body.message === 'string' ? body.message : ''
           topic = typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim() : undefined
@@ -809,7 +828,12 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
 
         if (peer) ingress.input(peer)
         if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
-        const chatId = req.headers.get('x-chat-id')
+        const chatId = req.headers.get('x-chat-id') ?? (opts.dialog?crypto.randomUUID():null)
+        const literal=req.headers.get('x-web-literal')
+        if(literal!==null&&(literal!=='1'||!req.headers.has('x-chat-id')||!/^application\/json(?:\s*;|$)/i.test(contentType)||
+          !message.trimStart().startsWith('/')||files.length||topic||
+          ['x-confirm-control','x-require-alias','x-alias-revision','x-no-alias'].some(k=>req.headers.has(k))))
+          return json(400,{error:'invalid literal input'})
         if (chatId !== null) {
           if (!CHAT_ID.test(chatId)) return json(400, { error: 'invalid chat id' })
           try {
@@ -876,7 +900,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           || required.slice(1).toLowerCase() in CONTROL_COMMANDS)) return reject('invalid strict alias')
 
         // Slash commands: pure-text messages only (a file with a /caption is a send).
-        if (files.length === 0 && message.trim().startsWith('/')) {
+        if (literal===null && files.length === 0 && message.trim().startsWith('/')) {
           const aliases = peerAliases(peer)
           const command = parseSlashCommand(message, Object.keys(aliases))
           if (req.headers.has('x-no-alias') && command?.kind === 'alias') return reject('alias changed; refresh commands')
@@ -942,9 +966,17 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         // ленты следствие вставало ВЫШЕ причины — владелец видел «Working» над
         // своим пузырём. Причинность держится конструкцией: приём ≤ инжект ≤ busy.
         const acceptedTs = new Date().toISOString()
-        const verdict = await opts.send(peer, message, topic, attachments.length ? attachments : undefined)
+        const outgoing = {
+          ts: acceptedTs, dir:'out' as const, peer, text:message,
+          ...(topic ? { topic } : {}),
+          ...(attachments.length ? { attachments, attachmentNames, attachmentHashes } : {}),
+        }
+        const verdict:SendVerdict & {recorded?:ConsoleMessage} = opts.dialog && chatId
+          ? await opts.dialog.submit({...outgoing,chatId})
+          : await opts.send(peer, message, topic, attachments.length ? attachments : undefined)
         if (!verdict.ok) {
-          log('send.failed', { peer, reason: verdict.detail ?? 'delivery failed' })
+          if (chatId && !verdict.rejected) log('send.unconfirmed', { peer })
+          else log('send.failed', { peer, reason: verdict.detail ?? 'delivery failed' })
           // 200 + ok:false, НЕ 5xx. Две причины, обе принципиальные:
           //  • Семантика: «пир остановлен / не разбудился» — ОЖИДАЕМЫЙ бизнес-исход
           //    запроса, а не отказ шлюза. Запрос обработан, вердикт отрицательный.
@@ -955,15 +987,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           if (chatId && !verdict.rejected) return json(200, { ok: false, peer, chatId, status: 'unknown' })
           return reject(verdict.detail ?? 'delivery failed', 200)
         }
-        const recorded = opts.hub.record({
-          ...(chatId ? { chatId } : {}),
-          ts: acceptedTs,
-          dir: 'out',
-          peer,
-          ...(topic ? { topic } : {}),
-          text: message,
-          ...(attachments.length ? { attachments, attachmentNames, attachmentHashes } : {}),
-        })
+        const recorded = verdict.recorded ?? opts.hub.record({...outgoing,...(chatId ? { chatId } : {})})
         finish('delivered', recorded.id)
         log('send.delivered', { peer, id: recorded.id, attachments: attachments.length })
         return json(200, { ok: true, message: bound.project(recorded) })

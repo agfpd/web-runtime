@@ -59,7 +59,9 @@ export function parseSlashCommand(text: string, aliasKeys: readonly string[] = [
     return { kind: 'control', verb: token, fleet: CONTROL_COMMANDS[token].fleet }
   }
   if (aliasKeys.includes(head)) {
-    return { kind: 'alias', key: head, rest }
+    // Only the delimiter belongs to the command. Everything after it
+    // belongs to the draft, including indentation and the final LF.
+    return { kind: 'alias', key: head, rest: text.trimStart().slice(head.length+1) }
   }
   return null
 }

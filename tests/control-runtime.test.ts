@@ -33,6 +33,10 @@ describe('controlRuntime — which endpoint a control verb addresses', () => {
       expect(engine.controlRuntime('duo')).toBe('opencode')
       engine.noteDelivery('duo', 'claude')
       expect(engine.controlRuntime('duo')).toBe('claude')
+      engine.projectFleet({peers:[{personality:'duo',runtimes:[
+        {runtime:'claude',status:'stopped'}, {runtime:'opencode',status:'live'}]}]})
+      engine.noteDelivery('duo','claude') // a receipt from the old endpoint
+      expect(engine.controlRuntime('duo')).toBe('opencode')
       expect(engine.controlRuntime('nobody')).toBeUndefined()
     } finally {
       engine.stop()

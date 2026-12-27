@@ -1,6 +1,6 @@
 // Discovery runs on the HTTP thread. Read only session_meta, not a potentially
 // multi-GB transcript. Cache identity, not prompts or whole metadata objects.
-import {closeSync,openSync,readSync,statSync} from 'node:fs'
+import {closeSync,constants,fstatSync,openSync,readSync,statSync} from 'node:fs'
 import type {FileHandle} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {join,basename} from 'node:path'
@@ -18,20 +18,30 @@ export function codexRoot(p:any){
     p.parent_thread_id==null&&(p.agent_path==null||p.agent_path==='/root')&&
     (p.id==null||p.session_id==null||p.id===p.session_id)
 }
+// A remote codex-tui can label itself vscode. This shape alone is NEVER
+// discovery evidence. Only a matching supervisor interval can authorize it.
+export function dialogMeta(p:any){
+  return !!p&&typeof p.id==='string'&&(p.session_id==null||p.session_id===p.id)&&
+    !p.isSidechain&&p.parent_thread_id==null&&p.forked_from_id==null&&p.forked_from_thread_id==null&&
+    (p.agent_path==null||p.agent_path==='/root')&&
+    (p.source!==null&&codexRoot(p)||p.source==='vscode'&&p.originator==='codex-tui'&&p.thread_source==='user')
+}
 export function rolloutId(path:string){
   return basename(path,'.jsonl').match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i)?.[0]
 }
 
-type Head={cwd?:string,id?:string,started?:number,root:boolean}
+type Head={cwd?:string,id?:string,started?:number,root:boolean,dialog:boolean}
 const cache=new Map<string,{stamp:string,head?:Head}>()
-export function sessionHead(path:string):Head|undefined {
+export function sessionHead(path:string,fileKey?:string):Head|undefined {
   const st=statSync(path)
-  if(!st.isFile())return
+  if(!st.isFile()||fileKey&&(st.nlink!==1||st.dev+':'+st.ino!==fileKey))return
   const stamp=[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs].join(':')
   const hit=cache.get(path)
   if(hit?.stamp===stamp)return hit.head
-  const fd=openSync(path,'r')
+  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try{
+    const current=fstatSync(fd)
+    if(!current.isFile()||current.dev!==st.dev||current.ino!==st.ino)return
     const buf=Buffer.allocUnsafe(Math.min(MAX,st.size))
     let n=0
     while(n<buf.length){
@@ -46,7 +56,8 @@ export function sessionHead(path:string):Head|undefined {
     const head=meta?.type==='session_meta'?{
       cwd:typeof p?.cwd==='string'?p.cwd:undefined,id:typeof id==='string'?id:undefined,
       started:Date.parse(meta.timestamp??p?.timestamp),
-      root:codexRoot(p)&&(!fileId||!id||fileId===id)
+      root:codexRoot(p)&&(!fileId||!id||fileId===id),
+      dialog:!meta.isSidechain&&dialogMeta(p)&&fileId===id
     }:undefined
     if(cache.size>=4096)cache.delete(cache.keys().next().value!)
     cache.set(path,{stamp,head})

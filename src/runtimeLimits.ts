@@ -9,6 +9,7 @@ import {windows} from './panel.ts'
 import {sessionHead} from './sessionHead.ts'
 import {type Owner,owner,processes,small,openRoot} from './supervised.ts'
 import {CodexScope} from './codexScope.ts'
+import {activeDialog,dialogEnd,dialogFile,sameDialog,type DialogInterval} from './dialogBinding.ts'
 import {identifier} from './mcp.ts'
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -74,18 +75,19 @@ export function claudeInfo(dir:string,states:string,cwd:string,child:Owner):{lim
 export function claudeSample(dir:string,states:string,cwd:string,child:Owner):Sample{
   return claudeInfo(dir,states,cwd,child).limits
 }
-function rootId(file:string,cwd:string){
-  if(!lstatSync(file).isFile())return
-  const head=sessionHead(file),sid=head?.id
-  if(!head?.root||!sid||!uuid.test(sid)||!file.endsWith('-'+sid+'.jsonl')||
+function rootId(file:string,cwd:string,dialog?:DialogInterval){
+  const st=lstatSync(file)
+  if(!st.isFile()||dialog&&(!dialogFile(dialog,st)||dialog.path!==file))return
+  const head=sessionHead(file,dialog?.fileKey),sid=head?.id
+  if(!head||!(dialog?head.dialog&&dialog.threadId===sid:head.root)||!sid||!uuid.test(sid)||!file.endsWith('-'+sid+'.jsonl')||
      !head.cwd||realpathSync(head.cwd)!==cwd)return
   return sid
 }
-export function codexSample(file:string,cwd:string,start:number):Sample{
-  const sid=rootId(file,cwd)
+export function codexSample(file:string,cwd:string,start:number,dialog?:DialogInterval):Sample{
+  const sid=rootId(file,cwd,dialog)
   if(!sid)return []
-  const scope=new CodexScope(sid)
-  const rows=readTailObjects(file,512*1024).filter(o=>scope.accept(o))
+  const scope=new CodexScope(sid,dialog)
+  const rows=readTailObjects(file,512*1024,undefined,dialog).filter(o=>scope.accept(o))
   const sample=rows.reverse().find((r:any)=>r?.type==='event_msg'&&r.payload?.type==='token_count'&&r.payload.rate_limits?.limit_id==='codex') as any
   return sample&&Date.parse(sample.timestamp)>=start?windows([sample]):[]
 }
@@ -94,25 +96,26 @@ export function codexSample(file:string,cwd:string,start:number):Sample{
 type Cursor={key:string,size:number,stamp:string,offset:number,edge:string,scope:CodexScope,model?:Model}
 const cursors=new Map<string,Cursor>()
 const scanLimit=32*1024*1024
-export async function codexModel(file:string,cwd:string,start:number){
-  const sid=rootId(file,cwd)
+export async function codexModel(file:string,cwd:string,start:number,dialog?:DialogInterval){
+  const sid=rootId(file,cwd,dialog)
   if(!sid)return
   const fd=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW)
   try{
     const st=await fd.stat()
-    if(!st.isFile())return
-    const key=JSON.stringify([sid,cwd,start,st.dev,st.ino]),size=st.size,stamp=st.mtimeMs+':'+st.ctimeMs
+    if(!st.isFile()||dialog&&!dialogFile(dialog,st))return
+    const floor=dialog?.from??0,size=dialogEnd(dialog,st.size)
+    const key=JSON.stringify([sid,cwd,start,st.dev,st.ino,dialog?.generation,dialog?.epoch,floor]),stamp=st.mtimeMs+':'+st.ctimeMs
     const old=cursors.get(file)
     if(old?.key===key&&old.size===size&&old.stamp===stamp)return old.model
     // A truncate and rewrite can look like append even with the same inode.
     const edge=async(offset:number)=>{
-      const tail=Buffer.allocUnsafe(Math.min(offset,256))
+      const tail=Buffer.allocUnsafe(Math.min(offset-floor,256))
       if(tail.length&&(await fd.read(tail,0,tail.length,offset-tail.length)).bytesRead!==tail.length)throw Error()
       return createHash('sha256').update(tail).digest('hex')
     }
     const prev=old?.key===key&&old.size<size&&size-old.offset<=scanLimit&&old.edge===await edge(old.offset)?old:undefined
-    const from=prev?.offset??Math.max(0,size-scanLimit)
-    const scope=Object.assign(new CodexScope(sid),prev?.scope)
+    const from=prev?.offset??Math.max(floor,size-scanLimit)
+    const scope=Object.assign(new CodexScope(sid,dialog),prev?.scope)
     let model=prev?.model,offset=from
     const buf=Buffer.allocUnsafe(size-from)
     for(let n=0;n<buf.length;){
@@ -123,7 +126,7 @@ export async function codexModel(file:string,cwd:string,start:number){
     let i=0
     for(let end;(end=buf.indexOf(10,i))>=0;i=end+1){
       offset=from+end+1
-      if((!prev&&from&&i===0)||end-i>2*1024*1024)continue
+      if((!prev&&from>floor&&i===0)||end-i>2*1024*1024)continue
       const line=buf.subarray(i,end)
       if(!line.includes('turn_context')&&!line.includes('task_started')&&!line.includes('session_meta')&&
          !line.includes('turn_aborted')&&!line.includes('task_complete')&&!line.includes('token_count')&&
@@ -195,13 +198,28 @@ export async function runtimeLimits(peer:string,env:NodeJS.ProcessEnv,legacy=fal
     const rows=await processes()
     await Promise.all(active.map(async rt=>{
       try{
+        if(rt==='codex'){
+          const b=await activeDialog(peer,cwd,env,rows)
+          if(b!==undefined){
+            if(!b)return
+            const limits=codexSample(b.path,cwd,b.startedAt,b)
+            const model=legacy?undefined:await codexModel(b.path,cwd,b.startedAt,b).catch(()=>undefined)
+            const current=await activeDialog(peer,cwd,env)
+            if(current&&sameDialog(b,current)&&dialogEnd(b,Infinity)<=dialogEnd(current,Infinity)){
+              result.codex=limits
+              if(model)(result.models??={}).codex=model
+            }
+            return
+          }
+        }
         const path=join(root,'state','supervisor',rt+'-'+peer+'.pid')
         const child=owner(path,rows)
         if(!child)return
         const {limits,model}=await sample(rt,child,cwd,env,legacy)
         if(!limits.length&&!model)return
         const current=owner(path,await processes())
-        if(current?.pid===child.pid&&current.token===child.token){
+        if(current?.pid===child.pid&&current.token===child.token&&
+           (rt!=='codex'||await activeDialog(peer,cwd,env)===undefined)){
           result[rt]=limits
           if(model)(result.models??={})[rt]=model
         }

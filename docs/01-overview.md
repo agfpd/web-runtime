@@ -10,11 +10,12 @@ browser console as one more runtime of the same identity — runtime id `web`.
 serves a single loopback HTTP surface:
 
 1. **Chat.**
-   - *Inbound (owner → fleet):* the browser POSTs a message; the console passes it
-     unchanged by default to `iapeer send <peer>` FROM the owner's web
-     identity (`PEER_RUNTIME=web`) — the recipient sees `from-runtime=web` and knows
-     to reply with `send_to_peer(<owner>, runtime="web")`.
-   - *Outbound (fleet → owner):* the daemon delivers envelopes addressed to the
+   - *Inbound (owner → fleet):* Web uses the registered owner's CLI identity.
+     An ordinary message to a managed Codex is native input. The core, not the
+     browser, decides the route. Older sessions and other supported engines
+     use the explicit [IAP compatibility path](05-dialog.md).
+   - *Outbound (fleet → owner):* public Codex root replies arrive via a separate
+     cursor independently of activity monitoring. The daemon also delivers envelopes addressed to the
      owner's web face into this process's STDIN (the supervisor-hosted session
      `web-<owner>`); the console parses them (CDATA-aware, read-both codec port) and
      pushes them to connected browser pages over SSE. History is durable: a JSONL

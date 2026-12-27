@@ -1,4 +1,6 @@
-import {codexRoot,rolloutId,sessionHead} from './sessionHead.ts'
+import {realpathSync} from 'node:fs'
+import {codexRoot,dialogMeta,rolloutId,sessionHead} from './sessionHead.ts'
+import type {DialogInterval} from './dialogBinding.ts'
 
 // One fence for reader, catch-up, inbound cause, limits and action replay.
 // Explicit ownership always wins over proximity. Legacy response items and
@@ -11,13 +13,14 @@ export class CodexScope {
   started=false
   accepted=false
   private rejected=false
-  constructor(public session?:string){}
-  static file(path:string){
-    const scope=new CodexScope(rolloutId(path))
+  constructor(public session?:string,public dialog?:DialogInterval){}
+  static file(path:string,dialog?:DialogInterval){
+    const scope=new CodexScope(rolloutId(path),dialog)
     try{
-      const head=sessionHead(path)
+      const head=sessionHead(path,dialog?.fileKey)
       if(head?.id)scope.session=head.id
-      scope.rejected=!!head&&!head.root
+      scope.rejected=dialog?!head?.dialog||dialog.path!==path||dialog.threadId!==head.id||
+        !head.cwd||realpathSync(head.cwd)!==realpathSync(dialog.cwd):!!head&&!head.root
     }catch{scope.rejected=true}
     return scope
   }
@@ -32,11 +35,12 @@ export class CodexScope {
     const p=o.payload
     if(o.type==='session_meta'){
       const id=p?.id??p?.session_id
-      if(!codexRoot(p)||(this.session&&id!=null&&id!==this.session))this.rejected=true
+      if(!(this.dialog?dialogMeta(p):codexRoot(p))||(this.session&&id!=null&&id!==this.session))this.rejected=true
       else if(typeof id==='string')this.session=id
       return !this.rejected
     }
     if(!p||typeof p!=='object')return false
+    if(this.dialog&&(p.isSidechain||p.parent_thread_id!=null||p.agent_path!=null&&p.agent_path!=='/root'))return false
     if((p.thread_id!=null&&p.thread_id!==this.session)||
        (p.session_id!=null&&p.session_id!==this.session))return false
     const id=p.turn_id
@@ -51,13 +55,16 @@ export class CodexScope {
     }else{
       if(this.turn&&id!=null&&id!==this.turn)return false
       // A bounded tail may begin in the middle of a long turn. Restore
-      // association only from native context or a thread-bound usage row.
+      // association only from native context, a thread-bound usage row,
+      // or a typed item on the supervisor's exact thread. An item alone
+      // proves neither the start time nor which input caused the turn.
       if(o.type==='event_msg'&&(p.type==='task_complete'||p.type==='turn_aborted')){
         this.terminal=true
         this.inTask=false
       }
       else if(this.terminal)return false
-      else if(!this.turn&&id&&(o.type==='turn_context'||o.type==='token_usage_record'&&p.thread_id&&p.root_turn_id===id)){
+      else if(!this.turn&&id&&(o.type==='turn_context'||o.type==='token_usage_record'&&p.thread_id&&p.root_turn_id===id||
+        this.dialog&&o.type==='event_msg'&&p.type==='item_completed'&&p.thread_id===this.session&&p.item?.id)){
         this.turn=id
         this.inTask=true
       }

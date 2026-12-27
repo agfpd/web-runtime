@@ -77,6 +77,7 @@ try{
   writeFileSync(sink,`#!/bin/sh
 set -eu
 case "$1" in
+  submission) [ "$*" = 'submission --protocol --binary-only --dialog' ] || exit 1; echo '{"version":2,"ready":false}';;
   live-runtime) echo codex;;
   send)
     [ "$2:$3" = alpha:--message-file ] && [ "$PEER_IDENTITY:$PEER_RUNTIME" = web-demo:web ] || exit 1

@@ -104,8 +104,10 @@ output. See the separate protected detail requests below. `/activity off`
 removes the peer from the activity stream and panel summary. Pane freshness
 can help discover a transcript; it cannot extend the panel's Codex work clock.
 
-Codex activity, history windows, previews, action replay and quota use the
-root CLI rollout, never a helper with the same cwd and session ID. Explicit
+On a [managed dialog](05-dialog.md), the supervisor's pinned root intervals
+take precedence for activity, history windows, previews, action replay and
+quota. The following legacy rules only apply to non-managed sessions:
+use the root CLI rollout, never a helper with the same cwd and session ID. Explicit
 non-CLI sources are excluded. Legacy roots without source tags are supported.
 Discovery uses the initial cwd and file modification time (resume can append
 to an old session). If several recent roots compete and a supervisor PID
@@ -169,7 +171,7 @@ interruption; earlier blocks show their own action counts. Completed token
 statistics, when known, are inside the last disclosure. A failed send marks
 its block even when closed.
 
-Delivery only suppresses a repeated final or accepted owner-Web preview in
+In legacy activity, delivery only suppresses a repeated final or accepted owner-Web preview in
 the display; every real message, attachment and IAP receipt is retained.
 Without a common delivery ID, the comparison is conservative: exact complete
 non-placeholder text in a non-system incoming message from the same peer

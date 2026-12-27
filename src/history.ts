@@ -58,6 +58,7 @@ export interface HistoryQuery {
 /** Append-log backed message store. `load()` once at boot; `append()` per message
  *  (the MessageHub calls it via its persist hook). */
 export class HistoryStore {
+  private separateTail=false
   private messages: ConsoleMessage[] = []
   private byId = new Map<number, ConsoleMessage>()
   lastId = 0
@@ -75,7 +76,9 @@ export class HistoryStore {
     for (const path of [`${this.file}.1`, this.file]) {
       if (!existsSync(path)) continue
       try {
-        chunks.push(...parseLines(readFileSync(path, 'utf8')))
+        const raw=readFileSync(path,'utf8')
+        if(path===this.file)this.separateTail=!!raw&&!raw.endsWith('\n')
+        chunks.push(...parseLines(raw))
       } catch {
         // Unreadable predecessor must not kill the console boot.
       }
@@ -87,7 +90,21 @@ export class HistoryStore {
     return this.messages.length
   }
 
-  append(m: ConsoleMessage): void {
+  append(m: ConsoleMessage, durable=false): void {
+    try {
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
+      if (existsSync(this.file) && statSync(this.file).size >= this.rotateBytes) {
+        rmSync(`${this.file}.1`, { force: true })
+        renameSync(this.file, `${this.file}.1`)
+      }
+      appendFileSync(this.file, (this.separateTail?'\n':'')+JSON.stringify(m)+'\n', { mode: 0o600, flush:durable })
+      this.separateTail=false
+    } catch (err) {
+      this.separateTail=true
+      if(durable)throw err
+      // Persistence is best-effort per message: a full disk must not break live chat.
+      // The in-memory copy stays authoritative for this process's lifetime.
+    }
     this.messages.push(m)
     this.byId.set(m.id, m)
     if (this.messages.length > this.memoryMax) {
@@ -95,17 +112,6 @@ export class HistoryStore {
       for (const d of dropped) this.byId.delete(d.id)
     }
     if (m.id > this.lastId) this.lastId = m.id
-    try {
-      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
-      if (existsSync(this.file) && statSync(this.file).size >= this.rotateBytes) {
-        rmSync(`${this.file}.1`, { force: true })
-        renameSync(this.file, `${this.file}.1`)
-      }
-      appendFileSync(this.file, `${JSON.stringify(m)}\n`, { mode: 0o600 })
-    } catch {
-      // Persistence is best-effort per message: a full disk must not break live chat.
-      // The in-memory copy stays authoritative for this process's lifetime.
-    }
   }
 
   get(id: number): ConsoleMessage | undefined {

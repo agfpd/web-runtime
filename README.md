@@ -7,12 +7,14 @@ served from a single loopback HTTP process.
 Like `telegram-runtime` makes a person a peer through Telegram, `web-runtime` makes a
 browser one more runtime of the owner's single identity:
 
-- **Chat.** A message typed in the console is delivered to the target peer through the
-  daemon FROM the owner's identity (`from-runtime=web`). A peer's reply sent with
+- **Chat.** On a dialog-capable core, Web submits ordinary text as the owner's
+  native Codex input and records each public reply from the selected root.
+  See [dialog, upgrades and rollback](docs/05-dialog.md) for the compatibility
+  path, controls and notification settings. A peer's explicit message sent with
   `send_to_peer(<owner>, runtime="web")` lands on this process's stdin as an IAP
   envelope and is pushed live into the open browser page (SSE). Both directions carry
-  attachments: uploads (button / drag&drop / paste) travel as `iapeer send
-  --attachment`; downloads use allowlisted endpoints. History is durable (JSONL,
+  attachments: uploads (button / drag&drop / paste) travel as separate
+  attachment arguments; downloads use allowlisted endpoints. History is durable (JSONL,
   survives restarts). With `mediaThumb` support, visible album tiles request small
   images (`?thumb=1`, up to 640 px for photos and 512 px for video posters).
   Tap a photo for a larger preview. On the owner-file route both PNG sizes use

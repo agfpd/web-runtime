@@ -8,6 +8,7 @@ fleet panel — as one more runtime of the owner's single identity (runtime id `
 - [02 — Quickstart](02-quickstart.md) — install, connect the owner, first session.
 - [03 — Configuration](03-configuration.md) — port, discovery, environment knobs.
 - [04 — HTTP surface](04-http-surface.md) — the loopback API the client consumes.
+- [05 — Owner dialog](05-dialog.md) — native Codex, notifications, transition and rollback.
 
 ## 0.22.12
 
