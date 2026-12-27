@@ -183,6 +183,16 @@ forced layout and the following frame separately. The folded-history test
 starts with an empty DOM. These are synthetic, direct-Web checks, not a
 measurement of physical phone frame rate or gateway/network latency.
 
+On iOS and iPadOS, including home-screen installations, only native history
+owns the Back gesture. Touch events neither move the chat nor commit Back;
+a cancelled gesture without a traversal leaves the chat open. Other installed
+clients retain the edge fallback. If history changes while the gateway
+protects the page, the client reconciles only the current same-document
+position when that session regains access (including authorized local
+sessions). It does not repeat the traversal or reopen confirmations.
+`phone-navigation.mjs` combines synthetic drags with real browser history
+entries and simulated access transitions, not the iOS compositor.
+
 Direct native shell calls to `iapeer self-fresh` are session maintenance, not
 activity steps. The console hides the call and its paired result before SSE and
 turn storage. It matches the structured command of the native shell tool, not
