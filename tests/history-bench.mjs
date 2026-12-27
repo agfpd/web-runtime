@@ -107,7 +107,11 @@ await runLab({pkg,pw,engine,out,view:'402x812',theme:'dark',mode:'detailed'},asy
     }
     state.messages=messages
     state.turns.alpha=turns
-    state.showAll.alpha=state.noOlder.alpha=state.noOlderTurns.alpha=true
+    // Inject the entire bounded view, not a simulated earlier-page click
+    // (which would also render the non-ledger start marker on new clients).
+    state.showAll.alpha=false
+    state.cutoff.alpha=null
+    state.noOlder.alpha=state.noOlderTurns.alpha=true
     state.sessionStarts.alpha=[]
     const times=[]
     for(let i=0;i<6;i++){
