@@ -20,6 +20,9 @@ export async function checkStamps(page, ids, wav) {
         const original = await row.locator('.mtext').textContent()
         const a = await time.boundingBox(), b = await speaker.boundingBox()
         assert.ok(a.x+a.width<=b.x)
+        assert.ok(b.width>=44&&b.height>=44)
+        const icon=await speaker.locator('svg').boundingBox()
+        assert.deepEqual([icon.width,icon.height],[14,14])
         const n = calls.length
         // Approach the gap from both sides, rather than using only centres.
         await page.touchscreen.tap(a.x+a.width-2,a.y+a.height/2)

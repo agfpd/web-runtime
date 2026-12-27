@@ -30,9 +30,11 @@ async function measure(label){
   const metrics=await page.evaluate(()=>{
     const rect=sel=>document.querySelector(sel).getBoundingClientRect()
     const v=visualViewport
-    const button=rect('#attachBtn'), right=rect('#sendBtn'), log=document.querySelector('#log')
+    const button=rect('#cmdBtn'), right=rect('#sendBtn').width?rect('#sendBtn'):rect('#micBtn')
+    const input=rect('#input'), log=document.querySelector('#log')
     return {area:v.height, pan:v.offsetTop, active:document.activeElement.id,
       font:getComputedStyle(document.querySelector('#input')).fontSize,
+      input:[input.x,input.width], menu:button.width,
       x:[button.left,innerWidth-right.right],gap:v.height+v.offsetTop-rect('#island').bottom,
       widthExcess:document.documentElement.scrollWidth-innerWidth,
       chatExcess:log.scrollWidth-log.clientWidth, tail:Math.round(log.scrollHeight-log.clientHeight-log.scrollTop),
@@ -44,10 +46,43 @@ async function measure(label){
   if(strict){
     assert.equal(metrics.widthExcess,0);assert.equal(metrics.chatExcess,0)
     assert.equal(metrics.font,'16px')
+    assert.equal(metrics.menu,44)
+    assert.equal(metrics.x[0],metrics.x[1])
     assert.ok(metrics.x.every(n=>n>=0) && metrics.gap>=0 && metrics.gap<=48 && metrics.available>80 && metrics.header>=0)
     assert.deepEqual(metrics.doc,[0,0])
     assert.ok(Math.abs(metrics.tail)<3)
     if(label==='open'||label==='again') assert.equal(metrics.active,'input')
+  }
+  return metrics.input
+}
+async function hitTargets(){
+  await page.evaluate(()=>{
+    const incoming=state.messages.filter(m=>m.peer===state.selected&&m.dir==='in')
+    const stamp=(n,text)=>Object.assign(incoming.at(-n),{text,runtime:'codex'})
+    stamp(1,'Hi')
+    stamp(2,'Read ['+'a linked title '.repeat(4)+'](https://example.invalid/) before tapping')
+    stamp(3,'- one\n- two')
+    renderLog()
+  })
+  for(const width of [320,402]){
+    await page.setViewportSize({width,height:874})
+    await settle()
+    const head=q('#log .thead').last()
+    assert.ok((await head.boundingBox()).height>=44)
+    for(const row of (await q('#log .msg.in').all()).slice(-3)){
+      await row.evaluate(el=>el.scrollIntoView({block:'center'}))
+      await settle()
+      const hit=await row.evaluate(el=>{
+        const button=el.querySelector('.spk'), b=button.getBoundingClientRect()
+        const icon=button.querySelector('svg').getBoundingClientRect()
+        const free=[...el.querySelectorAll('a,.sourceToggle')].every(n=>
+          [...n.getClientRects()].every(r=>r.right<=b.left||r.bottom<=b.top))
+        const active=[b.left+1,b.right-1].every(x=>[b.top+1,b.bottom-1].every(y=>
+          button.contains(document.elementFromPoint(x,y))))
+        return {size:[b.width,b.height],icon:[icon.width,icon.height],free,active}
+      })
+      assert.deepEqual(hit,{size:[44,44],icon:[14,14],free:true,active:true})
+    }
   }
 }
 try{
@@ -68,6 +103,7 @@ try{
   })
   console.log('isolation',boundary)
   assert.equal(boundary.origin,'null');assert.equal(boundary.ok.length,4);assert.equal(boundary.blocked,true)
+  if(strict){await select();await hitTargets()}
   await page.goto(url)
   await select()
   await page.evaluate(()=>{
@@ -79,10 +115,15 @@ try{
     renderLog()
   })
   await settle()
-  await measure('full')
+  const idle=await measure('full')
+  await q('#input').focus()
+  if(strict)assert.deepEqual(await q('#input').evaluate(el=>{
+    const r=el.getBoundingClientRect();return [r.x,r.width]
+  }),idle)
   await q('#input').fill('Keep this draft')
   await geometry(488,120)
-  await measure('open')
+  const typing=await measure('open')
+  if(strict)assert.deepEqual(typing,idle)
   await q('#input').blur()
   await geometry(874,0)
   await measure('closed')

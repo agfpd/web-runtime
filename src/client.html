@@ -791,8 +791,9 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #composer {gap:3px}
   #composer .iconbtn,#composer #input {background:color-mix(in srgb,var(--label) 14%,var(--bg));border:2px solid transparent;background-clip:padding-box;box-shadow:inset 0 1px 1px #ffffff45}
   #composer #input {padding:9px 12px;min-height:44px;line-height:22px}
-  #composer #cmdBtn {order:-1;flex:0 0 95px;width:95px;font-size:0;background:#3478ef;background-clip:padding-box;box-shadow:inset 0 0 0 3px #292929,inset 0 2px 3px #fff5}
-  #composer #cmdBtn:after {content:'☰  Меню';font:600 15px/20px system-ui}
+  /* Same tap grid with a draft, the keyboard or an empty field. */
+  #composer #cmdBtn {order:-1;font-size:0;background:#3478ef;background-clip:padding-box;box-shadow:inset 0 0 0 3px #292929,inset 0 2px 3px #fff5}
+  #composer #cmdBtn:after {content:'☰';font:600 18px/20px system-ui}
   #composer #attachBtn svg:first-child {display:none}
   #composer #attachBtn svg.clipIcon {display:block;width:24px;height:24px}
   #composer #micBtn {order:3}
@@ -801,11 +802,7 @@ body:not(.detailed) .tcard.private .thdr {cursor:default}
   #composer #sendBtn:disabled {background:transparent}
   #composer #sendBtn:disabled svg {width:19px;height:19px}
   #composer #micBtn svg {height:26px;width:26px}
-  #composer:has(#input:focus,#input:not(:placeholder-shown)) #cmdBtn {width:44px;flex-basis:44px}
-  #composer:has(#input:focus,#input:not(:placeholder-shown)) #cmdBtn:after {content:'☰';font-size:18px}
   @media (max-width:375px) {
-    #composer #cmdBtn {width:44px;flex-basis:44px}
-    #composer #cmdBtn:after {content:'☰';font-size:18px}
     #chatHeader {padding-inline:8px}
     #back:has(#unreadTotal:not(:empty)){width:62px}
   }
@@ -1179,6 +1176,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 }
 @media (pointer:coarse),(max-width:720px) {
   #log .turn {--action-height:40px;--branch:12px}
+  #log .turn .thead {min-height:var(--tap)}
 }
 #log .turn .flat .thdr, body:not(.detailed) #log .turn .private .thdr {cursor:default}
 body:not(.detailed) #log .turn .private .thdr .chev {display:none}
@@ -1386,6 +1384,24 @@ body:not(.detailed) #log .turn .private .thdr .chev {display:none}
     font:400 10.5px/13px system-ui;font-variant-numeric:tabular-nums
   }
 #log .with-album>.att {padding-inline:10px}
+@media (pointer:coarse),(max-width:720px) {
+  /* Give speech its own lane, not an invisible overlay on the previous
+     line's links or the time/source button. Rich blocks keep their footer. */
+  #log .has-speech .spk {
+    min-width:var(--tap);min-height:var(--tap);margin:0;padding:0;
+    justify-content:center;vertical-align:middle
+  }
+  body:not(.novoice) #log .has-speech.compact-time:not(.details):has(.md>p:last-child) {
+    --extra:0px;min-height:var(--tap);padding-right:var(--tap);
+    display:flex;flex-direction:column;justify-content:center
+  }
+  body:not(.novoice) #log .has-speech.compact-time:not(.details):has(.md>p:last-child)>.mmeta {
+    right:var(--tap);bottom:6px
+  }
+  #log .has-speech.compact-time:not(.details):has(.md>p:last-child) .spk {
+    position:absolute;left:100%;bottom:-6px;align-items:flex-end;padding-bottom:6px
+  }
+}
 .argv {display:block;white-space:pre-wrap;tab-size:2}
 .arg-name,.arg-value {display:block;overflow-wrap:anywhere;word-break:normal}
 .arg-name {color:var(--secondary-label);font-size:11px;margin-top:5px}
