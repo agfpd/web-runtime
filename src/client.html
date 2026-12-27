@@ -2502,7 +2502,7 @@ function restoreTurn(t){
     startedAt: t.startedAt, afterId: t.afterId, awaitingOwnMsg: false,
     inbound: t.inbound || null, inboundOpen: false,
     steps: (t.steps || []).map(s => ({ ...s, open: false })),
-    byCall: Object.create(null), thinking: false, tokens: t.tokens,
+    byCall: Object.create(null), tokens: t.tokens,
     live: false, durationMs: t.durationMs, collapsed: true, bodiesTrimmed: !!t.bodiesTrimmed,
   };
 }
@@ -3399,6 +3399,9 @@ function parkChat(){
 
 const paintedRows = new WeakMap();
 function renderLog(keepScroll,reuse) {
+  // A structural render already consumes all accepted activity, including
+  // a turn finished just before its message, rebind or peer switch.
+  cancelTurnPaint();
   const same=chatLog.dataset.peer===state.selected;
   if(same)syncReading();
   else {refreshing('catchup',false);chatLog.dataset.peer=state.selected||'';readingAnchor=null;followTail=true;$('latest').hidden=true}
@@ -4366,8 +4369,46 @@ function updateBlock(node,html){
   patchHistoryNode(node,tpl.content.firstElementChild);
   paintedBlocks.set(node,html);
 }
+// Only presentation may wait. Keep one dirty identity, not a queue of
+// events, closures or private DOM. Starts/rebinds rebuild synchronously.
+let dirtyTurn=null,turnFrame=null;
+function cancelTurnPaint(){
+  pauseTurnPaint();
+  dirtyTurn=null;
+}
+function armTurnPaint(){
+  if(!dirtyTurn||turnFrame!==null||gateLocked())return;
+  turnFrame=requestAnimationFrame(()=>{
+    turnFrame=null;
+    if(gateLocked())return;
+    const {t,scope,tokensOnly}=dirtyTurn;
+    dirtyTurn=null;
+    if(scope!==receiptScope||t.peer!==state.selected||turnById(t.peer,t.key)!==t)return;
+    patchTurn(t,tokensOnly?'tokens':undefined);
+  });
+}
+function queueTurnPaint(t,tokensOnly=false){
+  if(t.peer!==state.selected)return;
+  if(dirtyTurn?.t===t)dirtyTurn.tokensOnly&&=tokensOnly;
+  else dirtyTurn={t,scope:receiptScope,tokensOnly};
+  armTurnPaint();
+}
+// A suspended browser can pause rAF indefinitely. The ledger is already
+// current; resume only for the same turn and verified family. Revocation,
+// card teardown and the stream cursor never depend on this callback.
+function pauseTurnPaint(){
+  if(turnFrame!==null)cancelAnimationFrame(turnFrame);
+  turnFrame=null;
+}
+window.addEventListener('gate-suspend',pauseTurnPaint);
+window.addEventListener('gate-resume',armTurnPaint);
+window.addEventListener('pagehide',pauseTurnPaint);
+window.addEventListener('pageshow',armTurnPaint);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)armTurnPaint()});
+
 function patchTurn(t,change) {
   if(t.peer!==state.selected)return;
+  if(dirtyTurn?.t===t)cancelTurnPaint(); // explicit disclosure before the frame
   const blocks=blocksForTurn(t);
   const nodes=blocks.map(b=>chatLog.querySelector('.turn[data-block="'+CSS.escape(b.ref)+'"]'));
   if(nodes.some(n=>!n)||nodes.length!==chatLog.querySelectorAll('.turn[data-turn="'+CSS.escape(t.key)+'"]').length){
@@ -4401,7 +4442,6 @@ function turnById(peer, id) {
 // свертке все и дублируется»). Дубль теперь непредставим по построению.
 function handleActivity(e) {
   if(gateLocked())return;
-  if(e.peer===state.selected)syncReading();
   const peer = e.peer;
   const arr = turnsFor(peer);
   const known = e.turnId ? turnById(peer, e.turnId) : null;
@@ -4421,7 +4461,7 @@ function handleActivity(e) {
       afterId: turnAnchorFrom(e, maxMsgIdFor(peer)),
       awaitingOwnMsg: activeAttempt(peer),
       inbound: null, inboundOpen: false,
-      steps: [], byCall: Object.create(null), thinking: false, tokens: null,
+      steps: [], byCall: Object.create(null), tokens: null,
       live: true, durationMs: 0, collapsed: false,
     };
     // Легаси-события без идентичности (не должно случаться — клиент и сервер один
@@ -4448,7 +4488,7 @@ function handleActivity(e) {
       // Действительно новый ход. Другой ход пира, зависший живым (пропущенный
       // turn-end: разрыв SSE, рестарт сервера посреди хода), — запечатать: двух
       // живых ходов у пира не бывает, его durable-истина догонит при загрузке.
-      for (const t of arr) if (t.live) { t.live = false; t.incomplete = true; t.thinking = false; t.collapsed = !t.keepIap && !hasDisclosure(t); }
+      for (const t of arr) if (t.live) { t.live = false; t.incomplete = true; t.collapsed = !t.keepIap && !hasDisclosure(t); }
       arr.push(fresh);
     }
     if (peer === state.selected) renderLog(!followTail);
@@ -4463,6 +4503,7 @@ function handleActivity(e) {
     if (!t || !t.live) return;
   }
   if(ordered)t.lastSeq=e.seq;
+  if(e.kind==='thinking')return; // presence advances replay identity; there is no thinking row
   if (e.kind === 'inbound') {
     // Конверт-причина хода: кто дёрнул пира и о чём. Кладём на ход целиком —
     // рендерится шапкой-причиной (◂ from) + разворачиваемой карточкой конверта.
@@ -4471,7 +4512,7 @@ function handleActivity(e) {
       sentAt: e.sentAt, topic: e.topic, body: e.body,
       bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [],
     };
-    patchTurn(t);
+    queueTurnPaint(t);
     return;
   }
   if (e.kind === 'inbound-step') {
@@ -4483,8 +4524,7 @@ function handleActivity(e) {
       fromIntelligence: e.fromIntelligence, sentAt: e.sentAt, topic: e.topic,
       body: e.body, bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], open: false,
     });
-    t.thinking = false;
-    patchTurn(t);
+    queueTurnPaint(t);
     return;
   }
   if (e.kind === 'text') {
@@ -4492,8 +4532,7 @@ function handleActivity(e) {
     if(typeof e.text!=='string'||!e.text.trim())return;
     t.steps.push({kind:'text',at:e.at,text:e.text,textTruncated:!!e.textTruncated,open:false,
       seq:ordered?e.seq:undefined,phase:['commentary','final_answer','helper'].includes(e.phase)?e.phase:undefined});
-    t.thinking = false;
-    patchTurn(t);
+    queueTurnPaint(t);
     return;
   }
   if (e.kind === 'tool') {
@@ -4512,35 +4551,29 @@ function handleActivity(e) {
       const prior=disclosures.get(request);
       if(prior)dropDetail(prior);
       Object.assign(request, s, { at: request.at, open: request.open });
-      patchTurn(t, 'result', request);
+      queueTurnPaint(t);
       return;
     }
     if (e.callId) { s.callId = e.callId; t.byCall[e.callId] = s; }
     t.steps.push(s);
-    t.thinking = false;
-    patchTurn(t, 'append', s);
+    queueTurnPaint(t);
     return;
   }
   if (e.kind === 'tool-result') {
     const s = e.callId ? t.byCall[e.callId] : null;
     if (!s) return;
-    const showing=disclosures.get(s)?.card.isConnected;
+    const card=disclosures.get(s)?.card;
     s.completed=true;s.scriptCompleted=e.scriptCompleted;
     s.output = e.output;
     s.outputTruncated = !!e.outputTruncated;
     s.isError = !!e.isError;
-    patchTurn(t, 'result', s);
-    if(showing&&usableDetail()){
-      const card=[...$('log').querySelectorAll('.tcard')].find(n=>n.dataset.turn===t.key&&Number(n.dataset.step)===t.steps.indexOf(s));
-      if(card)disclose(card,s,t,true);
-    }
+    queueTurnPaint(t);
+    if(card?.isConnected&&usableDetail())disclose(card,s,t,true);
     return;
   }
-  if (e.kind === 'thinking') { t.thinking = true; patchTurn(t); return; }
-  if (e.kind === 'tokens') { t.tokens = e.tokens; patchTurn(t, 'tokens'); return; }
+  if (e.kind === 'tokens') { t.tokens = e.tokens; queueTurnPaint(t,true); return; }
   if (e.kind === 'turn-end') {
     t.live = false;
-    t.thinking = false;
     t.durationMs = e.durationMs;
     if (e.tokens) t.tokens = e.tokens;
     if(Number.isSafeInteger(e.finalSeq)&&e.finalSeq>0&&ordered&&e.finalSeq<e.seq){
@@ -4549,7 +4582,7 @@ function handleActivity(e) {
     }
     if(!t.manual)t.collapsed=!t.keepIap&&!hasDisclosure(t)&&!t.groups?.size&&
       !(peer===state.selected&&readingTurn(t));
-    patchTurn(t);
+    queueTurnPaint(t);
     return;
   }
 }

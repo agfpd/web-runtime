@@ -45,7 +45,7 @@ function freshClient(locked = false): Harness {
   const harness = [
     'const state = { turns: {}, pending: [], messages: [], selected: null };',
     'let turnSeq = 0; const disclosures = new Map();',
-    'const patchTurn = () => {}; const renderLog = () => {};',
+    'const queueTurnPaint = () => {}; const renderLog = () => {};',
     'const gateLocked = () => locked;',
     extract('hasDisclosure'),
     extract('turnsFor'),
@@ -63,6 +63,38 @@ function freshClient(locked = false): Harness {
 const T0 = Date.parse('2026-07-17T15:30:52.706Z')
 const iso = (ms: number) => new Date(ms).toISOString()
 const ID = 'boris:' + T0
+
+test('only the paint waits for a frame; suspension and rebind cannot resurrect stale work',()=>{
+  const frames=new Map<number,()=>void>(), paints:string[]=[]
+  let id=0
+  const raf=(f:()=>void)=>{frames.set(++id,f);return id}
+  const tick=()=>{for(const [n,f] of [...frames]){frames.delete(n);f()}}
+  const source=['handleActivity','turnsFor','turnById','queueTurnPaint','armTurnPaint','pauseTurnPaint','cancelTurnPaint']
+    .map(extract).join('\n')
+  const c=new Function('requestAnimationFrame','cancelAnimationFrame','patchTurn',`
+    let dirtyTurn=null,turnFrame=null,receiptScope='one',locked=false;
+    const t={peer:'boris',key:'id',steps:[],live:true,lastSeq:1,byCall:{}};
+    const state={selected:'boris',turns:{boris:[t]}},gateLocked=()=>locked;
+    ${source}
+    return {state,t,emit:(kind,seq)=>handleActivity({kind,seq,peer:'boris',turnId:'id',tool:'Read',tokens:88}),
+      lock:x=>locked=x,replace:()=>receiptScope='two',pauseTurnPaint,armTurnPaint,cancelTurnPaint};
+  `)(raf,(n:number)=>frames.delete(n),(_:unknown,kind:string)=>paints.push(kind||'all'))
+  c.emit('thinking',2)
+  expect([c.t.lastSeq,frames.size]).toEqual([2,0])
+  c.emit('tokens',3);c.emit('tool',4);c.emit('tool',4);c.emit('tokens',5)
+  expect([c.t.lastSeq,c.t.tokens,c.t.steps.length,frames.size,paints.length]).toEqual([5,88,1,1,0])
+  c.lock(true);c.pauseTurnPaint();tick()
+  expect(paints).toEqual([])
+  c.lock(false);c.armTurnPaint();tick()
+  c.emit('tokens',6);tick()
+  expect(paints).toEqual(['all','tokens'])
+  c.emit('tool',7);c.cancelTurnPaint();tick()
+  c.emit('tool',8);c.state.selected='elsewhere';tick()
+  c.state.selected='boris'
+  c.emit('tool',9);c.replace();tick()
+  c.emit('tool',10);c.state.turns.boris=[{...c.t}];tick()
+  expect(paints).toEqual(['all','tokens'])
+})
 
 let seq = 0
 const start = (turnId: string, atMs: number) =>
