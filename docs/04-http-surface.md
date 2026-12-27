@@ -346,6 +346,12 @@ photo can replace the tile in the viewer with a larger preview; closing
 the viewer aborts that request and releases its temporary URL. Playback
 loads only the tapped video; seeking uses the local Blob.
 
+A single photo in the chat uses its own aspect ratio, up to 46% of the
+layout viewport height or 400 CSS pixels, whichever is smaller. Captions
+can run wider than portraits. The local cover and verified PNG dimensions
+reserve space independently of lazy decoding. This does not change album
+crops, video slots, viewer resolution or downloads.
+
 Gate's separate outgoing `photos` projection uses same-origin image URLs:
 `/api/photo/<peer>/<chatId>/<idx>/<id>?thumb=1` for a negotiated tile,
 the same URL without the query for the viewer. Gate checks the session,
@@ -363,6 +369,8 @@ and a 2 MiB output limit. Only pixel chunks survive. Unsupported formats,
 missing decoder or timeouts leave the original available on demand.
 Run `node tests/media-thumb.mjs "$pkg" "$pw" "$chrome"` with FFmpeg
 and a Chrome executable path to check both browser engines on synthetic media.
+For single-photo geometry and viewport changes, run
+`node tests/single-photo.mjs "$pkg" "$pw" wk` and repeat with `chrome`.
 
 - **Browser → peer**: multipart `files` are persisted into
   `<IAPEER_ROOT>/runtimes/web/inbox/YYYY-MM/` (0600, sanitized basename) and delivered

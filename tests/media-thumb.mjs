@@ -11,6 +11,7 @@ const html=readFileSync(resolve(root,'src/client.html'),'utf8')
 const png=size=>execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s='+size,
   '-frames:v','1','-c:v','png','-f','image2pipe','pipe:1'])
 const small=png('128x96'),large=png('800x600'),family='a'.repeat(32)
+const local=png('132x288'),tall=png('294x640')
 const options={isMobile:true,hasTouch:true,viewport:{width:402,height:1140},serviceWorkers:'block'}
 const mode=(gate,enabled)=>({owner:'sample',accessProfile:gate?'gate-v1':'console-v1',sessionFamily:family,
   mediaThumb:enabled==='feature'?undefined:1,ownerFeatures:{files:1,mediaThumb:enabled==='meta'?undefined:1}})
@@ -29,6 +30,8 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
       const own='.msg[data-row="3"]',mixed='.msg[data-row="2"]',incoming='.msg[data-row="1"]'
       let enabled='both',slow=false,deny=0,release
       const held=new Promise(resolve=>release=resolve)
+      let releaseIncoming
+      const delayed=new Promise(resolve=>releaseIncoming=resolve)
       page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
       await page.addInitScript(gate=>{
         window.gateReady=gate
@@ -58,7 +61,7 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
           log.push('photo:'+index+url.search)
           if(m?.id===4)await held
           if(deny&&url.search)return route.fulfill({status:deny})
-          return route.fulfill({body:url.search?small:large,contentType:'image/png'})
+          return route.fulfill({body:url.search?(m?.id===4?tall:small):large,contentType:'image/png'})
         }
         if(path.startsWith('/api/owner-file/')){
           const [, , ,peer,id,index,key]=path.split('/'),headers=req.headers()
@@ -68,7 +71,8 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
           const tile=url.search==='?thumb=1'
           if(tile&&deny)return route.fulfill({status:deny})
           if(slow&&!tile)await new Promise(resolve=>setTimeout(resolve,500))
-          const body=tile?small:large
+          if(id==='15')await delayed
+          const body=tile?(id==='15'?tall:small):large
           return route.fulfill({body,headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="fixture"',
             'Content-Length':String(body.length),...url.search?{'X-Photo-Preview':'png'}:{}}})
         }
@@ -139,29 +143,40 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
         await open()
         await ready(128)
         const ack={...row(4,'out',['new.png']),photos:[token(41)]}
-        await page.evaluate(async m=>{
-          const tile=document.querySelector('.msg.in .photo')
-          const blob=await (await fetch(tile.src)).blob()
+        await page.evaluate(({m,cover})=>{
+          const blob=new Blob([Uint8Array.from(atob(cover),c=>c.charCodeAt(0))],{type:'image/png'})
           const file=new File([blob],'new.png')
-          const size={w:128,h:96}
+          const size={w:735,h:1600}
           thumbnails.set(file,blob)
           photoSizes.set(file,size)
           const pending={peer:m.peer,chatId:m.chatId,files:1,originalFiles:[file],text:m.text,status:'sending',at:Date.now()}
           state.pending.push(pending)
           photoSizes.set(pending,size)
           paintPending(false)
-        },ack)
-        await page.waitForFunction(()=>document.querySelector('.pending .photo')?.naturalWidth===128)
+        },{m:ack,cover:local.toString('base64')})
+        const check=async selector=>{
+          const r=await page.locator(selector).evaluate(img=>{
+            const {width,height}=img.getBoundingClientRect()
+            return {width,height,fit:getComputedStyle(img).objectFit}
+          })
+          assert(Math.abs(r.width-183.75)<1&&Math.abs(r.height-400)<1&&['contain','scale-down'].includes(r.fit),JSON.stringify(r))
+        }
+        await page.waitForFunction(()=>document.querySelector('.pending .photo')?.naturalWidth===132)
+        await check('.pending .photo')
         messages.push(ack)
         await page.evaluate(m=>appendLive(m),ack)
-        const covered=()=>page.waitForFunction(()=>document.querySelector('[data-row="4"] .local-cover')?.naturalWidth===128)
+        const covered=async()=>{
+          await page.waitForFunction(()=>document.querySelector('[data-row="4"] .local-cover')?.naturalWidth===132)
+          await check('[data-row="4"] .local-cover')
+        }
         await covered()
         await page.evaluate(()=>selectPeer('red'))
         await page.evaluate(()=>selectPeer('blue'))
         await covered()
         assert(log.every(entry=>entry.endsWith('?thumb=1')))
         release()
-        await page.waitForFunction(()=>document.querySelector('[data-row="4"] .photo')?.naturalWidth===128&&!document.querySelector('.local-cover'))
+        await page.waitForFunction(()=>document.querySelector('[data-row="4"] .photo')?.naturalWidth===294&&!document.querySelector('.local-cover'))
+        await check('[data-row="4"] .photo')
         messages.pop()
       }
       deny=403
@@ -191,6 +206,25 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
         await close()
         assert.equal(log.length,count)
       }
+      // The visible bottom edge of a pending photo can be above the
+      // reading line. A zero-sized lazy img would then never decode.
+      enabled='both'
+      await page.setViewportSize({width:375,height:812})
+      messages.splice(0,messages.length,...Array.from({length:42},(_,i)=>
+        row(i+1,i%2?'out':'in',i===14?['portrait.png']:[])))
+      const request=page.waitForRequest(r=>r.url().includes('/blue/15/'))
+      await open()
+      const anchor=page.locator('.msg[data-row="16"]')
+      await anchor.evaluate(el=>{
+        chatLog.scrollTop+=Math.round(el.getBoundingClientRect().top-$('chatHeader').getBoundingClientRect().bottom-10)
+      })
+      await request
+      const top=()=>anchor.evaluate(el=>el.getBoundingClientRect().top)
+      const y=await top()
+      releaseIncoming()
+      await page.waitForFunction(()=>document.querySelector('[data-row="15"] .photo')?.naturalWidth===294)
+      assert(Math.abs(await top()-y)<=1,'Late thumbnail displaced the reader')
+      assert.deepEqual(log,['15:0?thumb=1'])
       assert.deepEqual(errors,[])
       console.log(name,{gate},'PASS: opt-in, thumbnails, tap, download, cancellation, grant change, 403, 404, legacy')
       await page.close()
