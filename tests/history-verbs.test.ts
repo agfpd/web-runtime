@@ -97,3 +97,17 @@ test('helper lifecycle uses only phase-tagged summaries and translates the fixed
   expect(view).toMatchObject({icon:'users',family:'',label:'Помощник завершил работу · 2 сценария, 11 команд, 1 действие'})
   expect(actionView({...step,phase:'commentary'}).icon).not.toBe('users')
 })
+
+test('helper labels use only public display names, typed interactions and fixed counters',()=>{
+  const label=(value:string)=>actionView({kind:'text',phase:'helper',text:'Помощник · '+value}).label
+  expect(label('Запущен · Агент: Station')).toBe('Запустил агента Station')
+  expect(label('Взаимодействие · Агент: Station')).toBe('Взаимодействие с агентом Station')
+  expect(label('Сообщение · Агент: Integration')).toBe('Сообщение агенту Integration')
+  expect(label('Дополнение · Агент: Integration')).toBe('Дополнение агенту Integration')
+  expect(label('Завершено · Shell ×3, MCP · Агент: Voice limits')).toBe('Voice limits завершил работу · 3 команды, 1 вызов интеграции')
+  for(const name of ['Voice_limits','/root/station','<img>','Station\n','Token abc','Deadbeef',
+    'Api key','Secret','X'.repeat(40),'A'+'x'.repeat(32),'Station · Prompt'])
+    expect(label('Запущен · Агент: '+name)).toBe('Запустил помощника')
+  expect(label('Запущен')).toBe('Запустил помощника')
+  expect(label('HIDDEN · Агент: Station')).toBe('Действие помощника')
+})

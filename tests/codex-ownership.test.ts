@@ -77,8 +77,8 @@ test('Codex roots only: resume, competing sources, scoped history and preview wo
 }))
 
 test('Codex rolling SSE: no parent rebind, token flicker, hidden data or child work lost on replay/reload',()=>lab(s=>{
-  const launch=item({type:'SubAgentActivity',kind:'started',agent_thread_id:child,id:'launch',agent_path:'DO_NOT_SHOW'})
-  const done=item({type:'SubAgentActivity',kind:'completed',agent_thread_id:child,id:'subagent-completed-'+other})
+  const launch=item({type:'SubAgentActivity',kind:'started',agent_thread_id:child,id:'launch',agent_path:'/root/voice_limits'})
+  const done=item({type:'SubAgentActivity',kind:'completed',agent_thread_id:child,id:'subagent-completed-'+other,agent_path:'/root/voice_limits'})
   const file=s.make(parent,1000,{},start(),item(message('cause')),call('shell'),tokens(198802),launch,launch)
   s.watch();s.tick()
   const a=s.make(child,2000,worker,start(),call('copied'),tokens(1),
@@ -86,7 +86,9 @@ test('Codex rolling SSE: no parent rebind, token flicker, hidden data or child w
   s.tick()
   const b=s.make(sibling,3000,worker,start(other),tokens(55347))
   s.tick()
-  append(a,item({type:'CommandExecution',id:'exec-1',command:['sh','-c','DO_NOT_SHOW']},child,other),
+  append(a,item({type:'SubAgentActivity',kind:'started',id:'inner',agent_path:'/root/inner'},child,other),
+    item({type:'CommandExecution',id:'exec-1',command:['sh','-c','DO_NOT_SHOW']},child,other),
+    item({type:'CommandExecution',id:'exec-2',command:['sh','-c','DO_NOT_SHOW']},child,other),
     event('task_complete',{turn_id:other,root_turn_id:turn}))
   append(b,end(other));s.tick()
   append(file,done,done,call('read'));s.tick()
@@ -95,9 +97,7 @@ test('Codex rolling SSE: no parent rebind, token flicker, hidden data or child w
   expect(s.live.filter(x=>x.kind==='tool').map(x=>x.tool)).toEqual(['shell','read'])
   expect(s.live.filter(x=>x.kind==='inbound')).toMatchObject([{body:'cause'}])
   const messages=s.live.filter(x=>x.kind==='text').map(x=>x.text)
-  expect(messages).toHaveLength(2)
-  expect(messages[1]).toContain('Shell')
-  expect(messages[1]).toContain('JavaScript')
+  expect(messages).toEqual(['Помощник · Запущен · Агент: Voice limits','Помощник · Завершено · JavaScript, Shell ×2 · Агент: Voice limits'])
   expect(JSON.stringify(s.live)).not.toMatch(/DO_NOT_SHOW|copied|55347|73674/)
   const replay:ActivityEvent[]=[]
   s.e.subscribe(s.peer,x=>replay.push(x))()
@@ -105,6 +105,21 @@ test('Codex rolling SSE: no parent rebind, token flicker, hidden data or child w
   append(file,end());s.tick();s.tick()
   const restored=new TurnStore(join(s.home,'turns'));restored.load()
   expect(restored.query()).toMatchObject([{tokens:198802,steps:[{tool:'shell'},{text:messages[0]},{text:messages[1]},{tool:'read'}]}])
+}))
+
+test('Helper interactions cannot bind a foreign or prior-turn request, or relabel another action',()=>lab(s=>{
+  const request=call('send_message','same',{namespace:'collaboration'})
+  const interacted={type:'SubAgentActivity',kind:'interacted',id:'same',agent_path:'/root/station'}
+  const file=s.make(parent,1000,{},start(),request)
+  const reader=createRichReader(file,'codex',true,()=>true)!
+  append(file,item(interacted,child),item(interacted,parent,other),end())
+  const unpaired=reader.poll()
+  expect(unpaired).toEqual([{kind:'tool',tool:'send_message',at:Date.parse(request.timestamp),outcome:'unknown'}])
+  append(file,start(other),{...request,payload:{...request.payload,thread_id:child}},item(interacted,parent,other),
+    item({...interacted,id:'new',agent_path:'/root/foreign'},child,other))
+  const live=reader.poll()
+  expect(live).toMatchObject([{phase:'helper',text:'Помощник · Взаимодействие · Агент: Station'}])
+  expect(backfillCurrentTurn(file,'codex',undefined,true)).toEqual(live)
 }))
 
 test('Codex: foreign carriers, tool results, terminal and copied boundaries cannot change a parent turn',()=>lab(s=>{

@@ -6,7 +6,7 @@ import {turnStarts} from './panel.ts'
 import {codexSessions,sessionCwd,sessionHead} from './sessionHead.ts'
 import {CodexScope} from './codexScope.ts'
 import {candidate,CodexAnswer,type Confirmation} from './answer.ts'
-import {HelperSummaries} from './codexHelpers.ts'
+import {helperFallback,HelperSummaries} from './codexHelpers.ts'
 import {supervisedRoot} from './supervised.ts'
 // ActivityEngine — the live "what is the peer doing" channel (веха 2 of the
 // working-product phase). Ported from telegram-runtime's transcript-polling design
@@ -702,6 +702,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
       trace.bind(scope.session)
       if(scope.started){
         completed.clear(); direct.clear(); failed.clear(); requests.clear()
+        helpers?.reset()
         messages.clear(); answer.reset(turn)
       }
       const key = p?.turn_id ?? turn
@@ -710,6 +711,15 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
       if (trace.suppress(key)) {
         if (typeof p?.call_id === 'string') hiddenCalls.add(p.call_id)
         return []
+      }
+      // Only the display reader coalesces helper requests. Exact replay
+      // still sees the original source rows (including older commitments).
+      if(helpers&&o.type==='response_item'){
+        const rows=helpers.response(p,at,requests.has(p.call_id),!!turn&&!!trace.session)
+        if(rows){
+          if(p.type==='function_call'&&typeof p.call_id==='string')requests.add(p.call_id)
+          return rows
+        }
       }
       if(o.type==='response_item'&&callType(p?.type)){
         const id=p.call_id??p.id
@@ -729,6 +739,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
         if(p.item.type==='SubAgentActivity'){
           completed.add(id)
           const text=helpers?.project(p.thread_id,turn,p.item)
+          if(text&&typeof text!=='string')return [text]
           return text?stampTime([{kind:'text',phase:'helper',text}],at):[]
         }
         if (['failed','error'].includes(p.item.status)||p.item.failure!=null||p.item.error!=null||p.item.result?.isError === true) failed.add(id)
@@ -748,6 +759,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
       }
       const events = codexRichEvents(o, hiddenCalls)
       const correction=answer.observe(o,turn,at,events[0]?.kind==='text'?events[0]:undefined)
+      if(helpers&&scope.terminal)return [...helpers.finish(),...(correction?[correction]:events)]
       if(correction)return [correction]
       if (events[0]?.kind === 'tool-result' && failed.delete(p.call_id)) events[0].isError = true
       return events
@@ -1090,7 +1102,7 @@ export function bindSource(path: string, runtime: string, obj: unknown, events: 
       e.resultHash = createHash('sha256').update(JSON.stringify([runtime,e.callId,obj])).digest('hex')
       continue
     }
-    if (e.kind !== 'tool') continue
+    if (e.kind !== 'tool'||helperFallback(e)) continue
     const origin = runtime === OPENCODE_RUNTIME ? runtime : basename(path)
     e.sourceHash = createHash('sha256').update(origin).digest('hex').slice(0,32) + createHash('sha256').update(JSON.stringify([runtime,origin,e.callId,e.tool,obj])).digest('hex')
   }
@@ -1298,17 +1310,22 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
       // Use exactly the same root, turn and assessment fences for the EOF
       // seed and the incremental stream. Metadata and child progress are
       // not work by this peer. A context-only tail cannot prove a start.
+      if(helpers)helpers.actionAt=undefined
       const rows=native(obj)
       if(!scope.accepted)return rows
       if(scope.started||!scope.inTask){
         work.start=scope.started?lineTime(obj):undefined
         work.at=undefined
       }
-      if(work.start&&scope.turn&&scope.session)for(const e of rows){
-        if(e.at===undefined||e.at<work.start||e.at>Date.now())continue
-        if(e.kind==='tool-result'&&(!e.callId||!requests.has(e.callId)))continue
-        if(e.kind==='tool'||e.kind==='tool-result'||e.kind==='tokens'||e.kind==='text'&&e.phase!=='helper')
-          work.at=Math.max(work.at??0,e.at)
+      if(work.start&&scope.turn&&scope.session){
+        const action=helpers?.actionAt
+        if(action!==undefined&&action>=work.start&&action<=Date.now())work.at=Math.max(work.at??0,action)
+        for(const e of rows){
+          if(e.at===undefined||e.at<work.start||e.at>Date.now()||helperFallback(e))continue
+          if(e.kind==='tool-result'&&(!e.callId||!requests.has(e.callId)))continue
+          if(e.kind==='tool'||e.kind==='tool-result'||e.kind==='tokens'||e.kind==='text'&&e.phase!=='helper')
+            work.at=Math.max(work.at??0,e.at)
+        }
       }
       return rows
     }
@@ -1396,10 +1413,12 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
           ino = st.ino
           offset = 0
           if(scope)Object.assign(scope,new CodexScope(scope.session))
+          helpers?.reset()
           hiddenCalls.clear()
         } else if (st.size < offset) {
           // Truncated in place (not the OpenCode ABI).
           if(scope)Object.assign(scope,new CodexScope(scope.session))
+          helpers?.reset()
           offset = 0
           hiddenCalls.clear()
         }

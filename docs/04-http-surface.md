@@ -116,8 +116,22 @@ root; unrelated CLI instances with identical cwd are not distinguishable by
 metadata alone. An observed open turn stays on its reader. Native task
 boundaries reset context and pending calls even within one poll.
 
-Parent-owned helper start and completion markers appear as short timeline
-comments. Completion may include counts of action types, only for a uniquely
+Parent-owned Codex `SubAgentActivity` markers (start, interaction and
+completion) stay in the existing `phase: helper` text vocabulary. Only a
+short, validated direct task name from the parent item (e.g.
+`/root/voice_limits` → `Voice limits`) can label the helper. Missing or
+invalid names stay anonymous. A matching parent `collaboration` call in
+the same turn and a completed lifecycle item share one row. Only an
+unambiguous call ID match for `send_message` or `followup_task` identifies
+the direction of an interaction. No argument, assignment, raw path, child
+ID or nickname is used as a label. Unmatched calls and explicit failures
+retain separate, body-free activity indicators.
+
+Within an expanded work block, consecutive helper rows form a collapsed
+group in source order. Another action or message ends the group. Completion
+counts use each named helper's **last** observed event in that group, never
+an earlier completion followed by a new assignment. Anonymous groups do not
+infer a count. A completion may include counts of action types, only for a uniquely
 matched helper file, matching parent, session, root turn and completed child
 turn. This optional enrichment is bounded to one discovery pass, 16 files and
 4 MiB per displayed batch. It projects no child content, identifiers, tool
@@ -195,6 +209,7 @@ directory and engine (`wk` or `chrome`) as for the history lab:
 node tests/history-bench.mjs "$pkg" "$pw" wk "$out" --optimized
 node tests/history-anchor.mjs "$pkg" "$pw" wk
 node tests/work-blocks.mjs "$pkg" "$pw" wk
+node tests/helper-cards.mjs "$pkg" "$pw" wk "$out"
 node tests/iap-cards.mjs "$pkg" "$pw" wk
 node tests/runtime-limits.mjs "$pkg" "$pw" wk
 node tests/phone-navigation.mjs "$pkg" "$pw" wk

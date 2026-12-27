@@ -49,6 +49,65 @@ function run(initial:object[],...polls:object[][]){
   }finally{e.stop();rmSync(dir,{recursive:true,force:true})}
 }
 
+const collaborate=(name:string,call_id:string,namespace='collaboration')=>({type:'response_item',
+  payload:{type:'function_call',namespace,name,call_id,arguments:'{"target":"/root/wrong","message":"NEVER_SHOW"}'}})
+const receipt=(call_id:string,output='')=>({type:'response_item',payload:{type:'function_call_output',call_id,output}})
+const helper=(kind:string,id:string,rest:object={})=>item('SubAgentActivity',{kind,id,agent_path:'/root/station',
+  agent_thread_id:crypto.randomUUID(),prompt:'NEVER_SHOW',...rest})
+
+for(const attach of ['early','mid'] as const)test('Parent helper requests collapse into named lifecycle steps: '+attach,()=>{
+  const launch=helper('started','call_a')
+  const send=helper('interacted','call_b')
+  const first=[start,collaborate('spawn_agent','call_a'),launch,launch,receipt('call_a'),collaborate('send_message','call_b')]
+  const progress=[send,send,receipt('call_b'),collaborate('followup_task','call_c'),helper('interacted','call_c'),receipt('call_c'),
+    helper('interacted','no-call'),helper('completed','done')]
+  const result=run(attach==='mid'?first:[],attach==='mid'?[]:first,progress,[end()])
+  const {sse,history,replay}=result
+  const rows=['Запущен','Сообщение','Дополнение','Взаимодействие','Завершено'].map(verb=>
+    ({kind:'text',phase:'helper',text:'Помощник · '+verb+' · Агент: Station'}))
+  expect(sse.slice(1,-1)).toMatchObject(rows)
+  expect(replay).toEqual(sse)
+  expect(history[0].steps).toMatchObject(rows)
+  expect(JSON.stringify(result)).not.toMatch(/NEVER_SHOW|\/root|call_[abc]|agent_thread_id|detailId/)
+})
+
+test('Only short direct agent names survive, no assignment, path, ID, credential or new lifecycle kind',()=>{
+  const rejected=[null,{},123,'/root/','/root/agent/path','guest','/root/../agent','/root/a__b','/root/a_','/root/name\n',
+    '/root/Station','/root/abc_🙂','/root/0bot','/root/'+crypto.randomUUID(),'/root/'+'z'.repeat(33),
+    '/root/deadbeef','/root/sk_test_abc','/root/api_key_123','/root/github_pat_abc','/root/ghp_123',
+    '/root/token_banana','/root/secret_abc','/root/bearer_foo','/root/private_key_123','/root/user_password_abc']
+  const {history,sse}=run([],[start,...rejected.map((agent_path,i)=>helper('started','id'+i,{agent_path})),
+    helper('unexpected','new'),helper('completed','done',{agent_path:'/root/voice_limits'}),end()])
+  const expected=[...rejected.map(()=>'Помощник · Запущен'),'Помощник · Завершено · Агент: Voice limits']
+  expect(sse.slice(1,-1).map(e=>e.text)).toEqual(expected)
+  expect(history[0].steps.map((e:any)=>e.text)).toEqual(expected)
+})
+
+test('Unpaired or failed collaboration calls remain visible without bodies; other namespaces and wait are not merged',()=>{
+  const result=run([],[start,collaborate('send_message','bad'),helper('interacted','bad',{error:'NEVER_SHOW'}),receipt('bad','Error: NEVER_SHOW'),
+    collaborate('spawn_agent','other'),receipt('other','Error: NEVER_SHOW'),
+    collaborate('send_message','lost'),receipt('lost'),collaborate('followup_task','aborted'),end()])
+  const expected=[{tool:'send_message',outcome:'failed',isError:true},{tool:'spawn_agent',outcome:'failed',isError:true},
+    {tool:'send_message',outcome:'unknown'},{tool:'followup_task',outcome:'unknown'}]
+  expect(result.sse.slice(1,-1)).toMatchObject(expected)
+  expect(result.history[0].steps).toMatchObject(expected)
+  expect(JSON.stringify(result)).not.toMatch(/NEVER_SHOW|\/root|callId/)
+  const {history}=run([],[start,collaborate('send_message','a','other'),helper('interacted','a'),receipt('a'),
+    collaborate('wait','b'),helper('interacted','b'),receipt('b'),end()])
+  expect(history[0].steps).toMatchObject([{tool:'send_message'},{text:'Помощник · Взаимодействие · Агент: Station'},
+    {tool:'wait'},{text:'Помощник · Взаимодействие · Агент: Station'}])
+})
+
+test('Conflicting IDs and out-of-order evidence never infer a direction; explicit late failure remains visible',()=>{
+  const result=run([],[start,collaborate('send_message','one'),collaborate('followup_task','one'),
+    helper('interacted','one'),receipt('one'),collaborate('send_message','two'),helper('interacted','other'),
+    helper('interacted','two'),receipt('two','Tool error: NEVER_SHOW'),end()])
+  const neutral={text:'Помощник · Взаимодействие · Агент: Station'}
+  expect(result.history[0].steps).toMatchObject([neutral,{tool:'send_message',outcome:'unknown'},neutral,
+    {text:'Помощник · Сообщение · Агент: Station'},{tool:'send_message',outcome:'failed',isError:true}])
+  expect(JSON.stringify(result)).not.toMatch(/NEVER_SHOW|\/root|callId/)
+})
+
 for(const attach of ['early','mid'] as const)test('Web cause holds its slot before a mid-turn IAP: '+attach,()=>{
   const first=[start,incoming('owner','web','OWNER_DUPLICATE'),say('Checking','commentary'),
     item('SubAgentActivity',{kind:'started',agent_thread_id:crypto.randomUUID(),agent_path:'NEVER_SHOW'})]
