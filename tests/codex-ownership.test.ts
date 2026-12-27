@@ -1,4 +1,4 @@
-import {test,expect} from 'bun:test'
+import {test,expect,setSystemTime} from 'bun:test'
 import {appendFileSync,mkdirSync,mkdtempSync,realpathSync,rmSync,utimesSync,writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -133,6 +133,72 @@ test('Codex: a new turn starts clean even if completion and next task are read t
   const turns=s.store.query().sort((a,b)=>a.startedAt-b.startedAt)
   expect(turns).toMatchObject([{tokens:198802,steps:[{tool:'first'}]},{tokens:null,steps:[{tool:'second'}]}])
   expect(turns[0]!.id).not.toBe(turns[1]!.id)
+}))
+
+test('Fleet unknown: only a fresh action on this open Codex turn may extend the native clock',()=>lab(s=>{
+  const since=Date.now()-3600_000
+  const file=s.make(parent,since-1,{}, {...start(),timestamp:stamp(since)},
+    {...call('stale'),timestamp:stamp(since+1)})
+  const project=(activity?:string,status='live',runtime='codex')=>{
+    const endpoint={runtime,status,activity}
+    s.e.projectFleet({peers:[{personality:s.peer,runtimes:[endpoint]}]})
+    expect(endpoint.activity).toBe(activity)
+    return s.e.summarySnapshot()
+  }
+  s.watch();s.tick()
+  expect(s.e.summarySnapshot()).toEqual([])
+  expect(project('unknown')).toEqual([])
+  s.make(child,since,worker,start(),call('foreign'))
+  append(file,call('foreign','x',{thread_id:child}),call('other','y',{turn_id:other}),
+    {...call('side'),isSidechain:true},{...call('future'),timestamp:stamp(Date.now()+60000)},
+    {type:'response_item',timestamp:stamp(),payload:{type:'function_call_output',call_id:'unrelated',output:'ignored'}},
+    item({type:'SubAgentActivity',kind:'started',id:'helper',agent_thread_id:child}))
+  s.tick()
+  expect(s.e.summarySnapshot()).toEqual([])
+  append(file,call('shell'));s.tick()
+  const row={peer:s.peer,runtime:'codex',busy:true,since:stamp(since)}
+  expect(s.e.summarySnapshot()).toMatchObject([{...row,tool:'shell'}])
+  append(file,{type:'response_item',timestamp:stamp(),payload:{type:'function_call_output',call_id:'shell',output:'ok'}})
+  s.tick()
+  expect(project('unknown')).toEqual([row])
+  for(const verdict of [undefined,'idle'])expect(project(verdict)).toEqual([])
+  for(const status of ['booting','stopped','asleep'])expect(project('unknown',status)).toEqual([])
+  expect(project('unknown','live','claude')).toEqual([])
+  expect(project('working','live','claude')).toEqual([{peer:s.peer,runtime:'claude',busy:true}])
+  s.e.projectFleet({peers:[]})
+  expect(s.e.summarySnapshot()).toEqual([])
+  expect(project('unknown')).toEqual([row])
+  append(file,event('turn_aborted',{turn_id:turn}),call('after-abort'));s.tick()
+  expect(s.e.summarySnapshot()).toEqual([])
+}))
+
+test('Fleet unknown: summary alone observes new work, timeout, revocation and terminal with no pane or ledger',()=>lab(s=>{
+  const now=Date.now(),since=now-3600_000
+  utimesSync(join(s.home,'logs/lifecycle/codex-demo.log'),1,1)
+  const file=s.make(parent,since-1,{}, {...start(),timestamp:stamp(since)})
+  const project=()=>s.e.projectFleet({peers:[{personality:s.peer,runtimes:[{runtime:'codex',status:'live',activity:'unknown'}]}]})
+  const scan=()=> (s.e as any).scan()
+  project()
+  const events:boolean[]=[]
+  const off=s.e.subscribeSummary(()=>events.push(s.e.summarySnapshot().length>0))
+  try{
+    setSystemTime(now)
+    append(file,call('first'));scan()
+    expect(s.e.summarySnapshot()).toEqual([{peer:s.peer,runtime:'codex',busy:true,since:stamp(since)}])
+    setSystemTime(now+600_000);scan()
+    expect(s.e.summarySnapshot()).toHaveLength(1)
+    setSystemTime(now+600_001);scan()
+    expect(s.e.summarySnapshot()).toEqual([])
+    append(file,event('agent_message',{message:'working'}));scan()
+    append(file,end());scan()
+    expect(events).toEqual([true,false,true,false])
+    append(file,{...start(other),timestamp:stamp(now-3600_000)},
+      event('user_message',{message:'[iapeer assessment v1 id='+child+']\nprivate',turn_id:other}),call('hidden'))
+    scan();project()
+    expect(s.e.summarySnapshot()).toEqual([])
+    expect(s.e.detailEvents(s.peer)).toEqual([])
+    expect(s.store.query()).toEqual([])
+  }finally{setSystemTime();off()}
 }))
 
 test('Codex: exact action replay and supervised quota cannot derive parent evidence from a helper',()=>lab(async s=>{

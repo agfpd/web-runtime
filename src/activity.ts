@@ -59,6 +59,8 @@ import type { StoredComment, StoredInbound, StoredStep, StoredToolStep, StoredTu
 
 const POLL_MS = Number(process.env.WEB_RUNTIME_ACTIVITY_POLL_MS ?? '') || 500
 const SUMMARY_SCAN_MS = Number(process.env.WEB_RUNTIME_ACTIVITY_SCAN_MS ?? '') || 2000
+const CODEX_WORK_MS = 10 * 60_000
+const SUMMARY_TAIL_BYTES = 16 * 1024 * 1024
 const PANELOG_BUSY_MS = Number(process.env.WEB_RUNTIME_PANELOG_BUSY_MS ?? '') || 4000
 const CODEX_SESSION_WINDOW_MS = Number(process.env.WEB_RUNTIME_CODEX_WINDOW_MS ?? '') || 6 * 3600_000
 /** Per-event body cap: full args/results are the product point, but a multi-MB tool
@@ -682,13 +684,12 @@ function nativeCompletion(i: any): RawEvent | undefined {
 
 /** One native transcript reader or backfill owns its hidden call IDs. */
 export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), trace = new AssessmentTrace(), session?: string,
-  scope=new CodexScope(session),helpers?:HelperSummaries): ((obj: unknown) => RawEvent[]) | null {
+  scope=new CodexScope(session),helpers?:HelperSummaries,requests=new Set<string>()): ((obj: unknown) => RawEvent[]) | null {
   if (runtime !== 'codex' && runtime !== 'claude') return null
   const completed = new Set<string>()
   const messages = new Set<string>()
   const answer = new CodexAnswer()
   const direct = new Set<string>()
-  const requests=new Set<string>()
   const failed = new Set<string>()
   return obj => {
     if(runtime==='codex'&&!scope.accept(obj))return []
@@ -1006,6 +1007,8 @@ export interface RichReader {
   trace: AssessmentTrace
   terminal?: () => boolean
   codex?:CodexScope
+  /** Native clocks only. Neither poll time nor pane heat extends a claim. */
+  work?:{start?:number;at?:number}
   position?:()=>number
   /** OpenCode only: in-flight native work (open assistant message / running tool). */
   openWork?: () => boolean
@@ -1272,7 +1275,7 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
   return inboundFromNativeInput(inboundCarrierText(parsed[bi], 'claude'))
 }
 
-export function createRichReader(path: string, runtime: string, startAtEof = true, bind?:()=>boolean): RichReader | null {
+export function createRichReader(path: string, runtime: string, startAtEof = true, bind?:()=>boolean, summaryOnly=false): RichReader | null {
   let offset = 0
   let ino = 0
   try {
@@ -1285,11 +1288,34 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
   const hiddenCalls = new Set<string>()
   let trace = new AssessmentTrace()
   const scope=runtime==='codex'?CodexScope.file(path):undefined
-  const helpers=scope?new HelperSummaries(path,readTailObjects):undefined
-  let parse = nativeParser(runtime, hiddenCalls, trace, undefined,scope,helpers)
+  const helpers=scope&&!summaryOnly?new HelperSummaries(path,readTailObjects):undefined
+  const requests=new Set<string>()
+  let parse = nativeParser(runtime, hiddenCalls, trace, undefined,scope,helpers,requests)
+  const work:RichReader['work']=scope?{}:undefined
+  if(scope&&parse&&work){
+    const native=parse
+    parse=obj=>{
+      // Use exactly the same root, turn and assessment fences for the EOF
+      // seed and the incremental stream. Metadata and child progress are
+      // not work by this peer. A context-only tail cannot prove a start.
+      const rows=native(obj)
+      if(!scope.accepted)return rows
+      if(scope.started||!scope.inTask){
+        work.start=scope.started?lineTime(obj):undefined
+        work.at=undefined
+      }
+      if(work.start&&scope.turn&&scope.session)for(const e of rows){
+        if(e.at===undefined||e.at<work.start||e.at>Date.now())continue
+        if(e.kind==='tool-result'&&(!e.callId||!requests.has(e.callId)))continue
+        if(e.kind==='tool'||e.kind==='tool-result'||e.kind==='tokens'||e.kind==='text'&&e.phase!=='helper')
+          work.at=Math.max(work.at??0,e.at)
+      }
+      return rows
+    }
+  }
   if (parse && startAtEof) {
     // Restore native ownership even when active/ was already unlinked.
-    for (const obj of readTailObjects(path, INBOUND_SCAN_BYTES, offset)) parse(obj)
+    for (const obj of readTailObjects(path, summaryOnly?SUMMARY_TAIL_BYTES:INBOUND_SCAN_BYTES, offset)) parse(obj)
     if (!trace.session) {
       const stem = basename(path, '.jsonl')
       trace.bind(runtime === 'claude' ? stem : stem.match(/[a-f0-9-]{36}$/)?.[0])
@@ -1351,11 +1377,12 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
     trace,
     ...(openWork ? { openWork } : {}),
     terminal:()=>!!scope?.terminal,
-    codex:scope,position:()=>offset,
+    codex:scope,work,position:()=>offset,
     poll(active,withBoundaries): RawEvent[] {
       try {
         // Path-based (reopened every poll), so a rename never pins us to the old file.
         const st = statSync(path)
+        if(summaryOnly&&(st.ino!==ino||st.size<offset||st.size-offset>SUMMARY_TAIL_BYTES))throw Error('rollout changed')
         const drained: RawEvent[] = []
         if (st.ino !== ino) {
           // Rotated (core docs/20: events.jsonl → events.jsonl.1 before the append that
@@ -1379,7 +1406,9 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
         const { events, consumed } = readLines(path, offset, st.size, active,withBoundaries)
         offset += consumed
         return drained.length ? [...drained, ...events] : events
-      } catch {
+      } catch(error) {
+        if(work)work.start=work.at=undefined
+        if(summaryOnly)throw error // rediscover the owner instead of following a replacement
         return []
       }
     },
@@ -1462,6 +1491,8 @@ export interface ActivityEngineOptions {
   lastRecordedTurnEnd?: (peer: string) => number
 }
 
+type BoardTurn={runtime:string;start?:number;long?:{cwd:string;reader?:RichReader|null}}
+
 export class ActivityEngine {
   primaryEnabled = false
   private env: NodeJS.ProcessEnv
@@ -1526,7 +1557,9 @@ export class ActivityEngine {
   projectFleet(snapshot: { peers?: any[] }): void {
     if (!Array.isArray(snapshot?.peers)) return
     const starts=turnStarts(this.env)
-    this.board.clear()
+    const previous=this.board
+    this.board=new Map()
+    let profiles:ReturnType<typeof profileRows>|undefined
     for (const p of snapshot.peers) {
       if (typeof p?.personality !== 'string' || !Array.isArray(p.runtimes)) continue
       const w = this.watchers.get(p.personality)
@@ -1544,13 +1577,26 @@ export class ActivityEngine {
       const selected=live.find((r:any)=>r.runtime===w?.runtime)??live[0]
       if(selected){
         this.board.set(p.personality,{runtime:selected.runtime,start:starts.get(p.personality+':'+selected.runtime)})
-      }else if(!p.runtimes.some((r:any)=>r.runtime==='opencode'&&r.status==='live'&&!r.activity)){
-        this.board.set(p.personality,null)
+      }else{
+        const peer=p.personality
+        // Missing activity is not unknown. Keep OpenCode's independent
+        // state.json fallback, but never promote another runtime's pane.
+        const oc=p.runtimes.some((r:any)=>r.runtime==='opencode'&&r.status==='live'&&!r.activity)
+        this.board.set(peer,oc?undefined:null)
+        if(p.runtimes.some((r:any)=>r.runtime==='codex'&&r.status==='live'&&r.activity==='unknown')&&this.enabled(peer)){
+          const loc=locatePeer(peer,this.env,profiles??=profileRows(this.env))
+          if(loc?.runtimes.includes('codex')&&(!p.cwd||p.cwd===loc.cwd)){
+            const prev=previous?.get(peer)?.long
+            const reader=prev?.cwd===loc.cwd?prev.reader:undefined
+            this.board.set(peer,{runtime:'codex',long:{cwd:loc.cwd,reader}})
+          }
+        }
       }
       if (typeof p.last_active_ms === 'number') {
         this.lastVisible.set(p.personality, { ms: p.last_active_ms, runtime: p.last_active_runtime })
       }
     }
+    this.scanLongTurns(true)
     this.notifySummary()
   }
 
@@ -1640,16 +1686,66 @@ export class ActivityEngine {
     }
   }
 
-  private board=new Map<string,{runtime:string,start?:number}|null>()
+  private board?:Map<string,BoardTurn|null|undefined>
+
+  // Fleet's Codex clock measures the age of task_started, not the age
+  // of the last operation. Only supplement its explicit unknown verdict.
+  private longStart(peer:string,reader?:RichReader|null){
+    const {start,at}=reader?.work??{}
+    const now=Date.now()
+    if(start&&at&&now-start>CODEX_WORK_MS&&at<=now&&now-at<=CODEX_WORK_MS&&
+       reader?.codex?.inTask&&!this.quiet(peer,'codex',reader))return start
+  }
+
+  private scanLongTurns(discover=false){
+    let changed=false
+    for(const [peer,entry] of this.board??[]){
+      const long=entry?.long
+      if(!long)continue
+      const w=this.watchers.get(peer)
+      let reader:RichReader|null|undefined
+      if(!this.enabled(peer)||w&&(w.runtime!=='codex'||w.loc.cwd!==long.cwd))long.reader=null
+      else if(w?.reader){
+        reader=w.reader // never advance the chat reader's cursor
+        long.reader=undefined
+      }
+      else{
+        // With a quiet pane there may be no history watcher. Keep only
+        // an EOF cursor for this projection; never create a ledger turn.
+        if(long.reader===undefined||discover&&!long.reader?.codex?.inTask){
+          const path=codexTranscriptPath(long.cwd,this.env,peer)
+          if(path!==long.reader?.path)long.reader=path?createRichReader(path,'codex',true,undefined,true):null
+        }
+        try{long.reader?.poll();reader=long.reader}catch{long.reader=null}
+      }
+      const start=this.longStart(peer,reader)
+      if(entry.start!==start){entry.start=start;changed=true}
+    }
+    return changed
+  }
+
   summarySnapshot(): PeerActivitySummary[] {
     const result:PeerActivitySummary[]=[]
-    for(const peer of new Set([...this.board.keys(),...this.summary.keys()])){
-      const live=this.board.get(peer), local=this.summary.get(peer)
+    for(const peer of this.board?.keys()??this.summary.keys()){
+      const live=this.board?.get(peer), local=this.summary.get(peer)
       if(live===null||!this.enabled(peer))continue
       if(!live&&!local?.busy)continue
       const runtime=live?.runtime??local?.runtime
-      const start=live?live.start:Date.parse(local?.since||'')
       const w=this.watchers.get(peer)
+      let start=live?live.start:Date.parse(local?.since||'')
+      if(live?.long){
+        if(w&&(w.runtime!=='codex'||w.loc.cwd!==live.long.cwd))continue
+        start=this.longStart(peer,w?.reader??live.long.reader)
+        if(!start)continue
+      }else if(!live){
+        if(this.board&&runtime!=='opencode')continue
+        if(runtime==='codex'){
+          const reader=w?.reader
+          start=reader?.work?.start
+          if(!reader?.codex?.inTask||!start||start>Date.now()||
+             Date.now()-start>CODEX_WORK_MS&&!this.longStart(peer,reader))continue
+        }
+      }
       if(runtime&&this.quiet(peer,runtime,w?.runtime===runtime?w?.reader:null))continue
       const row:PeerActivitySummary={peer,runtime,busy:true}
       if(start)row.since=new Date(start).toISOString()
@@ -1658,6 +1754,7 @@ export class ActivityEngine {
         for(const step of Array.from(w.turnByCall.values()).reverse()){
           if(step.outbound||step.outcome||step.output!==undefined)continue
           if(live&&(!start||(step.at??w.turnStartedAt)<start))continue
+          if(live?.long&&(!step.at||step.at>Date.now()||Date.now()-step.at>CODEX_WORK_MS))continue
           row.tool=restricted(step.tool)?'Tool':step.tool
           if(step.input&&restricted(step.input))break
           row.label=step.label
@@ -1679,6 +1776,7 @@ export class ActivityEngine {
   stop(): void {
     for (const w of this.watchers.values()) clearInterval(w.timer)
     this.watchers.clear()
+    this.board?.clear()
     if (this.scanTimer) clearInterval(this.scanTimer)
     this.scanTimer = null
   }
@@ -2229,6 +2327,6 @@ export class ActivityEngine {
         changed = true
       }
     }
-    if (changed) this.notifySummary()
+    if (this.scanLongTurns()||changed) this.notifySummary()
   }
 }
