@@ -10,7 +10,7 @@ const phone=engine==='wk'
 const {chromium,webkit}=await import(resolve(pw,'index.mjs'))
 const browser=await (phone?webkit.launch():chromium.launch({channel:'chrome',args:['--disable-background-networking']}))
 
-function setup(reply){
+function setup({reply,scene}){
   const sessionFamily='a'.repeat(32),peer='boris',start=Date.now()-87000
   window.gateReady=window.gateContinuity=true
   window.gateVerifiedFamily=sessionFamily
@@ -26,28 +26,47 @@ function setup(reply){
     'Проверил резервную копию.','До встречи в пятницу!','План на неделю готов.','Разобрал заметки.','Сверил источники.']
     .map((text,i)=>({text,id:100+i,peer:peers[i].personality,dir:'in',ts:new Date(start-i*1800000).toISOString()}))
   window.row=(id,text,extra)=>({peer,id,ts:new Date(start+id*4000).toISOString(),dir:'in',runtime:'codex',text,...extra})
-  const messages=[row(1,'Чат теперь открывается быстрее? Как проверить?',{dir:'out',mode:'native',chatId:'a'.repeat(32)}),
-    row(2,'Сравню оба варианта на одной сети.'),row(3,reply)]
-  const turns=[{id:peer+':trial',peer,afterId:2,runtime:'codex',durationMs:6000,startedAt:start+9000,
-    steps:[{tool:'Read',completed:true},{tool:'Shell',outcome:'finished'}]}]
-  let stream
+  const messages=[row(1,'Чат теперь открывается быстрее? Как проверить?',{dir:'out',mode:'native',chatId:'a'.repeat(32)})]
+  const turn={id:peer+':trial',peer,afterId:1,runtime:'codex',durationMs:6000,startedAt:start+5000,
+    steps:[{kind:'text',phase:'commentary',text:'Сравню оба варианта на одной сети.',at:start+6000},
+      {kind:'tool',tool:'Read',completed:true,at:start+7000},{kind:'tool',tool:'Shell',outcome:'finished',at:start+8000},
+      {kind:'text',phase:'final_answer',text:reply,at:start+10000}]}
+  let stream,activity
   window.EventSource=class extends EventTarget{
     constructor(path){
       super()
       if(path.startsWith('/api/stream'))stream=this
+      if(path.startsWith('/api/activity?'))activity=this
       queueMicrotask(()=>{if(!this.closed){this.dispatchEvent(new Event('open'));this.onopen?.()}})
     }
     close(){this.closed=true}
   }
   window.arrive=m=>stream.dispatchEvent(new MessageEvent('message',{data:JSON.stringify(m)}))
+  window.perform=()=>{
+    const events=[{kind:'turn-start',at:turn.startedAt,afterId:1},...turn.steps,
+      {kind:'turn-end',durationMs:turn.durationMs,at:start+11000}]
+    events.forEach((e,i)=>activity.dispatchEvent(new MessageEvent('activity',{data:JSON.stringify({
+      peer,turnId:turn.id,runtime:turn.runtime,seq:i+1,ts:new Date(e.at).toISOString(),...e
+    })})))
+  }
+  // Native dialog delivers both messages independently of /api/activity.
+  if(scene==='native'){
+    messages.push(row(2,turn.steps[0].text,{ts:new Date(turn.steps[0].at).toISOString()}))
+    turn.steps=turn.steps.slice(1,-1)
+  }
+  if(scene!=='live')messages.push(row(3,reply))
   window.fetch=async(input,opt={})=>{
     const url=new URL(input,location.href)
+    if(scene!=='markdown'&&url.href===location.origin+'/api/voice/tts-message'&&opt.method==='POST'){
+      window.spoken=JSON.parse(opt.body).id
+      return new Promise((_,reject)=>opt.signal.addEventListener('abort',()=>reject(opt.signal.reason)))
+    }
     if((opt.method||'GET')!=='GET'||url.origin!==location.origin){window.unexpected=true;throw Error('unexpected request')}
     const data={
-      '/api/meta':{owner:'demo',sessionFamily,accessProfile:'gate-v1',ownerFeatures:{files:1},chatPreviews:1,messagePage:40,turnPage:12},
+      '/api/meta':{owner:'demo',sessionFamily,accessProfile:'gate-v1',ownerFeatures:{files:1,tts:scene==='markdown'?0:1},chatPreviews:1,messagePage:40,turnPage:12},
       '/api/fleet/snapshot':{peers},'/api/chat-previews':{previews},
       '/api/messages':{messages:url.searchParams.has('peer')?messages:[],sessionStarts:[],hasOlder:false},
-      '/api/turns':{turns,hasOlder:false},
+      '/api/turns':{turns:scene==='live'?[]:[turn],hasOlder:false},
       '/api/runtime-limits':{peer,models:{codex:{model:'gpt-6.3-astra',effort:'high'}},
         codex:[300,10080].map((minutes,i)=>({minutes,remaining:i?78:91,resetAt:Math.floor(Date.now()/1000)+minutes*55}))}
     }
@@ -63,15 +82,38 @@ const reply=['## Чат открывается быстрее','','| Загру�
   '[Подробные замеры](https://example.invalid/results)'].join('\n')
 const wide='  const x = "<a> & **'+ 'я'.repeat(170)+'**";  \n\treturn x;\n'
 const literal='  **Текст** и <msg>отступы</msg>\n\n\tДва  пробела 👋  \n'
+const brief=['Да. Первый вход в чат занял **0,7 секунды** вместо 2,1. При повторном открытии время сократилось с 0,8 до 0,2 секунды.',
+  '', 'Чтобы проверить на телефоне:', '', '1. Открой чат и запомни последнюю реплику.',
+  '2. Вернись в список и снова открой этот чат.', '',
+  'Последняя реплика должна появиться сразу, даже если фотографии ещё загружаются.'].join('\n')
 const origin='https://dialog.invalid/'
 const width=phone?375:1280
-async function run(theme){
+// Inspect the rendered ancestors, not the class used to opt out of bubbles.
+async function plain(md){
+  const shape=await md.evaluate(el=>{
+    const log=document.querySelector('#log'),axis=log.querySelector('.thead').getBoundingClientRect()
+    const r=el.getBoundingClientRect(),decorated=[]
+    for(let n=el;n!==log;n=n.parentElement){
+      const s=getComputedStyle(n)
+      if(s.backgroundColor!=='rgba(0, 0, 0, 0)'||s.backgroundImage!=='none'||s.boxShadow!=='none'||
+        s.borderWidth!=='0px'||s.borderRadius!=='0px'||s.backdropFilter!=='none'||
+        !['none','normal'].includes(getComputedStyle(n,'::before').content))decorated.push(n.className)
+    }
+    return {decorated,delta:Math.max(Math.abs(axis.left-r.left),Math.abs(axis.right-r.right)),
+      width:r.width,height:r.height,color:getComputedStyle(el).color,body:getComputedStyle(document.body).color}
+  })
+  assert.deepEqual(shape.decorated,[])
+  assert.equal(shape.color,shape.body)
+  assert(shape.delta<=1&&shape.width>=(phone?width-32:590),JSON.stringify(shape))
+  return [shape.width,shape.height]
+}
+async function run(theme,scene){
   const ctx=await browser.newContext({viewport:{width,height:phone?812:850},locale:'ru-RU',colorScheme:theme,
     hasTouch:phone,isMobile:phone,deviceScaleFactor:phone?2:1,serviceWorkers:'block'})
   const errors=[]
   await ctx.route('**/*',r=>r.request().url()===origin&&r.request().resourceType()==='document'?
     r.fulfill({body:html,contentType:'text/html; charset=utf-8'}):r.abort())
-  await ctx.addInitScript(setup,reply)
+  await ctx.addInitScript(setup,{reply:scene==='markdown'?reply:brief,scene})
   const p=await ctx.newPage()
   p.setDefaultTimeout(5000)
   p.on('pageerror',e=>errors.push(e.message))
@@ -90,8 +132,45 @@ async function run(theme){
     await click(p.locator('.peer[data-peer="boris"]'))
     const response=bubble(3),copy=response.getByRole('button',{name:'Копировать код'})
     const work=p.locator('#log .turn > .thead').first()
-    await copy.waitFor()
+    await bubble(1).waitFor()
+    if(scene==='live')await p.evaluate(()=>perform())
     await work.waitFor()
+    await plain(scene==='native'?bubble(2).locator('.md'):p.locator('#log .tcomment:not(.turn-answer)'))
+    assert(await bubble(1).evaluate(el=>{
+      const log=el.parentElement
+      const right=log.getBoundingClientRect().left+log.clientWidth-parseFloat(getComputedStyle(log).paddingRight)
+      return Math.abs(el.getBoundingClientRect().right-right)<=1&&getComputedStyle(el).borderRadius!=='0px'
+    }))
+    if(scene==='live'){
+      const answer=p.locator('#log .turn-answer')
+      const before=await plain(answer)
+      await p.evaluate(text=>arrive(row(3,text)),brief)
+      await response.waitFor()
+      assert.equal(await answer.count(),0)
+      assert.deepEqual(await plain(response.locator('.md')),before)
+    }else await plain(response.locator('.md'))
+    if(scene!=='markdown'){
+      const stamp=response.locator('.sourceToggle'),voice=response.locator('.spk')
+      const a=await stamp.boundingBox(),b=await voice.boundingBox(),body=await response.locator('.md').boundingBox()
+      assert(a.x+a.width<=b.x&&body.y+body.height<=Math.min(a.y,b.y))
+      if(phone)assert(Math.min(a.height,a.width,b.height,b.width)>=44)
+      await fit()
+      await shot(scene)
+      await click(stamp)
+      await response.locator('.sourceText').waitFor()
+      await click(stamp)
+      await click(voice)
+      await p.waitForFunction(()=>window.spoken===3)
+      await click(voice)
+      await p.evaluate(()=>arrive(row(4,'Замеры **повторены**.',{topic:'проверка'})))
+      await plain(bubble(4).locator('.md'))
+      assert.equal(await bubble(4).locator('.mtopic').textContent(),'#проверка')
+      assert.equal(await p.evaluate(()=>!!window.unexpected),false)
+      assert.deepEqual(errors,[])
+      console.log(engine,width,theme,scene,'PASS')
+      return
+    }
+    await copy.waitFor()
     assert.equal(await work.getAttribute('aria-expanded'),'false')
     assert.equal(await response.locator('tbody td.md-right').count(),4)
     assert.equal(await response.locator('ol > li').count(),2)
@@ -125,6 +204,7 @@ async function run(theme){
     assert.equal(await bubble(4).locator('.mode-iap').textContent(),'IAP')
     assert.equal(await own.evaluate(el=>{const s=getSelection();s.selectAllChildren(el);return String(s)}),literal)
     assert.equal(await bubble(5).locator('ul ul li').count(),2)
+    await plain(bubble(5).locator('.md'))
     for(const selector of ['.md-grid','pre.cb']){
       assert(await bubble(5).locator(selector).evaluate(el=>{el.scrollLeft=32;return el.scrollLeft>0}))
     }
@@ -153,5 +233,5 @@ async function run(theme){
 }
 try{
   if(shots)mkdirSync(shots,{mode:0o700,recursive:true})
-  for(const theme of ['light','dark'])await run(theme)
+  for(const theme of ['light','dark'])for(const scene of ['native','live','markdown'])await run(theme,scene)
 }finally{await browser.close()}
