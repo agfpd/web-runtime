@@ -139,22 +139,27 @@ try {
     await page.goto('https://replay.invalid/')
     await page.locator('#peers [data-peer=tester]').click()
     await page.waitForFunction(()=>state.historyLoaded.tester)
-    const metrics=await page.evaluate(events=>{
+    const metrics=await page.evaluate(async events=>{
       const sample=[{kind:'turn-start',runtime:'codex'},...events]
       const times=[]
       for(let i=0;i<24;i++){
         state.turns.tester=[]
+        // Compare whole bursts including a frame boundary and forced layout.
+        // Timing only the dispatch loop would hide deferred render work.
+        await new Promise(requestAnimationFrame)
         const start=performance.now()
         for(const e of sample)handleActivity({...e,peer:'tester',turnId:'tester:1',ts:'2026-12-16T10:49:23Z'})
+        await new Promise(requestAnimationFrame)
         void document.body.offsetWidth
         if(i>=4)times.push(performance.now()-start)
+        if(document.querySelectorAll('#log .tcard').length!==28)throw Error('missing actions at frame boundary')
       }
       const log=document.querySelector('#log')
       if(log.scrollWidth>log.clientWidth+1)throw Error('overflow')
       log.scrollTop=0
       return {times,cards:log.querySelectorAll('.tcard').length,sends:log.querySelectorAll('.outbound').length}
     },events)
-    console.log({width,cards:metrics.cards,sends:metrics.sends,liveRenderMs:pct(metrics.times)})
+    console.log({width,cards:metrics.cards,sends:metrics.sends,burstThroughFrameMs:pct(metrics.times)})
     assert.equal(metrics.cards,28)
     assert.equal(metrics.sends,3)
     const turn=id=>page.locator('.turn[data-turn="tester:'+id+'"]')
@@ -212,12 +217,14 @@ try {
       add({kind:'tool-result',callId:'oops',output:'Script failed',isError:true})
       add({kind:'thinking'})
     })
+    await main.locator('.err').waitFor()
     const after=(await script.boundingBox()).y
     assert(Math.abs(before-after)<=1,'script detail moved')
     await assertScript()
     console.log({visible:count,scripts:scripts.length,drift:after-before,input:original.input.length,output:original.output.length})
     await shot('details-')
     await page.evaluate(()=>handleActivity({kind:'turn-end',peer:'tester',turnId:'tester:1',durationMs:13000}))
+    await main.locator('.thead').filter({hasText:'Работал'}).waitFor()
     assert.equal(await head.getAttribute('aria-expanded'),'true','manual disclosure closed at finish')
     await assertScript()
     await opened.click()
@@ -256,6 +263,7 @@ try {
         detailId:'c'.repeat(32),webTitleId:c.repeat(32),mcpServer:'cua_repl',mcpTool:'js'})
     })
     const cua=turn(2),captions=cua.locator('.web-caption')
+    await captions.nth(1).waitFor({state:'attached'})
     assert.equal(await captions.count(),2)
     assert.deepEqual(await page.evaluate(()=>titleCalls),[])
     assert(!/HIDDEN|private details/.test(await cua.innerText()))
@@ -275,6 +283,7 @@ try {
       emit({kind:'tool-result',callId:'solo',output:'Script completed\nOutput: 42'})
       emit({kind:'tool',tool:'exec',callId:'no-result'})
     })
+    await turn(3).locator('.tcard').nth(1).waitFor()
     assert.equal(await turn(3).locator('.tcard:visible').count(),2,'running script grouped with a result')
     assert.equal(await turn(3).locator('.group-toggle').count(),0)
     const labels=['Отправил','В очереди','Ждёт подтверждения','Статус неизвестен','Ошибка отправки']
@@ -290,6 +299,7 @@ try {
       },steps)
       else await history([{peer:'tester',runtime:'codex',id:'tester:4',startedAt:steps[0].at,durationMs:1000,steps}])
       const row=turn(4)
+      await row.locator('.outbound.err').waitFor()
       const outcomes=async expected=>{
         const actual=await row.locator('.outbound:visible .thdr').allInnerTexts()
         assert.deepEqual(actual.map(s=>s.trim()),expected.map(s=>'IAP · demo · telegram · '+s))
