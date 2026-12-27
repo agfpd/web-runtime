@@ -1792,7 +1792,6 @@ function renderMarkdown(src) {
 const SVG_ = (d, extra) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
 const ICON_SPEAK = SVG_('<path d="M4 9.5h3L11 6v12l-4-3.5H4z"/><path d="M14.5 9.5a3.5 3.5 0 0 1 0 5"/><path d="M17 7a7 7 0 0 1 0 10"/>');
 const ICON_STOP = SVG_('<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>');
-const ICON_CLIP = SVG_('<path d="M20 11.5l-7.6 7.6a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.2-2.2l7.3-7.3"/>');
 const ICON_FILE = SVG_('<path d="M13.5 3.5H7a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8.5z"/><path d="M13.5 3.5v5h5"/>');
 const ICON_SEARCH = SVG_('<circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/>');
 const ICON_BELL = SVG_('<path d="M18 8.5a6 6 0 1 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 14.5 18 8.5z"/><path d="M13.7 20a2 2 0 0 1-3.4 0"/>');
@@ -3804,7 +3803,7 @@ function appendLive(m) {
 // renderLog перерисовывает #log из state.messages — каждая перерисовка стирала их,
 // и живой блок пересобирался повторным SSE-replay (мигание). Теперь ход — часть
 // СОСТОЯНИЯ: завершённые остаются в ленте на своих местах, живой патчится точечно.
-const act = { es: null, esPeer: null, ticker: null, lastEventAt: 0 };
+const act = { es: null, esPeer: null, lastEventAt: 0 };
 let turnSeq = 0;
 
 function turnsFor(peer) { return state.turns[peer] || (state.turns[peer] = []); }
@@ -4362,13 +4361,14 @@ function workDuration(ms){
 }
 // Keep the original index and chronological block even when all its
 // steps are folded. No hidden details, signed slots or group markup.
+function visibleWhenFolded(s,live){
+  if(s.kind==='text')return s.phase==='final_answer';
+  return s.kind!=='inbound'&&unresolvedAction(s,actionState(s,live));
+}
 function foldedRows(t,block){
   let html='';
   for(const {step:s,idx} of block.steps){
-    if(s.kind==='text'?s.phase==='final_answer':
-       s.kind!=='inbound'&&unresolvedAction(s,actionState(s,t.live))){
-      html+=renderStepHtml(s,idx,t.key,t.live);
-    }
+    if(visibleWhenFolded(s,t.live))html+=renderStepHtml(s,idx,t.key,t.live);
   }
   return html;
 }
@@ -5192,13 +5192,7 @@ function showSendError(text,validation=false) {
   el.style.display = text ? 'block' : 'none';
   showRecovery();
 }
-// ── composer: attachments ────────────────────────────────────────────────────
-function fmtBytes(n) {
-  if (n < 1024) return n + ' B';
-  if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
-  return (n / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
+// ── composer: commands ───────────────────────────────────────────────────────
 const effects=new Map([
   ['/new','Reset this session and its context, even if busy.'],
   ['/compact','Compact this session. Earlier details may be lost.'],
