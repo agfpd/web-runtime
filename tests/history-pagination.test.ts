@@ -138,7 +138,12 @@ function client(fetchJson: (url: string) => Promise<any>) {
   } as any
   const log = { scrollHeight: 100, scrollTop: 20 }
   const renderPeers: string[] = []
-  const functions = turnReader+['mergeMessages', 'loadRecent', 'loadPeerHistory', 'hasOlderHistory', 'loadOlder'].map(extract).join('\n')
+  const functions = `
+    let historyFlight=null;
+    const receiptScope='test-family',readGeneration=0,snapshotAllowed=()=>true,allowed=()=>true;
+    const refreshing=()=>{},recovered=()=>{};
+  `+turnReader+['mergeMessages','loadRecent','scopedMessages','scopedTurns','beginHistory',
+    'loadPeerHistory','hasOlderHistory','loadOlder'].map(extract).join('\n')
   const api = new Function('state', 'fetchJson', '$', 'renderLog', 'liveTurn', functions + '\nreturn { loadRecent, loadPeerHistory, loadOlder, hasOlderHistory };')(
     state, fetchJson, () => log, () => renderPeers.push(state.selected), () => null,
   )
@@ -254,6 +259,7 @@ describe('client history pagination', () => {
     expect(c.state.historyLoaded.boris).toBe(true)
     expect(c.state.cutoff.boris).toBe(2)
     page = { messages: [], sessionStarts: [] }
+    c.state.selected='other'
     await c.loadPeerHistory('other')
     expect(c.state.localScopes.get('other')).toBe('test-family')
   })
@@ -295,14 +301,14 @@ describe('client history pagination', () => {
     const c = client(async url => {
       if (url.endsWith('&scope=sessions&limit=12')) {
         await waiting
-        return { status: 503 }
+        return { status: 403 } // terminal; transient failures retry only this GET
       }
       if (!url.endsWith('&scope=sessions&limit=40')) throw new Error('unexpected request')
       return { status: 200, body: { messages: [{ id: 7, peer: 'boris' }], cutoff: 123 } }
     })
     c.state.meta = { messagePage: 40, turnPage: 12 }
     const pending = c.loadPeerHistory('boris')
-    await Promise.resolve()
+    await Bun.sleep(0)
     expect(c.state.cutoff.boris).toBe(123)
     expect(c.state.historyLoaded.boris).toBe(true)
     expect(c.renderPeers).toEqual(['boris'])

@@ -302,6 +302,15 @@ and cannot dispatch from a hidden page. Editing, changing chats, interrupted
 access, upload failure or the 30-minute deadline disarms it. Retrying an upload
 does not repeat a send. An uncertain commit requires receipt reconciliation.
 
+While a send or commit still lacks confirmation, the selected visible
+chat can probe `/api/send-status` once after 2.2 seconds. Staging does
+not start this timer. An uncertain result joins any outstanding check;
+if needed, a second check waits for the first to finish and runs no
+earlier than five seconds after uncertainty began. Reopening a chat or
+resuming access can start a fresh check, not resume a previous admission.
+Only a matching outgoing history record resolves the message row. No
+receipt check repeats a send or commit.
+
 The direct server and Gate each implement staging independently. A 512 KiB
 part carries an offset, total length, SHA-256, random photo UUID, peer and
 scope (ephemeral per-tab UUID on trusted direct, authenticated session family
@@ -310,6 +319,9 @@ same tuple without offset and JSON `{}`. No download endpoint. RAM only:
 40 items and 50 MiB total, 30 minutes after the last new part. Direct
 checks expiry on access and sweeps every 15 s. Removal cancels best-effort;
 expiry covers a closed or offline client. A restart loses temporary bytes.
+Each upload attempt allows two consecutive retries and eight in total.
+Only a strictly higher confirmed offset resets the consecutive count,
+including progress proved by a check after a lost acknowledgement.
 
 After explicit send, ordered multipart files can contain single-use
 `.stage-<uuid>.jpg`, `.png` or `.video-<name>` markers (one ASCII `1`). Direct uses `stagePeer`
@@ -347,6 +359,14 @@ or an automatic original fetch. A fresh page negotiates again. Tapping a
 photo can replace the tile in the viewer with a larger preview; closing
 the viewer aborts that request and releases its temporary URL. Playback
 loads only the tapped video; seeking uses the local Blob.
+
+Within the single owner-file preview queue, a tile in the visible portion
+of the log takes priority over a document or a tile outside it. A temporary
+network failure, 408, 429 or 5xx on a negotiated thumbnail allows one
+retry after 1.2 seconds, then at most one on connectivity or access
+recovery under the same grant. Invalid content, denial and revocation do
+not qualify. An online event alone never grants access. See
+`tests/incoming-priority.mjs` and `tests/receipt-progress.test.ts`.
 
 A single photo in the chat uses its own aspect ratio, up to 46% of the
 layout viewport height or 400 CSS pixels, whichever is smaller. Captions
@@ -827,11 +847,21 @@ Only a visible, online paired client with a verified session, the 40/12
 page contract and no data-saver request speculates. It reads the existing
 scoped turns then messages, one low-priority request at a time, for up to
 four other agents. Hover, unread state and activity during the last hour
-determine priority. Selection cancels background work. No per-agent push
+determine priority. Selection cancels unrelated background work. No per-agent push
 subscriptions, detail requests, attachment fetches or acknowledgements are
 made by the queue. A prepared page has a five-minute reuse window and a
 750,000 UTF-16 unit JSON admission limit per response. Speculation does not
 populate offline scopes, unread counts or replay cursors.
+
+Since 0.22.66, selecting the same peer can take over an unfinished
+first screen within the same admission and freshness window. An already
+requested page is not fetched again. If only turns have started, messages
+start immediately. Temporary read failures back off independently, starting
+at 1.5 seconds and capped at 15 seconds. Text need not wait for the turn
+page. Switching away or suspending access cancels unfinished reads and
+timers. A transferred page keeps its original stream epoch; subscription
+head comparison still repairs gaps and invalidates an outstanding old
+session boundary. See `tests/slow-history.mjs` (WebKit and Chrome).
 
 After a real selection, normal history and offline rules apply. A separate
 pool retains ordinary detached nodes for up to three visited screens,

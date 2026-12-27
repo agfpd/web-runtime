@@ -1725,16 +1725,7 @@ const state = {
   peers: [],                    // fleet snapshot rows
   messages: [],                 // ConsoleMessage[] sorted by id
   msgIds: new Set(),
-  previews:new Map(),refreshChat:on=>{
-    const failed=state.historyLoadError[state.selected];
-    refreshing('chat',on||failed);
-    if(on)return;
-    if(!failed)return recovered('history');
-    retryRead('history',()=>{
-      const peer=state.selected;
-      if(peer&&state.historyLoadError[peer])loadPeerHistory(peer);
-    });
-  },
+  previews:new Map(),
   selected: null,               // personality
   unread: Object.create(null),
   filter: '',
@@ -1961,12 +1952,13 @@ async function fetchJson(path, opts) {
   const read = !opts?.method || opts.method === 'GET';
   const controller = read ? new AbortController() : null;
   const timer = read ? setTimeout(() => controller.abort(new DOMException("Deadline","TimeoutError")), 12000) : null;
+  const abortRead=()=>controller.abort();
   let res, text;
   try {
     if(phase==='photo')window.gateHealth(phase,'started',0);
     if(read&&opts?.signal){
       if(opts.signal.aborted)return {status:0,body:{}};
-      opts.signal.addEventListener('abort',()=>controller.abort(),{once:true});
+      opts.signal.addEventListener('abort',abortRead,{once:true});
     }
     res = await fetch(path, read ? { ...opts, signal: controller.signal } : opts);
     text = await res.text();
@@ -1974,7 +1966,7 @@ async function fetchJson(path, opts) {
     if(phase)window.gateHealth(phase,transportFailure(e,controller?.signal||opts?.signal),performance.now()-start);
     if (!read) throw e;
     return { status: 0, body: { error: 'connection unavailable' } };
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); if(read)opts?.signal?.removeEventListener('abort',abortRead); }
   if(read&&(gateLocked()||startedIn!==readGeneration))return {status:0,body:{}};
   if(phase)window.gateHealth(phase,res.status,performance.now()-start);
   let body = null;
@@ -2576,28 +2568,74 @@ async function loadRecent() {
 // Дефолтный вид чата (правка владельца): последняя + предпоследняя сессия пира —
 // «аналог сессии в TUI». Границы вычисляет сервер по транскриптам агента. Старое
 // НЕ удалено: durable-стор цел, доступ — кнопкой «load older» (скролл вверх).
-async function loadPeerHistory(peer) {
+// The two scoped GETs share a lifetime, not a retry clock. A slow or
+// successful request on one side must never be restarted by the other.
+let historyFlight=null;
+function cancelHistory(){
+  const job=historyFlight;
+  if(!job)return;
+  historyFlight=null;
+  job.controller.abort();
+  recovered('history-messages');recovered('history-turns');
+  state.historyLoading[job.peer]=false;
+  state.historyLoadError[job.peer]=true;
+  refreshing('chat',false);
+}
+window.addEventListener('gate-suspend',cancelHistory);
+window.addEventListener('gate-resume',()=>{
+  const peer=state.selected;
+  if(peer&&allowed(peer)&&!gateLocked()&&state.historyLoadError[peer])loadPeerHistory(peer);
+});
+function beginHistory(peer,warm){
+  const scope=receiptScope,generation=readGeneration;
+  const controller=warm?.controller||new AbortController(),signal=controller.signal;
+  const job=historyFlight={peer,controller};
+  job.valid=()=>historyFlight===job&&!signal.aborted&&state.selected===peer&&
+    generation===readGeneration&&snapshotAllowed(scope)&&allowed(peer);
+  job.read=async(kind,path)=>{
+    const key='history-'+kind;
+    let pending=warm?.[kind];
+    while(job.valid()){
+      const result=await (pending||fetchJson(path,{signal}));
+      if(!job.valid())break;
+      const {status}=result;
+      if(pending&&status===200&&JSON.stringify(result.body)?.length>750000){
+        // Outside the speculative budget. Use a normal foreground read.
+        pending=null;continue;
+      }
+      pending=null;
+      if(status&&status!==408&&status!==429&&status<500){
+        recovered(key);
+        return result;
+      }
+      await new Promise(resolve=>{
+        const stop=()=>{recovered(key);resolve()};
+        signal.addEventListener('abort',stop,{once:true});
+        retryRead(key,()=>{signal.removeEventListener('abort',stop);resolve()});
+      });
+    }
+    return {status:0};
+  };
+  return job;
+}
+async function loadPeerHistory(peer,warm) {
   if (state.historyLoading[peer]) return;
+  const job=beginHistory(peer,warm);
   state.historyLoading[peer] = true;
-  if(state.selected===peer)state.refreshChat?.(true);
+  refreshing('chat',true);
   state.historyLoadError[peer] = false;
   try {
   // Never use unscoped prefetch to infer the visible session boundary.
-  const epoch=state.streamEpoch;
-  const messages=fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions'+(state.meta?.messagePage===40?'&limit=40':''));
-  const actions=loadPeerTurns(peer).catch(()=>false);
-  const {status,body}=await messages;
-  if (status !== 200 || !Array.isArray(body.messages)) {await actions;throw new Error('history unavailable')}
+  const epoch=warm?.epoch??state.streamEpoch;
+  job.messages=job.read('messages','/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions'+(state.meta?.messagePage===40?'&limit=40':''));
+  job.actions=loadPeerTurns(peer,false,null,job).catch(()=>false);
+  const {status,body}=await job.messages;
+  if(!job.valid())return;
+  if (status !== 200 || !Array.isArray(body?.messages)) throw new Error('history unavailable');
   // Only a scoped reply proves a boundary. Gate omits null cutoff for
   // peers with no starts. Neither the global replay nor previews qualify.
   if(state.meta?.sessionFamily){
-    const starts=body.sessionStarts;
-    if(!Array.isArray(starts)||!starts.every(Number.isFinite)||
-       !(starts.length?body.cutoff===starts.at(-1):body.cutoff==null)||
-       !body.messages.every(m=>m?.peer===peer&&Number.isSafeInteger(m.id))){
-      await actions;
-      throw new Error('invalid history scope');
-    }
+    if(!scopedMessages(peer,body,state.meta.messagePage===40?40:1000))throw new Error('invalid history scope');
     state.localScopes.set(peer,state.meta.sessionFamily);
   }
   state.sessionStarts[peer] = Array.isArray(body.sessionStarts) ? body.sessionStarts : [];
@@ -2618,14 +2656,17 @@ async function loadPeerHistory(peer) {
     state.historyLoaded[peer]=true;
     if(state.selected===peer)renderLog();
   }
-  if(!await actions)throw new Error('turn history unavailable');
+  if(!await job.actions)throw new Error('turn history unavailable');
+  if(!job.valid())return;
   state.historyLoaded[peer]=true;
   } catch {
-    state.historyLoadError[peer] = true;
+    if(historyFlight===job)state.historyLoadError[peer] = true;
   } finally {
+    if(historyFlight!==job)return;
+    historyFlight=null;
+    job.controller.abort();
     state.historyLoading[peer] = false;
     if(typeof scheduleWarm==='function')scheduleWarm();
-    if(state.selected===peer)state.refreshChat?.(false);
     if (state.selected === peer) renderLog();
   }
 }
@@ -2648,17 +2689,20 @@ function restoreTurn(t){
 function compactHistory(meta){
   return meta?.olderMessagePage===250&&meta.olderTurnPage===50;
 }
-async function loadPeerTurns(peer, older, gap) {
+async function loadPeerTurns(peer, older, gap, initial) {
   const before = gap ? gap.before : state.olderTurnsBefore[peer];
   const query = older ? (compactHistory(state.meta)?'&limit=50':'&limit=200') + (before === undefined ? '' : '&before=' + before +
     '&beforeId=' + encodeURIComponent(gap?.beforeId || state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(state.meta?.turnPage===12?'&limit=12':'');
-  const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + query);
+  const path='/api/turns?peer=' + encodeURIComponent(peer) + query;
+  const { status, body } = await (initial?initial.read('turns',path):fetchJson(path));
+  if(initial&&!initial.valid())return false;
   if(status===401||status===403){
     if(gap)gap.denied=true;
     else if(older)state.historyError[peer]='denied';
     return false;
   }
   if (status !== 200 || !Array.isArray(body?.turns)) return false;
+  if(initial&&state.meta?.turnPage===12&&!scopedTurns(peer,body))return false;
   if(!older&&/^[a-f0-9]{32}$/.test(body.head)){
     if(gap)gap.head=body.head;else state.heads?.set(peer,body.head);
   }
@@ -3047,35 +3091,73 @@ function checkingStatus(p,active) {
     preserveReading();
   }
 }
-async function checkAttempt(p) {
-  if (gateLocked() || !document.getElementById('input') || p.checking || !state.pending.includes(p) || p.status==='rejected') return;
+// A delayed read belongs to this admission and this visit to the chat.
+// Reopening the same peer (or resuming the same family) starts a new one.
+function receiptGuard(p,scope=receiptScope){
+  const read=readGeneration, visit=generation;
+  return ()=>!!scope&&scope===receiptScope&&read===readGeneration&&
+    !gateLocked()&&!document.hidden&&navigator.onLine!==false&&
+    (full||scope===state.meta?.sessionFamily&&(!window.gateVerifiedFamily||scope===window.gateVerifiedFamily))&&
+    selected(p.peer,visit)&&state.pending.includes(p)&&p.status!=='rejected';
+}
+const receiptReads=new WeakMap();
+function checkAttempt(p,valid=receiptGuard(p)) {
+  if(!valid())return;
+  const prior=receiptReads.get(p);
+  if(prior?.valid())return prior.done;
+  const job={valid};
+  receiptReads.set(p,job);
   checkingStatus(p,true);
-  try {
+  job.done=(async()=>{
     const result=await fetchJson('/api/send-status?peer='+encodeURIComponent(p.peer)+'&id='+p.chatId,{cache:'no-store'});
+    if(!valid()||receiptReads.get(p)!==job)return;
     const reply=result.body;
     p.checkResult=result.status===200 && reply?.peer===p.peer && reply.chatId===p.chatId && reply.status==='unknown'
       ? 'Checked: no confirmation yet.' : 'Check failed. Delivery still unknown.';
-    if (result.status!==200 || !setVerdict(p,result.body) || p.status==='rejected') return;
+    if(result.status!==200)return result.status===0||result.status===408||result.status===429||result.status>=500;
+    if(!setVerdict(p,reply))return true;
+    if(p.status==='rejected')return;
     // A status receipt carries no message text. Do not invent a history row.
     const page=await fetchJson('/api/messages?peer='+encodeURIComponent(p.peer)+'&scope=sessions',{cache:'no-store'});
-    const m=page.status===200 && page.body?.messages?.find(x=>matches(x,p));
-    if (m && state.pending.includes(p)) appendLive(m);
-  } finally { checkingStatus(p,false); }
+    const m=page.status===200 && page.body?.messages?.find(x=>matches(x,p)&&x.id===reply.messageId);
+    if(m&&valid()&&receiptReads.get(p)===job)appendLive(m);
+  })().finally(()=>{
+    if(receiptReads.get(p)!==job)return;
+    receiptReads.delete(p);
+    checkingStatus(p,false);
+  });
+  return job.done;
 }
 function checkPending() {
   for (const p of state.pending) if (p.peer===state.selected && p.status!=='sending') checkAttempt(p);
 }
-function uncertain(p) {
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkPending()});
+function uncertain(p,scope) {
   if (!state.pending.includes(p) || p.status!=='sending') return;
   p.status='unknown';
   repaintAttempt(p);
-  checkAttempt(p);
-  setTimeout(()=>{ if (p.status==='unknown' && state.pending.includes(p)) checkAttempt(p); },5000);
+  // A visit may have started while the POST was still sending. Use a
+  // fresh read for this visit only, bound to the original family.
+  const valid=receiptGuard(p,scope);
+  const due=performance.now()+5000;
+  // Join a pending early read. A slow first response must not consume
+  // the second opportunity while the first request is still in flight.
+  checkAttempt(p,valid)?.then(retry=>{
+    if(!retry||!valid()||p.status!=='unknown')return;
+    setTimeout(()=>{if(p.status==='unknown')checkAttempt(p,valid)},Math.max(500,due-performance.now()));
+  });
+}
+async function sendWithProbe(p,path,opts,valid){
+  // One read only, never before the actual send/commit. An unknown result
+  // does not turn a still-pending POST into permission to resend.
+  const timer=setTimeout(()=>{if(p.status==='sending')checkAttempt(p,valid)},2200);
+  try{return await fetchJson(path,opts)}
+  finally{clearTimeout(timer)}
 }
 // Only staged bytes can be retried. Entering commit is irreversible even on
 // connection loss. The same UUID and captured peer bind every part and receipt.
 const staged=new WeakMap();
-async function stageUpload(p,opts,original,controller){
+async function stageUpload(p,opts,original,controller,valid){
   const family=receiptScope, signal=controller.signal, deadline=Date.now()+240000;
   const check=()=>{
     if(Date.now()>=deadline)controller.abort(new DOMException('Deadline','TimeoutError'));
@@ -3136,7 +3218,7 @@ async function stageUpload(p,opts,original,controller){
     staged.delete(p);
     p.reason='';
     pendingRow(p)?.querySelector('.cancel-upload')?.remove();
-    return await fetchJson('/api/upload-commit',{...common,signal});
+    return await sendWithProbe(p,'/api/upload-commit',{...common,signal},valid);
   }finally{
     if(started&&staged.has(p)&&receiptScope===family&&!gateLocked()){
       const cancel=new AbortController(),timer=setTimeout(()=>cancel.abort(),5000);
@@ -3145,6 +3227,7 @@ async function stageUpload(p,opts,original,controller){
   }
 }
 async function submitAttempt(p,opts,originalFiles=false) {
+  const scope=receiptScope,valid=receiptGuard(p,scope);
   if(vault){
     try{await sealAttempt(p)}
     catch{
@@ -3171,10 +3254,11 @@ async function submitAttempt(p,opts,originalFiles=false) {
       p.reason=(originalFiles?'File':'Photo')+' send · deadline exceeded';
       controller.abort(new DOMException('Deadline','TimeoutError'));
     }
-    if(!staged.has(p))uncertain(p);
+    if(!staged.has(p))uncertain(p,scope);
   },upload?240000:15000);
   try {
-    const {status,body}=parts?await stageUpload(p,opts,originalFiles,controller):await fetchJson(originalFiles?'/api/send-files':'/api/send',opts);
+    const {status,body}=parts?await stageUpload(p,opts,originalFiles,controller,valid):
+      await sendWithProbe(p,originalFiles?'/api/send-files':'/api/send',opts,valid);
     // A POST may finish after the gate stopped new work. Do not present
     // its response while suspended; the receipt path also reconciles SSE.
     if(gateLocked())await new Promise(resolve=>window.addEventListener('gate-resume',resolve,{once:true}));
@@ -3199,7 +3283,7 @@ async function submitAttempt(p,opts,originalFiles=false) {
     }
     if ((status===200||status===422) && body?.ok===false && body.status==='rejected' && setVerdict(p,body)) return;
     if(!full)p.reason=(originalFiles?'File send':upload?'Photo send':'Message send')+' · '+(status===200?'unconfirmed response':healthLabel(status));
-    uncertain(p);
+    uncertain(p,scope);
   } catch(e) {
     if(staged.delete(p)){
       if($('input')&&state.pending.includes(p)){
@@ -3210,7 +3294,7 @@ async function submitAttempt(p,opts,originalFiles=false) {
       return;
     }
     if(!full)p.reason=(originalFiles?'File send':upload?'Photo send':'Message send')+' · '+healthLabel(transportFailure(e,opts.signal));
-    uncertain(p);
+    uncertain(p,scope);
   }
   finally { clearTimeout(timer); }
 }
@@ -3440,10 +3524,24 @@ function warmAllowed(){
 }
 function chatPrepared(peer){
   const page=warmPages.get(peer);
-  return !!page&&page.family===receiptScope&&allowed(peer)&&warmAllowed()&&
-    Date.now()-page.at<300000;
+  return reusableWarm(page,peer);
 }
 window.chatPrepared=chatPrepared;
+function reusableWarm(job,peer){
+  if(!job||job.peer!==peer||job.family!==receiptScope||!allowed(peer)||!warmAllowed())return false;
+  const age=Date.now()-job.at;
+  return age>=0&&age<300000;
+}
+function takeWarm(peer){
+  // Transfer ownership synchronously, including any completed first half.
+  // The background continuation may no longer issue a second GET or park DOM.
+  const job=warmJob;
+  if(!reusableWarm(job,peer)||job.controller.signal.aborted||state.historyLoading[peer]||
+    state.historyLoaded[peer]||state.historyLoadError[peer]||warmPages.has(peer))return;
+  warmJob=null;
+  activitySeen.add(peer);
+  return job;
+}
 function cancelWarm(){
   clearTimeout(warmTimer);warmTimer=0;
   warmJob?.controller.abort();
@@ -3478,13 +3576,19 @@ $('peers').addEventListener('pointerover',e=>{
   clearTimeout(warmTimer);warmTimer=0;scheduleWarm(100);
 });
 function plainRow(m){return !m.files?.length&&!m.photos?.length&&!m.attachments?.length}
+function scopedMessages(peer,body,limit){
+  const {messages:rows,sessionStarts:starts,cutoff}=body;
+  return Array.isArray(rows)&&rows.length<=limit&&Array.isArray(starts)&&starts.every(Number.isFinite)&&
+    (starts.length?cutoff===starts.at(-1):cutoff==null)&&
+    rows.every((m,i)=>m?.peer===peer&&Number.isSafeInteger(m.id)&&(!i||m.id>rows[i-1].id));
+}
+function scopedTurns(peer,body){
+  return Array.isArray(body.turns)&&body.turns.length<=12&&
+    body.turns.every(t=>t?.peer===peer&&typeof t.id==='string'&&t.id.startsWith(peer+':')&&Number.isFinite(t.startedAt));
+}
 async function buildPage(peer,messages,history,valid){
-  const {messages:rows,sessionStarts:starts,cutoff}=messages;
-  if(!Array.isArray(rows)||rows.length>40||!Array.isArray(starts)||!starts.every(Number.isFinite)||
-    !(starts.length?cutoff===starts.at(-1):cutoff==null)||
-    !rows.every((m,i)=>m?.peer===peer&&Number.isSafeInteger(m.id)&&(!i||m.id>rows[i-1].id))||
-    !Array.isArray(history.turns)||history.turns.length>12||
-    !history.turns.every(t=>t.peer===peer&&t.id?.startsWith(peer+':')&&Number.isFinite(t.startedAt)))return;
+  if(!scopedMessages(peer,messages,40)||!scopedTurns(peer,history))return;
+  const rows=messages.messages;
   const turns=history.turns.map(restoreTurn);
   const nodes=new Map(),byId=new Map(rows.map(m=>[m.id,m]));
   const fragment=document.createElement('template');
@@ -3512,12 +3616,13 @@ async function pumpWarm(){
   if(!warmAllowed()||warmJob||state.historyLoading[state.selected])return;
   const top=rankWarm(),peer=top.find(x=>!warmPages.has(x.peer))?.peer;
   if(!peer)return;
-  const job=warmJob={peer,controller:new AbortController()},family=receiptScope,epoch=state.streamEpoch;
-  const valid=()=>warmJob===job&&!job.controller.signal.aborted&&warmAllowed()&&family===receiptScope&&
-    allowed(peer)&&peer!==state.selected&&!state.historyLoaded[peer]&&!state.historyLoading[peer];
+  const job=warmJob={peer,controller:new AbortController(),family:receiptScope,epoch:state.streamEpoch,at:Date.now()};
+  const valid=()=>warmJob===job&&!job.controller.signal.aborted&&reusableWarm(job,peer)&&
+    peer!==state.selected&&!state.historyLoaded[peer]&&!state.historyLoading[peer];
   const read=async(path,limit)=>{
-    const result=await fetchJson('/api/'+path+'?peer='+encodeURIComponent(peer)+'&scope=sessions&limit='+limit,
+    job[path]=fetchJson('/api/'+path+'?peer='+encodeURIComponent(peer)+'&scope=sessions&limit='+limit,
       {signal:job.controller.signal,cache:'no-store',priority:'low'});
+    const result=await job[path];
     if(!valid()||result.status!==200||!result.body||JSON.stringify(result.body).length>750000)throw Error();
     return result.body;
   };
@@ -3530,10 +3635,10 @@ async function pumpWarm(){
     if(!page)throw Error();
     if(valid()){
       for(const key of warmPages.keys())if(!top.some(x=>x.peer===key))warmPages.delete(key);
-      page.epoch=epoch;warmPages.set(peer,page);
+      page.epoch=job.epoch;warmPages.set(peer,page);
     }
   }catch{if(valid())misses.set(peer,Date.now()+60000)}
-  finally{warmJob=null;scheduleWarm()}
+  finally{if(warmJob===job){warmJob=null;scheduleWarm()}}
 }
 function adoptPage(peer){
   if(!chatPrepared(peer)||state.historyLoaded[peer]||state.historyLoading[peer])return;
@@ -3583,7 +3688,7 @@ function renderLog(keepScroll,reuse) {
   else {refreshing('catchup',false);chatLog.dataset.peer=state.selected||'';readingAnchor=null;followTail=true;$('latest').hidden=true}
   const log = $('log');
   const sel = state.selected;
-  refreshing('chat',!!sel&&(state.historyLoading[sel]||state.historyLoadError[sel]));
+  refreshing('chat',!!sel&&state.historyLoading[sel]);
   if (!sel) { clearIap();log.innerHTML = '<div id="empty">select a peer to chat</div>'; return; }
   // Пока границы сессии не знаем — не рисуем ничего: иначе на миг протекло бы
   // раннее из общего префетча (ровно та утечка, что чиним). Запрос локальный, мс.
@@ -3900,6 +4005,8 @@ function selectPeer(name,restoring=false,fromPush=false) {
   }
   if(!restoring)pendingReply=null;
   if(!restoring && name!==state.selected)enterScreen({peer:name,fromPush});
+  if(name!==state.selected)cancelHistory();
+  const warm=takeWarm(name);
   cancelWarm();hoverPeer=null;
   resetComposer();
   rememberComposer();
@@ -3920,7 +4027,7 @@ function selectPeer(name,restoring=false,fromPush=false) {
     isolateSurface();updateSendState();scheduleViewport();
     return;
   }
-  if (!state.historyLoaded[name]||state.historyLoadError[name]) loadPeerHistory(name);
+  if (!state.historyLoaded[name]||state.historyLoadError[name]) loadPeerHistory(name,warm);
   else recoverChat(name,true);
   scheduleWarm();
   makePicker();loadCommands(name);
@@ -4133,9 +4240,27 @@ function connectActivity(peer) {
     if(source!==act.es||gateLocked())return;
     if(activitySeen.has(peer)&&state.meta?.turnPage===12){
       const run=source.recoveryRun={};
-      const reconcile=head=>{
+      const reconcile=async head=>{
         if(source!==act.es||source.recoveryRun!==run||run.done)return;
         run.done=true;
+        // A head can beat the transferred GET. Compare once against its
+        // actual revision instead of racing it with another turns read.
+        if(typeof head!=='string'||!/^[a-f0-9]{32}$/.test(head))head=null;
+        const job=historyFlight;
+        if(job?.peer===peer){
+          if(!await job.actions||source!==act.es||source.recoveryRun!==run||gateLocked())return;
+          const prior=state.heads.get(peer);
+          if(historyFlight===job&&prior&&head&&prior.slice(0,16)!==head.slice(0,16)){
+            // The outstanding scoped text could carry the old cutoff.
+            cancelHistory();loadPeerHistory(peer);return;
+          }
+          // A missing hint is not evidence of rollover. Do not abort a
+          // useful GET on the 650 ms timer; reconcile after its boundary.
+          if(!head||!prior){
+            await job.messages;
+            if(source!==act.es||source.recoveryRun!==run||gateLocked()||!state.historyLoaded[peer])return;
+          }
+        }
         if(!head||state.heads.get(peer)!==head)recoverTurns(peer,source,run);
       };
       source.addEventListener('turn-head',event=>{
@@ -6075,7 +6200,7 @@ async function uploadPhoto(f,j){
       'X-Upload-Kind':j.video?'video':'photo','X-Upload-Size':String(blob.size),'Content-Type':'application/json',
       'X-Upload-SHA256':Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
   }
-  let offset=0,failures=0,verify=!!j.started;
+  let offset=0,high=0,failures=0,retries=0,verify=!!j.started;
   clearTimeout(j.timer);
   while(offset<blob.size){
     if(!live())throw Error();
@@ -6092,14 +6217,16 @@ async function uploadPhoto(f,j){
              result.next>0&&result.next<blob.size&&result.next%524288===0){
       offset=result.next;
     }else if(chunk&&result===200){
-      offset+=chunk.size;j.retry=0;
-      failures=0;
+      offset+=chunk.size;
     }else{
-      if(++failures>2||typeof result!=='number'||(result&&result<500&&![408,409].includes(result)))throw Error();
+      if(++failures>2||++retries>8||typeof result!=='number'||(result&&result<500&&![408,409].includes(result)))throw Error();
       verify=true;j.retry=failures;
       await new Promise(r=>setTimeout(r,400*failures));
       continue;
     }
+    // A lost ACK can still be proved by /photo-check. Replaying the same
+    // prefix after expiry or rollback must not replenish the retry budget.
+    if(offset>high){high=offset;failures=0;j.retry=0}
     verify=false;
     j.status='loading';j.progress=Math.floor(100*offset/blob.size);
     if(chunk)j.until=start+1800000;
@@ -6585,9 +6712,9 @@ $('attachBtn').onclick=()=>{
 };
 // Both directions use the same opaque grant as an explicit download.
 // No raw /file URL, path, token or original payload is placed in the album.
-const incomingCache=new Map(),visibleIncoming=new Set(),deniedThumbs=new WeakSet();
+const incomingCache=new Map(),visibleIncoming=new Set(),failedThumbs=new WeakMap();
 const mediaThumb=()=>state.meta?.mediaThumb===1&&feature('mediaThumb');
-let incomingJob=null,incomingTimer=0,viewerJob=null;
+let incomingJob=null,incomingTimer=0,viewerJob=null,incomingRecovery=0;
 const incomingRoot=$('log');
 const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(entries=>{
   for(const entry of entries){
@@ -6610,6 +6737,12 @@ if(incomingObserver)new MutationObserver(records=>{
 // retain PNG bytes between views; a URL exists only while authorized.
 function previewKey(peer,mid,f){
   return JSON.stringify([receiptScope,peer,mid,f.index,f.token]);
+}
+// Keep the retry budget with the grant, not the DOM or the evictable PNG.
+// Returning to a chat or unlocking the same document must not reset it.
+function tileRecord(peer,mid,f){
+  const key=previewKey(peer,mid,f),failure=failedThumbs.get(f);
+  return incomingCache.get(key)||(failure?.key===key?failure:null);
 }
 function currentFile(peer,mid,index){
   const m=state.messages.find(x=>x.peer===peer&&x.id===mid);
@@ -6678,7 +6811,8 @@ function paintIncoming(row,files){
   for(const f of files){
     const image=cachedTile(peer,mid,f);
     const video=VIDEO_EXT.has(extOf(f.name));
-    const cached=incomingCache.get(previewKey(peer,mid,f));
+    const cached=tileRecord(peer,mid,f);
+    if(cached?.denied)thumbUnavailable(row);
     const wanted=image||video||(mediaHint(f)&&(!cached||cached.missing));
     let tile=grid?.querySelector(':scope > .granted[data-index="'+f.index+'"]');
     if(!!tile!==!!wanted){
@@ -6740,10 +6874,21 @@ function trimIncoming(reserve=0){
   }
   return bytes+reserve<=40*1024*1024&&incomingCache.size<100;
 }
+function incomingAllowed(){
+  return !gateLocked()&&!pausedTab()&&navigator.onLine!==false&&
+    (full||!!receiptScope&&state.meta?.sessionFamily===receiptScope&&
+      (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope));
+}
 function pumpIncoming(){
   const peer=state.selected,epoch=generation,family=receiptScope;
-  if(!peer||!selected(peer,epoch)||!feature('files')||gateLocked()||pausedTab()||incomingJob||viewerJob||!incomingRoot.isConnected)return;
+  if(!peer||!selected(peer,epoch)||!feature('files')||!incomingAllowed()||incomingJob||viewerJob||!incomingRoot.isConnected)return;
   if(downloadJob){queueIncoming(400);return}
+  // The observer watches whole rows. A long caption can be on screen
+  // while its album is behind the header; probe the actual tile first.
+  const bounds=incomingRoot.getBoundingClientRect();
+  const top=Math.max(bounds.top,$('chatHeader').getBoundingClientRect().bottom);
+  const bottom=Math.min(bounds.bottom,$('composerWrap').getBoundingClientRect().top);
+  let fallback,wait=Infinity;
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
     const mid=Number(row.dataset.row);
@@ -6751,21 +6896,39 @@ function pumpIncoming(){
     if(!Number.isSafeInteger(mid)||!Array.isArray(m?.files))continue;
     const files=grantedFiles(m);
     paintIncoming(row,files);
-    const f=files.find(x=>!incomingCache.has(previewKey(peer,mid,x)));
-    if(f){fetchIncoming(row,peer,epoch,family,mid,f);return}
+    for(const f of files){
+      const record=tileRecord(peer,mid,f);
+      if(record){
+        if(record.retryAt){
+          const remaining=record.retryAt-performance.now();
+          if(remaining>0){wait=Math.min(wait,remaining);continue}
+        }else if(record.recoverAfter==null||record.recoverAfter>=incomingRecovery)continue;
+      }
+      const tile=row.querySelector('.album>.granted[data-index="'+f.index+'"]')?.getBoundingClientRect();
+      if(tile&&tile.bottom>top&&tile.top<bottom&&tile.right>bounds.left&&tile.left<bounds.right){
+        fetchIncoming(row,peer,epoch,family,mid,f);
+        return;
+      }
+      fallback??={row,mid,f};
+    }
   }
+  if(wait<Infinity)queueIncoming(wait);
+  else if(fallback)fetchIncoming(fallback.row,peer,epoch,family,fallback.mid,fallback.f);
 }
 // Both image sizes are re-encoded PNGs under the same grant. A failed
 // thumbnail never authorizes a larger preview or an original.
 async function readPreview(peer,mid,f,thumb,signal){
   const r=await fetch(originalPath(peer,mid,f)+(thumb?'?thumb=1':'?preview=1'),{
     headers:fileHeaders(peer),signal,cache:'no-store',redirect:'error'
-  });
-  if(r.status===429||r.status===403||r.status===401)return r.status;
+  }).catch(()=>null);
+  if(!r)return 0;
+  if(r.status!==200)return r.status;
   const size=Number(r.headers.get('Content-Length'));
-  if(r.status!==200||r.headers.get('X-Photo-Preview')!=='png'||r.headers.get('Content-Type')!=='application/octet-stream'||
+  if(r.headers.get('X-Photo-Preview')!=='png'||r.headers.get('Content-Type')!=='application/octet-stream'||
      !/^attachment;/.test(r.headers.get('Content-Disposition'))||!Number.isSafeInteger(size)||size<33||size>20*1024*1024)throw Error();
-  const b=new Uint8Array(await r.arrayBuffer());
+  const bytes=await r.arrayBuffer().catch(()=>null);
+  if(!bytes)return 0;
+  const b=new Uint8Array(bytes);
   if(signal.aborted||size!==b.length||![137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v))throw Error();
   const header=new DataView(b.buffer);
   const w=header.getUint32(16),h=header.getUint32(20),edge=thumb?640:2048;
@@ -6783,33 +6946,52 @@ function thumbUnavailable(row){
 }
 async function fetchIncoming(row,peer,epoch,family,mid,f){
   const ctl=incomingJob=new AbortController();
-  const {token,index}=f;
+  const {token,index}=f,thumb=mediaThumb(),key=previewKey(peer,mid,f);
   const timer=setTimeout(()=>ctl.abort(),30000);
   const current=()=>incomingJob===ctl&&incomingRoot.isConnected&&selected(peer,epoch)&&
-    family===receiptScope&&!gateLocked()&&!pausedTab()&&currentFile(peer,mid,index)?.token===token;
-  let delay=0,missing=mediaThumb()&&mediaHint(f)&&!VIDEO_EXT.has(extOf(f.name));
+    family===receiptScope&&incomingAllowed()&&currentFile(peer,mid,index)?.token===token;
+  let delay=0,missing=thumb&&mediaHint(f)&&!VIDEO_EXT.has(extOf(f.name)),denied=false,transient=false;
   try{
-    const thumb=mediaThumb();
-    // A stale tab can meet a rolled-back gateway. Do not downgrade, nor
-    // retry the denied tile on resume; a fresh page negotiates again.
-    const data=thumb&&deniedThumbs.has(f)?403:await readPreview(peer,mid,f,thumb,ctl.signal);
+    const data=await readPreview(peer,mid,f,thumb,ctl.signal);
+    // Gate may already have synchronously discarded the preview lease
+    // while returning this denial. Retain only the negative grant marker.
+    if(thumb&&(data===401||data===403))failedThumbs.set(f,{key,denied:true});
     if(!current())return;
-    if(data===429){delay=1200;return}
-    if(data===403||data===401){
-      missing=false;
-      if(thumb){deniedThumbs.add(f);thumbUnavailable(row)}
+    if(typeof data==='number'){
+      if(!thumb&&data===429){delay=1200;return}
+      denied=thumb&&(data===403||data===401);
+      if(denied){missing=false;thumbUnavailable(row)}
+      transient=data===0||data===408||data===429||data>=500;
       throw Error();
     }
     if(!trimIncoming(data.bytes))throw Error();
-    incomingCache.set(previewKey(peer,mid,f),{peer,mid,...data,url:URL.createObjectURL(data.blob)});
+    failedThumbs.delete(f);
+    incomingCache.set(key,{peer,mid,...data,url:URL.createObjectURL(data.blob)});
   }catch{
-    if(current()&&trimIncoming())incomingCache.set(previewKey(peer,mid,f),{peer,mid,missing})
+    if(current()){
+      const failure={peer,mid,key,missing,denied};
+      if(thumb){
+        // One delayed read, then at most one more on recovery. Never
+        // retry invalid bytes, denied or revoked grants, or change size.
+        const prior=tileRecord(peer,mid,f);
+        if(transient&&!prior)failure.retryAt=performance.now()+1200;
+        else if(transient&&prior?.retryAt)failure.recoverAfter=incomingRecovery;
+        failedThumbs.set(f,failure);
+      }
+      if(trimIncoming())incomingCache.set(key,failure);
+    }
   }finally{
     clearTimeout(timer);
     if(incomingJob===ctl){incomingJob=null;queueIncoming(delay)}
   }
 }
-window.addEventListener('gate-resume',resumeIncoming);
+function recoverIncoming(){
+  if(!incomingAllowed())return;
+  incomingRecovery++;
+  resumeIncoming();
+}
+window.addEventListener('online',recoverIncoming);
+window.addEventListener('gate-resume',recoverIncoming);
 window.addEventListener('pageshow',resumeIncoming);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!continuousTab())resumeIncoming()});
 function photos(m){
@@ -6858,7 +7040,10 @@ $('log').addEventListener('error',e=>{
   img.alt='Photo unavailable · tap to retry';
   const row=img.closest('.incoming-files');
   if(!row||!row.isConnected)return;
-  for(const v of incomingCache.values())if(v.url===img.src){
+  for(const [key,v] of incomingCache)if(v.url===img.src){
+    // A well-formed header does not guarantee decodable PNG pixels.
+    const file=currentFile(v.peer,v.mid,Number(img.closest('.granted')?.dataset.index));
+    if(file&&mediaThumb()&&previewKey(v.peer,v.mid,file)===key)failedThumbs.set(file,{key});
     URL.revokeObjectURL(v.url);delete v.url;delete v.blob;delete v.bytes;
     img.removeAttribute('src');queueIncoming();break;
   }
@@ -6905,7 +7090,7 @@ $('log').addEventListener('click',e=>{
   const mid=Number(row?.dataset.row),index=Number(el.dataset.index);
   const f=row&&currentFile(peer,mid,index);
   const token=f?.token;
-  const cached=f&&incomingCache.get(previewKey(peer,mid,f));
+  const cached=f&&tileRecord(peer,mid,f);
   if(row?(!cached||(!cached.missing&&cached.url!==img.src)):!img.src)return;
   // The lazy thumbnail may still be loading on the first tap.
   endMobileEditing();
@@ -7863,6 +8048,7 @@ function endMobileEditing(){
   scheduleViewport();
 }
 function leaveChat(){
+  cancelHistory();
   cancelEdge();
   pushGuard?.abort();pushGuard=null;
   composerWrap.classList.remove('returned-chat');
