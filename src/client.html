@@ -5492,7 +5492,11 @@ function updateSendState(){
   $('cmdBtn').disabled=$('attachBtn').disabled||state.pendingFiles.length>0;
   $('micBtn').disabled=$('cmdBtn').disabled;
 }
-// Preflight dimensions before asking the browser to allocate a decoded raster.
+function checkPhotoSize(w,h){
+  if(!w||!h)throw Error('Choose a JPEG or PNG photo');
+  if(w>8192||h>8192||w*h>16000000)throw Error('Photo too large · up to 16 MP and 8192 px per side');
+}
+// Header only: reject oversized rasters before the single decode in cleanPhoto.
 // The gateway independently validates and re-encodes every image.
 async function validatePhoto(file) {
   const bytes=new Uint8Array(await file.arrayBuffer());
@@ -5513,20 +5517,7 @@ async function validatePhoto(file) {
       i+=n;
     }
   }
-  if(!w||!h)throw Error('Choose a JPEG or PNG photo');
-  if(w>8192||h>8192||w*h>16000000)throw Error('Photo too large · up to 16 MP and 8192 px per side');
-  if(window.createImageBitmap){
-    let bitmap;
-    try{bitmap=await createImageBitmap(file);if(!bitmap.width)throw Error()}
-    catch{throw Error("Could not read this photo")}
-    finally{bitmap?.close()}
-    return;
-  }
-  const url=URL.createObjectURL(file);
-  const img=new Image();
-  try { img.src=url; await img.decode(); if(!img.naturalWidth)throw Error(); }
-  catch{throw Error('Could not read this photo')}
-  finally{img.removeAttribute('src');URL.revokeObjectURL(url)}
+  checkPhotoSize(w,h);
 }
 // Original images never enter a request, not even on the document path.
 // Identity and transport state belong to the RAM draft, not local storage.
@@ -5684,8 +5675,9 @@ async function cleanPhoto(f,source){
   const url=URL.createObjectURL(f),img=new Image(),c=document.createElement('canvas');
   try{
     img.src=url;await img.decode();
-    const w=img.naturalWidth,h=img.naturalHeight,scale=Math.min(1,288/Math.max(w,h));
-    if(!w||!h||w*h>16000000)throw Error();
+    const w=img.naturalWidth,h=img.naturalHeight;
+    checkPhotoSize(w,h);
+    const scale=Math.min(1,288/Math.max(w,h));
     c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
     c.getContext('2d').drawImage(img,0,0,c.width,c.height);
     const thumb=await new Promise(resolve=>c.toBlob(resolve,'image/png'));
@@ -5696,7 +5688,7 @@ async function cleanPhoto(f,source){
     const blob=await new Promise(resolve=>c.toBlob(resolve,f.type,0.94));
     if(!blob?.size||!['image/jpeg','image/png'].includes(blob.type))throw Error();
     return blob;
-  }finally{URL.revokeObjectURL(url);c.width=c.height=0}
+  }finally{img.removeAttribute('src');URL.revokeObjectURL(url);c.width=c.height=0}
 }
 function photoAvailable(j){
   return !gateLocked()&&!pausedTab()&&allowed(j.peer)&&j.family===familyForPhoto()&&photoSupported();
