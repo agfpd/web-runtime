@@ -1370,6 +1370,8 @@ body:not(.detailed) #log .turn .private .thdr .chev {display:none}
 .album>:only-child img {position:static;height:auto;aspect-ratio:auto 3/4}
 .album>.movieSlot:only-child img:not([src]) {aspect-ratio:16/9}
 .album img:not([src]) {visibility:hidden}
+.album .open-photo.missing-thumb img.photo {visibility:hidden;aspect-ratio:3/4}
+.album .open-photo.missing-thumb:not(:has(.local-cover))::before {content:'Открыть фото';position:absolute;inset:0;display:grid;place-items:center;line-height:1.3}
 .album .movieSlot {background:#242936}
 .album button:focus-visible {outline:3px solid var(--tint);outline-offset:-3px}
 #log .with-album>.mtext:not(:empty) {display:block;padding:6px 10px 0}
@@ -2873,6 +2875,13 @@ function reconcilePending(m) {
   if (i < 0) return false;
   const size=photoSizes.get(state.pending[i]);
   if(size)photoSizes.set(m,size);
+  if(mediaThumb()&&keepPreviews()&&!gateLocked()){
+    for(const [index,file] of (state.pending[i].originalFiles||[]).entries()){
+      const key=coverKey(m,index),blob=thumbnails.get(file);
+      if(key&&blob)sentCovers.set(key,blob);
+    }
+    while(sentCovers.size>20)sentCovers.delete(sentCovers.keys().next().value);
+  }
   closePending(state.pending[i]);
   discardAttempt(state.pending[i]);
   state.pending.splice(i,1);
@@ -3251,18 +3260,41 @@ function showOwnAttempt(p){
   paintPending(false);
   if(!followTail||!state.historyLoaded[p.peer])jumpLatest();
 }
-// Keep the matching draft cover until a verified server image loads.
-// A local cover is never a source for an original or a viewer.
-function keepTiles(previous,row){
-  if(!previous||!row)return;
+// Keep only small local pixels across a chat switch, never an original,
+// URL or detached DOM. A cover cannot authorize a preview or download.
+const sentCovers=new Map();
+function coverKey(m,index){
+  const token=m.photos?.[index]||m.files?.find(f=>f.index===index)?.token;
+  return token&&JSON.stringify([receiptScope,m.peer,m.id,m.chatId,index,token]);
+}
+for(const event of ['gate-suspend','gate-forget-previews','pagehide','offline'])
+  window.addEventListener(event,()=>{
+    sentCovers.clear();
+    for(const img of chatLog.querySelectorAll('.local-cover'))img.remove();
+  });
+function keepTiles(previous,row,m){
+  if(!row||!previous&&!sentCovers.size)return;
   for(const img of row.querySelectorAll('.album img.photo')){
     const idx=img.parentElement.dataset.index;
-    const tile=previous.querySelector('.album [data-index="'+idx+'"] img.photo');
-    if(!tile?.src||img.naturalWidth)continue;
+    const key=coverKey(m,Number(idx));
+    if(img.naturalWidth){sentCovers.delete(key);continue}
+    if(img.parentElement.querySelector('.local-cover'))continue;
+    let tile=previous?.querySelector('.album [data-index="'+idx+'"] img.photo');
+    if(!tile?.src){
+      const blob=sentCovers.get(key);
+      if(!blob||!keepPreviews()||gateLocked())continue;
+      tile=new Image();
+      const url=URL.createObjectURL(blob);
+      tile.onload=tile.onerror=()=>URL.revokeObjectURL(url);
+      tile.src=url;
+    }
     tile.className='local-cover';tile.alt='';
     img.after(tile);
-    img.addEventListener('load',()=>tile.remove(),{once:true});
-    img.addEventListener('error',()=>tile.remove(),{once:true});
+    img.addEventListener('load',()=>{
+      if(img.isConnected)sentCovers.delete(key);
+      tile.remove();
+    },{once:true});
+    if(!sentCovers.has(key))img.addEventListener('error',()=>tile.remove(),{once:true});
   }
 }
 function paintPending(keepScroll,confirmed) {
@@ -3281,7 +3313,7 @@ function paintPending(keepScroll,confirmed) {
   attachLocalPhotos();
   if(confirmed){
     paintedRows.set(start.nextElementSibling,confirmedHtml);
-    keepTiles(previous,start.nextElementSibling);
+    keepTiles(previous,start.nextElementSibling,confirmed);
   }
   for(let row=start||log.firstElementChild;row;row=row.nextElementSibling)groupRow(row);
   preserveReading();
@@ -3546,7 +3578,10 @@ function renderLog(keepScroll,reuse) {
   spliceUntil(null);
   for(const previous of covers){
     const m=rows.find(x=>x.dir==='out'&&x.chatId===previous.dataset.chatId);
-    if(m)keepTiles(previous,log.querySelector('.msg[data-row="'+m.id+'"]'));
+    if(m)keepTiles(previous,log.querySelector('.msg[data-row="'+m.id+'"]'),m);
+  }
+  if(!same&&sentCovers.size)for(const m of rows){
+    if(m.dir==='out'&&(m.photos||m.files))keepTiles(null,log.querySelector('.msg[data-row="'+m.id+'"]'),m);
   }
   for(const row of log.querySelectorAll(':scope > .turn')){
     const html=blockMarkup.get(row.dataset.block);
@@ -6288,8 +6323,9 @@ $('attachBtn').onclick=()=>{
 };
 // Both directions use the same opaque grant as an explicit download.
 // No raw /file URL, path, token or original payload is placed in the album.
-const incomingCache=new Map(),visibleIncoming=new Set();
-let incomingJob=null,incomingTimer=0;
+const incomingCache=new Map(),visibleIncoming=new Set(),deniedThumbs=new WeakSet();
+const mediaThumb=()=>state.meta?.mediaThumb===1&&feature('mediaThumb');
+let incomingJob=null,incomingTimer=0,viewerJob=null;
 const incomingRoot=$('log');
 const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(entries=>{
   for(const entry of entries){
@@ -6313,6 +6349,10 @@ if(incomingObserver)new MutationObserver(records=>{
 function previewKey(peer,mid,f){
   return JSON.stringify([receiptScope,peer,mid,f.index,f.token]);
 }
+function currentFile(peer,mid,index){
+  const m=state.messages.find(x=>x.peer===peer&&x.id===mid);
+  return m&&grantedFiles(m).find(x=>x.index===index);
+}
 function keepPreviews(){
   return !full && !!receiptScope && state.meta?.sessionFamily===receiptScope &&
     window.gateKeepPreviews?.()===true;
@@ -6329,6 +6369,8 @@ function cachedTile(peer,mid,f){
   return {idx:f.index,src:v.url,local,size:v.size,video:VIDEO_EXT.has(extOf(f.name)),grant:true};
 }
 function resetIncoming(forget=false){
+  if($('viewer')?.open)$('viewer').close();
+  forgetViewer();
   clearTimeout(incomingTimer);
   incomingJob?.abort();incomingJob=null;
   const retain=!forget&&keepPreviews();
@@ -6374,7 +6416,8 @@ function paintIncoming(row,files){
   for(const f of files){
     const image=cachedTile(peer,mid,f);
     const video=VIDEO_EXT.has(extOf(f.name));
-    const wanted=image||video||(mediaHint(f)&&!incomingCache.has(previewKey(peer,mid,f)));
+    const cached=incomingCache.get(previewKey(peer,mid,f));
+    const wanted=image||video||(mediaHint(f)&&(!cached||cached.missing));
     let tile=grid?.querySelector(':scope > .granted[data-index="'+f.index+'"]');
     if(!!tile!==!!wanted){
       if(!changed)syncReading();
@@ -6388,11 +6431,15 @@ function paintIncoming(row,files){
     }
     if(!tile)continue;
     const img=tile.querySelector('img.photo');
-    if(image?.src&&!image.local&&!img.hasAttribute('src')){
+    if(image?.src&&!image.local&&img.src!==image.src){
       img.src=image.src;
       img.parentElement.disabled=false;
+    }else if(!image&&img.hasAttribute('src')){
+      img.removeAttribute('src');
+      img.parentElement.disabled=true;
     }
-    if(video)img.parentElement.disabled=gateLocked()||pausedTab();
+    tile.classList.toggle('missing-thumb',!!cached?.missing);
+    if(video||cached?.missing)img.parentElement.disabled=gateLocked()||pausedTab();
   }
   if(!changed)return;
   if(grid?.childElementCount){
@@ -6400,7 +6447,7 @@ function paintIncoming(row,files){
     [...grid.children].forEach((tile,i)=>tile.classList.toggle('pair',i<paired));
   }else grid?.remove();
   row.classList.toggle('with-album',!!grid?.childElementCount);
-  let stamp=grid?.childElementCount&&row.classList.contains('out')&&!row.querySelector('.mtopic');
+  let stamp=grid?.childElementCount&&row.classList.contains('out')&&!row.querySelector('.mtopic,.thumb-error');
   for(const el of row.querySelectorAll(':scope > .bound-file,:scope > .att')){
     el.hidden=!!grid?.querySelector(':scope > .granted[data-index="'+el.dataset.index+'"]');
     if(!el.hidden)stamp=false;
@@ -6429,7 +6476,7 @@ function trimIncoming(reserve=0){
 }
 function pumpIncoming(){
   const peer=state.selected,epoch=generation,family=receiptScope;
-  if(!peer||!selected(peer,epoch)||!feature('files')||gateLocked()||pausedTab()||incomingJob||!incomingRoot.isConnected)return;
+  if(!peer||!selected(peer,epoch)||!feature('files')||gateLocked()||pausedTab()||incomingJob||viewerJob||!incomingRoot.isConnected)return;
   if(downloadJob){queueIncoming(400);return}
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
@@ -6439,36 +6486,58 @@ function pumpIncoming(){
     const files=grantedFiles(m);
     paintIncoming(row,files);
     const f=files.find(x=>!incomingCache.has(previewKey(peer,mid,x)));
-    if(f){fetchIncoming(peer,epoch,family,mid,f);return}
+    if(f){fetchIncoming(row,peer,epoch,family,mid,f);return}
   }
 }
-async function fetchIncoming(peer,epoch,family,mid,f){
+// Both image sizes are re-encoded PNGs under the same grant. A failed
+// thumbnail never authorizes a larger preview or an original.
+async function readPreview(peer,mid,f,thumb,signal){
+  const r=await fetch(originalPath(peer,mid,f)+(thumb?'?thumb=1':'?preview=1'),{
+    headers:fileHeaders(peer),signal,cache:'no-store',redirect:'error'
+  });
+  if(r.status===429||r.status===403||r.status===401)return r.status;
+  const size=Number(r.headers.get('Content-Length'));
+  if(r.status!==200||r.headers.get('X-Photo-Preview')!=='png'||r.headers.get('Content-Type')!=='application/octet-stream'||
+     !/^attachment;/.test(r.headers.get('Content-Disposition'))||!Number.isSafeInteger(size)||size<33||size>20*1024*1024)throw Error();
+  const b=new Uint8Array(await r.arrayBuffer());
+  if(signal.aborted||size!==b.length||![137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v))throw Error();
+  const header=new DataView(b.buffer);
+  const w=header.getUint32(16),h=header.getUint32(20),edge=thumb?640:2048;
+  if(!w||!h||w>edge||h>edge)throw Error();
+  return {blob:new Blob([b],{type:'image/png'}),size:{w,h},bytes:Math.max(size,4*w*h)};
+}
+function thumbUnavailable(row){
+  const meta=row?.querySelector('.mmeta');
+  if(!meta||meta.querySelector('.thumb-error'))return;
+  const hint=document.createElement('span');
+  hint.className='thumb-error';
+  hint.textContent=' · Миниатюра недоступна. Обновите страницу.';
+  row.classList.remove('photo-time','caption-time');
+  meta.append(hint);
+}
+async function fetchIncoming(row,peer,epoch,family,mid,f){
   const ctl=incomingJob=new AbortController();
+  const {token,index}=f;
   const timer=setTimeout(()=>ctl.abort(),30000);
   const current=()=>incomingJob===ctl&&incomingRoot.isConnected&&selected(peer,epoch)&&
-    family===receiptScope&&!gateLocked()&&!pausedTab();
-  let delay=0;
+    family===receiptScope&&!gateLocked()&&!pausedTab()&&currentFile(peer,mid,index)?.token===token;
+  let delay=0,missing=mediaThumb()&&mediaHint(f)&&!VIDEO_EXT.has(extOf(f.name));
   try{
-    const r=await fetch(originalPath(peer,mid,f)+'?preview=1',{
-      headers:fileHeaders(peer),
-      signal:ctl.signal,cache:'no-store',redirect:'error'
-    });
+    const thumb=mediaThumb();
+    // A stale tab can meet a rolled-back gateway. Do not downgrade, nor
+    // retry the denied tile on resume; a fresh page negotiates again.
+    const data=thumb&&deniedThumbs.has(f)?403:await readPreview(peer,mid,f,thumb,ctl.signal);
     if(!current())return;
-    if(r.status===429){delay=1200;return}
-    const size=Number(r.headers.get('Content-Length'));
-    if(r.status!==200||r.headers.get('X-Photo-Preview')!=='png'||r.headers.get('Content-Type')!=='application/octet-stream'||
-       !/^attachment;/.test(r.headers.get('Content-Disposition'))||!Number.isSafeInteger(size)||size<33||size>20*1024*1024)throw Error();
-    const b=new Uint8Array(await r.arrayBuffer());
-    if(!current())return;
-    if(size!==b.length||![137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v))throw Error();
-    const header=new DataView(b.buffer);
-    const w=header.getUint32(16),h=header.getUint32(20);
-    const cost=Math.max(size,4*w*h);
-    if(!w||!h||w>2048||h>2048||!trimIncoming(cost))throw Error();
-    const blob=new Blob([b],{type:'image/png'});
-    incomingCache.set(previewKey(peer,mid,f),{peer,mid,blob,url:URL.createObjectURL(blob),size:{w,h},bytes:cost});
+    if(data===429){delay=1200;return}
+    if(data===403||data===401){
+      missing=false;
+      if(thumb){deniedThumbs.add(f);thumbUnavailable(row)}
+      throw Error();
+    }
+    if(!trimIncoming(data.bytes))throw Error();
+    incomingCache.set(previewKey(peer,mid,f),{peer,mid,...data,url:URL.createObjectURL(data.blob)});
   }catch{
-    if(current()&&trimIncoming())incomingCache.set(previewKey(peer,mid,f),{peer,mid})
+    if(current()&&trimIncoming())incomingCache.set(previewKey(peer,mid,f),{peer,mid,missing})
   }finally{
     clearTimeout(timer);
     if(incomingJob===ctl){incomingJob=null;queueIncoming(delay)}
@@ -6481,7 +6550,7 @@ function photos(m){
   if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return [];
   return m.photos.slice(0,20).flatMap((id,i)=>{
     if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))return [];
-    return [{idx:i,name:'Photo '+(i+1),src:'/api/photo/'+encodeURIComponent(m.peer)+'/'+m.chatId+'/'+i+'/'+id}];
+    return [{idx:i,name:'Photo '+(i+1),src:'/api/photo/'+encodeURIComponent(m.peer)+'/'+m.chatId+'/'+i+'/'+id+(mediaThumb()?'?thumb=1':'')}];
   });
 }
 function album(images,size){
@@ -6505,6 +6574,13 @@ function album(images,size){
 $('log').addEventListener('error',e=>{
   const img=e.target;
   if(!img.classList?.contains('photo'))return;
+  if(img.getAttribute('src')?.endsWith('?thumb=1')){
+    img.alt='Открыть фото';
+    img.parentElement.classList.add('missing-thumb');
+    if(img.parentElement.matches(':only-child'))img.parentElement.style.aspectRatio=img.style.aspectRatio||'3 / 4';
+    thumbUnavailable(img.closest('.msg'));
+    return;
+  }
   img.alt='Photo unavailable · tap to retry';
   const row=img.closest('.incoming-files');
   if(!row||!row.isConnected)return;
@@ -6513,29 +6589,71 @@ $('log').addEventListener('error',e=>{
     img.removeAttribute('src');queueIncoming();break;
   }
 },true);
+function forgetViewer(){
+  const job=viewerJob;
+  viewerJob=null;
+  $('viewerPhoto')?.removeAttribute('src');
+  if(!job)return;
+  job.ctl.abort();
+  if(job.url)URL.revokeObjectURL(job.url);
+  queueIncoming(0);
+}
+// Display the tile immediately; only a tap may request the larger PNG.
+// Its URL belongs to this one opening, never to the tile cache.
+async function enlargePhoto(peer,mid,f,valid){
+  incomingJob?.abort();incomingJob=null;
+  const job=viewerJob={ctl:new AbortController()};
+  const timer=setTimeout(()=>job.ctl.abort(),30000);
+  const current=()=>viewerJob===job&&!job.ctl.signal.aborted&&valid();
+  try{
+    let data=await readPreview(peer,mid,f,false,job.ctl.signal);
+    // An interrupted tile can still hold the sole server decoder.
+    if(data===429&&current()){
+      await new Promise(r=>setTimeout(r,400));
+      if(current())data=await readPreview(peer,mid,f,false,job.ctl.signal);
+    }
+    if(!current())return;
+    if(typeof data==='number'||!trimIncoming(data.bytes))throw Error();
+    job.url=URL.createObjectURL(data.blob);
+    $('viewerPhoto').src=job.url;
+  }catch{
+    if(viewerJob===job&&valid()&&!$('viewerPhoto').hasAttribute('src'))$('viewerPhoto').alt='Не удалось открыть фото';
+  }
+  finally{clearTimeout(timer)}
+}
 $('log').addEventListener('click',e=>{
   const el=e.target.closest('.open-photo');
-  if(!el||!el.isConnected)return;
+  if(!el||!el.isConnected||!e.isTrusted)return;
   const img=el.querySelector('.photo');
-  if(gateLocked()||document.hidden||!img.src||el.disabled)return;
+  const peer=state.selected,epoch=generation,family=receiptScope;
+  if(!selected(peer,epoch)||gateLocked()||document.hidden||el.disabled)return;
+  const row=el.classList.contains('granted')?el.closest('.incoming-files'):null;
+  const mid=Number(row?.dataset.row),index=Number(el.dataset.index);
+  const f=row&&currentFile(peer,mid,index);
+  const token=f?.token;
+  const cached=f&&incomingCache.get(previewKey(peer,mid,f));
+  if(row?(!cached||(!cached.missing&&cached.url!==img.src)):!img.src)return;
   // The lazy thumbnail may still be loading on the first tap.
   endMobileEditing();
+  forgetViewer();
   $('viewerPhoto').alt='Loading photo…';
-  $('viewerPhoto').src=img.src;
+  if(img.src)$('viewerPhoto').src=img.src.replace(/\?thumb=1$/,'');
   $('downloadPhoto').hidden=true;
   $('downloadPhoto').onclick=null;
   $('savePhoto').hidden=true;
   $('savePhoto').removeAttribute('href');
-  const row=el.classList.contains('granted')&&el.closest('.incoming-files');
+  present($('viewer'));
   if(row){
-    const button=$('downloadPhoto'),mid=Number(row.dataset.row),index=Number(el.dataset.index);
+    const valid=()=>$('viewer')?.open&&el.isConnected&&family===receiptScope&&selected(peer,epoch)&&
+      !gateLocked()&&!pausedTab()&&currentFile(peer,mid,index)?.token===token;
+    const button=$('downloadPhoto');
     button.hidden=false;
-    button.onclick=e=>downloadOriginal(e,button,mid,index);
+    button.onclick=e=>valid()&&downloadOriginal(e,button,mid,index);
+    if(mediaThumb())enlargePhoto(peer,mid,f,valid);
   }else if(full){
     const save=$('savePhoto');
-    save.href=img.src+'?download=1';save.textContent='⬇ '+img.alt;save.hidden=false;
+    save.href=img.src.replace(/\?thumb=1$/,'')+'?download=1';save.textContent='⬇ '+img.alt;save.hidden=false;
   }
-  present($('viewer'));
 });
 $('viewerPhoto').onload=()=>{$('viewerPhoto').alt='Your photo'};
 $('viewerPhoto').onerror=()=>{$('viewerPhoto').alt='Photo unavailable · close and try again'};
@@ -6601,7 +6719,7 @@ for(const [dialog,surface] of [[$('viewer'),$('viewerPhoto')],[$('draftPhoto'),$
 }
 $('viewer').onclose=e=>{
   if(e.target.open)return;
-  $('viewerPhoto')?.removeAttribute('src');
+  forgetViewer();
   const download=$('downloadPhoto');
   if(download){download.hidden=true;download.onclick=null}
   const save=$('savePhoto');
