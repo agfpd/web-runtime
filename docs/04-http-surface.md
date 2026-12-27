@@ -55,6 +55,13 @@ Message pages cap at 1000 rows, turn pages at 500 (default 200); their cursors a
 exhaustion flags are independent. Dropping `scope=sessions` with no cursor loads
 the newest unrestricted page, useful when the session view was empty.
 
+Starting in 0.22.62, the client requests earlier messages/turns in batches
+of 250/50 only if `/api/meta` advertises both `olderMessagePage: 250` and
+`olderTurnPage: 50`. With earlier gateways keep 1000/200. Initial scoped
+pages remain 40/12. Gap repair can read up to 40 earlier pages of 50 after
+the head without changing the user's independent cursors. A denied turns
+request stops this repair until reopen; there is no fallback probe.
+
 Owner recovery controls override the daemon's busy-turn guard: `new` is sent with
 `force:true`, including from the slash-command surface. `/stop` remains `interrupt`
 across all live runtimes (not the daemon's persistent stop flag); it has no busy

@@ -568,6 +568,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
           recoverPage: 40,
           messagePage: 40,
           turnPage: 12,
+          olderMessagePage: 250,
+          olderTurnPage: 50,
           chatReceipts: 1,
           strictAlias: 1,
           accessProfile: 'console-v1',

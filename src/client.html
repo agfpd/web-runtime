@@ -2506,11 +2506,17 @@ function restoreTurn(t){
     live: false, durationMs: t.durationMs, collapsed: true, bodiesTrimmed: !!t.bodiesTrimmed,
   };
 }
+// Use the new sizes only as a negotiated pair. An old gateway accepts
+// exactly 1000/200, not arbitrary smaller limits.
+function compactHistory(meta){
+  return meta?.olderMessagePage===250&&meta.olderTurnPage===50;
+}
 async function loadPeerTurns(peer, older, gap) {
   const before = gap ? gap.before : state.olderTurnsBefore[peer];
-  const query = older ? '&limit=200' + (before === undefined ? '' : '&before=' + before +
+  const query = older ? (compactHistory(state.meta)?'&limit=50':'&limit=200') + (before === undefined ? '' : '&before=' + before +
     '&beforeId=' + encodeURIComponent(gap?.beforeId || state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(state.meta?.turnPage===12?'&limit=12':'');
   const { status, body } = await fetchJson('/api/turns?peer=' + encodeURIComponent(peer) + query);
+  if(gap&&(status===401||status===403))gap.denied=true;
   if (status !== 200 || !Array.isArray(body?.turns)) return false;
   if(!older&&/^[a-f0-9]{32}$/.test(body.head)){
     if(gap)gap.head=body.head;else state.heads?.set(peer,body.head);
@@ -2598,12 +2604,11 @@ async function loadOlder() {
   state.loadingOlder[peer] = true;
   state.showAll[peer] = true;
   state.historyError[peer] = false;
-  const log = $('log');
-
   try {
     if (!state.noOlder[peer]) {
       const before = state.olderBefore[peer];
-      const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) + '&limit=1000' +
+      const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) +
+        (compactHistory(state.meta)?'&limit=250':'&limit=1000') +
         (before === undefined ? '' : '&before=' + before));
       if (status === 200 && Array.isArray(body.messages)) {
         state.noOlder[peer] = body.hasOlder === false || !body.messages.length;
@@ -3872,7 +3877,9 @@ async function recoverTurns(peer,source,run){
   const gap={valid,floor,pages:[],stop:floor===sealed?.startedAt?sealed.key:null};
   let ok=false;
   try{
-    for(let page=0;valid()&&page<11;page++){
+    // One scoped head, then enough pages for the full 2000-turn store.
+    const maxPages=compactHistory(state.meta)?41:11;
+    for(let page=0;valid()&&page<maxPages;page++){
       if(!await loadPeerTurns(peer,page>0,gap))break;
       if(!gap.more){ok=true;break}
     }
@@ -3880,6 +3887,7 @@ async function recoverTurns(peer,source,run){
   if(!valid())return;
   if(gap.changed)renderLog(true);
   if(ok){if(gap.head)state.heads.set(peer,gap.head);recovered('turn-gap')}
+  else if(gap.denied)recovered('turn-gap'); // wait for a verified reopen, never probe other limits
   else retryRead('turn-gap',()=>{if(valid())recoverTurns(peer,source,run)});
 }
 function connectActivity(peer) {

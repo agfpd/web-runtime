@@ -79,6 +79,22 @@ describe('HTTP history pagination', () => {
       expect(seen).toEqual(Array.from({ length: 402 }, (_, i) => i + 1))
       const empty = await get('/api/turns?peer=boris&before=1')
       expect(empty).toEqual({ turns: [], hasOlder: false })
+      // Same server, now using actual client cursor state and negotiated sizes.
+      const {messagePage,turnPage,olderMessagePage,olderTurnPage}=await get('/api/meta')
+      expect([messagePage,turnPage,olderMessagePage,olderTurnPage]).toEqual([40,12,250,50])
+      const urls:string[]=[]
+      const c=client(async path=>{
+        urls.push(path)
+        return {status:200,body:await get(path)}
+      })
+      c.state.meta={messagePage,turnPage,olderMessagePage,olderTurnPage}
+      await c.loadPeerHistory('boris')
+      for(let i=0;i<9&&c.hasOlderHistory('boris');i++)await c.loadOlder()
+      expect(c.hasOlderHistory('boris')).toBe(false)
+      expect(urls.filter(x=>x.includes('&limit=250&before='))).toHaveLength(4)
+      expect(urls.filter(x=>x.includes('&limit=50&before=')&&x.includes('&beforeId='))).toHaveLength(8)
+      expect(c.state.messages.map((m:any)=>m.id)).toEqual(Array.from({length:1002},(_,i)=>i+1))
+      expect(c.state.turns.boris.map((t:any)=>t.startedAt)).toEqual(seen)
     } finally { srv.stop(true) }
   })
 
@@ -112,6 +128,7 @@ function extract(name: string): string {
   throw new Error(`unbalanced ${name}`)
 }
 
+const turnReader=extract('compactHistory')+extract('restoreTurn')+extract('loadPeerTurns')
 function client(fetchJson: (url: string) => Promise<any>) {
   const state = {
     selected: 'boris', messages: [], msgIds: new Set(), lastMsgId: 0, turns: {},
@@ -121,7 +138,7 @@ function client(fetchJson: (url: string) => Promise<any>) {
   } as any
   const log = { scrollHeight: 100, scrollTop: 20 }
   const renderPeers: string[] = []
-  const functions = ['mergeMessages', 'loadRecent', 'loadPeerHistory', 'restoreTurn', 'loadPeerTurns', 'hasOlderHistory', 'loadOlder'].map(extract).join('\n')
+  const functions = turnReader+['mergeMessages', 'loadRecent', 'loadPeerHistory', 'hasOlderHistory', 'loadOlder'].map(extract).join('\n')
   const api = new Function('state', 'fetchJson', '$', 'renderLog', 'liveTurn', functions + '\nreturn { loadRecent, loadPeerHistory, loadOlder, hasOlderHistory };')(
     state, fetchJson, () => log, () => renderPeers.push(state.selected), () => null,
   )
@@ -129,6 +146,15 @@ function client(fetchJson: (url: string) => Promise<any>) {
 }
 
 describe('client history pagination', () => {
+  test('an absent or partial opt-in keeps both legacy sizes, also without cursors',async()=>{
+    for(const meta of [{},{olderMessagePage:250},{olderTurnPage:50},{olderTurnPage:50,olderMessagePage:249}]){
+      const urls:string[]=[]
+      const c=client(async url=>{urls.push(url);return {status:200,body:{messages:[],turns:[]}}})
+      c.state.meta=meta
+      await c.loadOlder()
+      expect(urls).toEqual(['/api/messages?peer=boris&limit=1000','/api/turns?peer=boris&limit=200'])
+    }
+  })
   test('late prefetch invalidates a visible ledger before the same SSE id is skipped', async () => {
     const rows=[{peer:'boris',id:52,dir:'in',text:'Ок.'}]
     const c=client(async()=>({status:200,body:{messages:rows}}))
@@ -304,6 +330,29 @@ describe('client history pagination', () => {
   })
 })
 
+test('gap repair covers 2000 retained turns or stops at denial without committing a prefix',async()=>{
+  const source={recoveryRun:1},act={es:source}
+  for(const deny of [true,false]){
+    const state:any={selected:'boris',turns:{boris:[]},cutoff:{},heads:new Map(),
+      meta:{turnPage:12,olderTurnPage:50,olderMessagePage:250}}
+    let calls=0,paint=0
+    const fetchJson=async(path:string)=>{
+      calls++
+      const q=new URL(path,'http://localhost').searchParams
+      const end=Number(q.get('before')||2001)
+      const count=Math.min(end-1,Number(q.get('limit')))
+      if(deny&&calls===3)return {status:403}
+      return {status:200,body:{turns:Array.from({length:count},(_,i)=>turn(end-count+i)),hasOlder:end-count>1}}
+    }
+    const read=new Function('state','fetchJson','act','renderLog',
+      'const receiptScope="family",allowed=()=>true,gateLocked=()=>false,liveTurn=()=>null,recovered=()=>{};'+
+      turnReader+extract('recoverTurns')+';return recoverTurns')(state,fetchJson,act,()=>paint++)
+    await read('boris',source,1)
+    expect([calls,paint]).toEqual(deny?[3,0]:[41,1])
+    expect(state.turns.boris.map((t:any)=>t.startedAt)).toEqual(deny?[]:Array.from({length:2000},(_,i)=>i+1))
+  }
+})
+
 test('turn catch-up commits all pages or none, retaining disclosures and older cursor', async()=>{
   const prior={key:'boris:1',startedAt:1,collapsed:false}
   const open={detailId:'same',tool:'Read'}
@@ -314,7 +363,7 @@ test('turn catch-up commits all pages or none, retaining disclosures and older c
   const fetchJson=async(url:string)=>url.includes('&before=3&beforeId=boris%3A3')?
     {status:200,body:{turns:[turn(1),turn(2)],hasOlder:false}}:
     {status:200,body:{turns:[{...turn(3),steps}],hasOlder:true}}
-  const read=new Function('state','fetchJson','disclosures','liveTurn',extract('restoreTurn')+extract('loadPeerTurns')+';return loadPeerTurns')(state,fetchJson,disclosures,()=>pending)
+  const read=new Function('state','fetchJson','disclosures','liveTurn',turnReader+';return loadPeerTurns')(state,fetchJson,disclosures,()=>pending)
   const gap={valid:()=>true,floor:1,stop:'boris:1',pages:[]}
   expect(await read('boris',false,gap)).toBe(true)
   expect(state.turns.boris).toEqual([prior,pending])
@@ -336,7 +385,7 @@ test('overlap: only an exact tool and handle can keep an open body',async()=>{
   const fetchJson=async()=>({status:200,body:{turns:[{...turn(3),steps}],hasOlder:false}})
   const dropped:any[]=[]
   const read=new Function('state','fetchJson','disclosures','liveTurn','dropDetail',
-    extract('restoreTurn')+extract('loadPeerTurns')+';return loadPeerTurns')(
+    turnReader+';return loadPeerTurns')(
       state,fetchJson,disclosures,()=>null,(d:any)=>dropped.push(d))
   expect(await read('boris',true)).toBe(true)
   expect(dropped).toEqual([pinned])
