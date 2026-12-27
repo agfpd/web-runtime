@@ -1117,8 +1117,6 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
   min-width:0;align-self:stretch;max-width:100%;padding:2px 0;overflow-wrap:anywhere;
   font:400 16px/1.55 system-ui;color:var(--label)
 }
-#log .turn.collapsed .tlist > :not(.turn-answer,.unresolved),
-#log .turn.collapsed:not(:has(.thead,.turn-answer,.unresolved)),
 #log .turn:empty {display:none}
 #log .turn :is(.thead,.group-toggle,.thdr) {
   margin:0; padding:3px 0; min-height:var(--action-height); max-width:100%; box-sizing:border-box;
@@ -4183,6 +4181,10 @@ function deliveredCopy(tkey,text,at){
     return Math.abs(ms-at)<60000&&(!next||ms<next.startedAt);
   });
 }
+function unresolvedAction(s,status){
+  return status==='error'||status==='pending'||s.isError||s.tool==='session.error'||
+    s.tool==='interrupt'||s.outbound&&s.outcome!=='accepted';
+}
 function renderStepHtml(s, i, tkey, live=false) {
   if(s.kind==='inbound')return inboundCardHtml(s,s.open,' data-turn="'+esc(tkey)+'" data-step="'+i+'"');
   if(s.kind==='text'&&s.phase!=='helper'){
@@ -4190,7 +4192,7 @@ function renderStepHtml(s, i, tkey, live=false) {
     return renderCommentHtml(s,i,tkey);
   }
   const v=actionView(s,live);
-  const problem=v.state==='error'||s.isError||v.state==='pending'||s.outbound&&s.outcome!=='accepted'||s.tool==='interrupt';
+  const problem=unresolvedAction(s,v.state);
   const privateStep=!!s.detailId;
   const inline=!privateStep&&!s.outbound&&(s.input!=null||s.output!=null);
   const flat=!privateStep&&!inline;
@@ -4314,6 +4316,18 @@ function renderInboundHtml(t) {
 function workDuration(ms){
   return fmtDur(ms).replace('h',' ч').replace('m',' мин').replace('s',' с');
 }
+// Keep the original index and chronological block even when all its
+// steps are folded. No hidden details, signed slots or group markup.
+function foldedRows(t,block){
+  let html='';
+  for(const {step:s,idx} of block.steps){
+    if(s.kind==='text'?s.phase==='final_answer':
+       s.kind!=='inbound'&&unresolvedAction(s,actionState(s,t.live))){
+      html+=renderStepHtml(s,idx,t.key,t.live);
+    }
+  }
+  return html;
+}
 function renderTurnHtml(block) {
   const t=block.turn, first=block.startsTurn, last=block.endsTurn;
   const work=!!(t.live||t.inbound||t.steps.some(s=>
@@ -4323,8 +4337,8 @@ function renderTurnHtml(block) {
     t.incomplete?'Выполнение прервано':'Работал '+workDuration(t.durationMs||0);
   const head=first&&work?'<div class="thead" tabindex="0" role="button" aria-expanded="'+!collapsed+'">'+
     title+(t.live?'<span class="tinfo">'+turnInfo(t,block,true)+'</span>':'')+actionChevron+'</div>':'';
-  let body=(first?renderInboundHtml(t):'')+actionRows(t,block);
-  if(last&&!t.live&&t.tokens)body+='<div class="stats">'+esc(t.runtime||'')+' · '+fmtTokens(t.tokens)+'</div>';
+  let body=collapsed?foldedRows(t,block):(first?renderInboundHtml(t):'')+actionRows(t,block);
+  if(!collapsed&&last&&!t.live&&t.tokens)body+='<div class="stats">'+esc(t.runtime||'')+' · '+fmtTokens(t.tokens)+'</div>';
   return '<div class="turn'+(t.live?' live':'')+(collapsed?' collapsed':'')+'" data-turn="'+esc(t.key)+'" data-block="'+esc(block.ref)+'">'+
     head+(body?'<div class="tlist">'+body+'</div>':'')+'</div>';
 }
