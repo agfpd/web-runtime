@@ -1056,6 +1056,8 @@ body>header.bar,#settings,#peers .peer {padding-inline:var(--rail)}
 .peer .headline .name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .peer .headline time {flex:none}
 .peer .status {min-height:18px;overflow-wrap:anywhere}
+.peer .status .working {flex:none;color:var(--tint)}
+.peer .status .runtime {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #settings h2 {margin-bottom:16px}
 #settings section>button:not(#settingsClose):not([hidden]),#fleetDetails {
   padding-inline:16px;font-size:16px;line-height:22px
@@ -2132,9 +2134,19 @@ function glyphFor(rt) {
 // Тай-брейк — имя: равные ключи стоят устойчиво, порядок не дёргается.
 // Живость: renderPeers и так дёргается на каждый fleet-снапшот, summary-SSE и
 // 30-секундный тик — порядок перестраивается сам, отдельного механизма не нужно.
-function peerActivityKey(p) {
+function peerWork(p) {
   const s = state.activitySummary[p.personality];
-  if (s && s.busy) return Number.MAX_SAFE_INTEGER;
+  if(s?.busy!==true)return;
+  // A fleet snapshot can veto an old summary, never manufacture work
+  // from a recent timestamp, process, or unfiltered activity flag.
+  if(s.runtime&&p.runtimes?.length){
+    const rt=p.runtimes.find(r=>r.runtime===s.runtime);
+    if(!rt||rt.status!=='live'||rt.activity==='idle')return;
+  }
+  return s;
+}
+function peerActivityKey(p) {
+  if (peerWork(p)) return Number.MAX_SAFE_INTEGER;
   return typeof p.last_active_ms === 'number' && p.last_active_ms > 0 ? p.last_active_ms : 0;
 }
 function peerCompare(a, b) {
@@ -2287,18 +2299,19 @@ function mountAvatar(container,id) {
 }
 
 function peerRowHtml(p,m) {
-  const id=p.personality, s=state.activitySummary[id];
+  const id=p.personality, s=peerWork(p);
   const glyphs=(p.runtimes||[]).map(glyphFor).join('');
   const unread=state.unread[id]||0;
   const initials=id.split('-').filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase();
   let hue=0;
   for(const c of id) hue=(hue*31+c.charCodeAt(0))%360;
   const active=p.last_active_ms>0 ? p.last_active_ms : 0;
+  const working='<span class="working">'+'Работает'+'</span>';
   let preview='';
   if (s?.busy) {
     const start=Date.parse(s.since);
-    const name=['exec_command','shell'].includes(s.tool)?'Shell':s.tool||'Работает';
-    preview='<span class="actionName">▸ '+esc(name+(s.label?': '+s.label:''))+'</span>'+
+    const name=['exec_command','shell'].includes(s.tool)?'Shell':s.tool;
+    preview='<span class="actionName">▸ '+(name?esc(name+(s.label?': '+s.label:'')):working)+'</span>'+
       (start?'<span class="duration">· '+elapsed(Date.now()-start)+'</span>':'');
   } else if (m) {
     const text=(m.text||'').slice(0,300).trim() || (m.files?.length||m.photos?.length||m.attachments?.length?'Вложение':'');
@@ -2311,7 +2324,8 @@ function peerRowHtml(p,m) {
     '<span class="col"><span class="headline"><span class="name">'+esc(id[0].toUpperCase()+id.slice(1))+'</span>'+warnMark(p)+
     (state.pending.some(x=>x.peer===id&&['unknown','rejected'].includes(x.status))?'<span class="badge" aria-label="Check delivery">!</span>':'')+
     '<time>'+(s?.busy?'сейчас':chatStamp(active))+'</time></span>'+
-    '<span class="body"><span class="lines"><span class="status">'+glyphs+esc(runtime||'')+'</span>'+
+    '<span class="body"><span class="lines"><span class="status">'+glyphs+
+    '<span class="runtime">'+esc(runtime||'')+'</span>'+(s?.tool?working:'')+'</span>'+
     '<span class="preview '+(s?.busy?'act':'last')+'">'+preview+'</span></span>'+
     (unread?'<span class="badge">'+unread+'</span>':'')+'</span></span></div>';
 }
@@ -5206,7 +5220,7 @@ function connectActivitySummary() {
     });
     readMode();
   }
-  es.addEventListener('error',()=>{if(es===summaryStream&&!continuousTab())resetPanel()});
+  es.addEventListener('error',()=>{if(es===summaryStream)resetPanel()});
   es.addEventListener('summary', ev => {
     if(es!==summaryStream||gateLocked())return;
     try {

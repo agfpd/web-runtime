@@ -28,7 +28,7 @@ function extract(name: string): string {
 
 const harness = [
   'const state = { activitySummary: Object.create(null) };',
-  extract('peerActivityKey'),
+  extract('peerWork'), extract('peerActivityKey'),
   extract('peerCompare'),
   'return { state, peerCompare }',
 ].join('\n')
@@ -64,6 +64,19 @@ describe('панель пиров — по последней активност
       peer('mrmechanic', NOW - 2 * 86400_000), // Fleet-метка старая, но пир работает
     ]
     expect(order(peers)).toEqual(['mrmechanic', 'iapeer'])
+  })
+
+  test('busy alone promotes a live unknown; idle, stopped and absent runtimes veto a stale summary',()=>{
+    const current=peer('current',NOW)
+    const withRuntime=(status:string,activity:string,runtime='codex')=>({
+      ...peer('reader',NOW-900000),runtimes:[{runtime,status,activity}],
+    })
+    state.activitySummary=Object.create(null)
+    expect(order([current,withRuntime('live','working')])).toEqual(['current','reader'])
+    state.activitySummary.reader={peer:'reader',runtime:'codex',busy:true}
+    expect(order([current,withRuntime('live','unknown')])).toEqual(['reader','current'])
+    for(const stale of [withRuntime('live','idle'),withRuntime('stopped','unknown'),withRuntime('live','working','claude')])
+      expect(order([current,stale])).toEqual(['current','reader'])
   })
 
   test('совсем без активности — вниз, между собой по алфавиту', () => {
