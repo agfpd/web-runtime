@@ -1348,6 +1348,7 @@ body:not(.detailed) #log .turn .private .thdr .chev {display:none}
 .limit-row {display:flex;align-items:center;justify-content:center;gap:5px}
 .limit-row .rdot {display:inline-block}
 .limit-row span:last-child {min-width:0;text-wrap:balance}
+.limit-model {display:block;font-weight:600;overflow-wrap:anywhere}
 #edgeGuide {
   position:fixed;inset:0;margin:0;transform:none;width:100%;height:100%;
   max-height:none;max-width:none;border:0;border-radius:0;background:#101822;color:white;
@@ -1497,7 +1498,7 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   #peerAvatar {width:40px;height:40px;font-size:18px;color:white;background:linear-gradient(155deg,hsl(var(--h) 82% 68%),hsl(calc(var(--h) + 22) 74% 49%))}
   #chatPeer {text-transform:capitalize;line-height:20px;margin-right:auto;max-height:60px;overflow:auto}
   #chatPeer::after {display:block;content:attr(data-engine);color:color-mix(in srgb,var(--label) 68%,transparent);font:400 12px/16px system-ui;text-transform:none}
-  #limits {font-size:12px;max-width:44%}
+  #limits:not(:empty) {font-size:12px;max-width:44%}
   #warnList {top:68px;width:min(var(--lane),95%);max-height:45vh}
   #log {gap:6px;padding-block:calc(var(--head-h) + 10px) calc(var(--comp-h) + 12px);
     scroll-padding-block:calc(var(--head-h) + 10px) calc(var(--comp-h) + 12px);scrollbar-width:thin;scrollbar-color:var(--separator) transparent;
@@ -3729,6 +3730,20 @@ function liveAgents(peer){
   const first=live.includes(p.last_active_runtime)?p.last_active_runtime:p.default_runtime;
   return live.includes(first)?[first,...live.filter(rt=>rt!==first)]:live;
 }
+function limitModel(value){
+  const title=s=>s.charAt(0).toUpperCase()+s.slice(1);
+  const id=value?.model;
+  let model='';
+  if(typeof id==='string'&&/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id)&&
+     !/(?:^|[_.-])(?:secret|token|password|passwd|api[_-]?key|private[_-]?key|bearer|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza|eyJ)|\.\.|^[a-f0-9]{24,}$/i.test(id)){
+    const claude=id.match(/^claude-(opus|sonnet|haiku)-(\d+)-(\d+)$/i);
+    if(claude)model='Claude '+title(claude[1])+' '+claude[2]+'.'+claude[3];
+    else if(/^gpt-\d/i.test(id))model=id.replace(/^gpt/i,'GPT').replace(/-([a-z])/ig,(_,c)=>' '+c.toUpperCase());
+    else model=id;
+  }
+  const effort=['none','minimal','low','medium','high','xhigh','ultra','max'].includes(value?.effort)?title(value.effort):'';
+  return [model,effort].filter(Boolean).join(' · ');
+}
 function paintLimits(runtimes,data){
   const fmt=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const today=fmt.format(Date.now()).slice(0,5);
@@ -3746,8 +3761,10 @@ function paintLimits(runtimes,data){
     }).join(' · ')||'нет данных';
     const row=document.createElement('span');
     row.className='limit-row';row.dataset.runtime=rt;
-    row.setAttribute('aria-label',rt+': '+text);
-    row.innerHTML=glyphFor({runtime:rt,status:'live'})+'<span>'+esc(text)+'</span>';
+    const model=['codex','claude','opencode'].includes(rt)?limitModel(data?.models?.[rt]):'';
+    row.setAttribute('aria-label',rt+': '+(model?model+', ':'')+text);
+    row.innerHTML=glyphFor({runtime:rt,status:'live'})+'<span>'+
+      (model?'<span class="limit-model">'+esc(model)+'</span>':'')+esc(text)+'</span>';
     return row;
   });
   $('limits')?.replaceChildren(...rows);
@@ -3757,11 +3774,13 @@ function paintLimits(runtimes,data){
 async function loadLimits(force=true){
   const peer=state.selected;
   if(!peer||gateLocked()||pausedTab()||!$('fleetLoad')?.hidden)return clearLimits();
-  const runtimes=liveAgents(peer),key=JSON.stringify([peer,...runtimes]);
+  const runtimes=liveAgents(peer);
+  const oc=runtimes.includes('opencode')&&state.peers.find(p=>p.personality===peer)?.runtimes.find(r=>r.runtime==='opencode');
+  const key=JSON.stringify([peer,oc?.model,...runtimes]);
   if(key!==limitKey){
     clearLimits();limitKey=key;paintLimits(runtimes,null);
   }else if(!force)return;
-  if(!runtimes.some(rt=>rt==='codex'||rt==='claude'))return;
+  if(!runtimes.some(rt=>rt==='codex'||rt==='claude'||rt==='opencode'))return;
   const epoch=++limitEpoch;
   const {body,status}=await fetchJson('/api/runtime-limits?peer='+encodeURIComponent(peer),{cache:'no-store'});
   if(epoch!==limitEpoch||state.selected!==peer||gateLocked()||pausedTab())return;
