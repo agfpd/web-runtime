@@ -60,7 +60,10 @@ of 250/50 only if `/api/meta` advertises both `olderMessagePage: 250` and
 `olderTurnPage: 50`. With earlier gateways keep 1000/200. Initial scoped
 pages remain 40/12. Gap repair can read up to 40 earlier pages of 50 after
 the head without changing the user's independent cursors. A denied turns
-request stops this repair until reopen; there is no fallback probe.
+request stops this repair until reopen; there is no fallback probe. A
+denial on explicit earlier history disables that control until a fresh
+document negotiates the sizes again. At exhaustion a quiet start marker
+occupies the vacated control's height, only after requesting older rows.
 
 Owner recovery controls override the daemon's busy-turn guard: `new` is sent with
 `force:true`, including from the slash-command surface. `/stop` remains `interrupt`
@@ -159,6 +162,26 @@ still require their own disclosure. User-opened details and reading
 position survive a turn finishing and overlapping history loads; closing
 discards private detail DOM. Test with `tests/history-lab.mjs` and
 `tests/history-reading.mjs` using synthetic journals and a local fake IAP.
+
+The browser applies each activity event and replay sequence immediately.
+It coalesces presentation of changes to the same turn at the next frame;
+structural changes, explicit disclosure and revocation do not wait for that
+frame. Folded turns keep ordered step data and stable timeline blocks, not
+hidden cards. Empty split blocks are skipped by the reading anchor search.
+For local regression checks, use the same package path, Playwright Core
+directory and engine (`wk` or `chrome`) as for the history lab:
+
+```sh
+node tests/history-bench.mjs "$pkg" "$pw" wk "$out" --optimized
+node tests/history-anchor.mjs "$pkg" "$pw" wk
+node tests/phone-navigation.mjs "$pkg" "$pw" wk
+```
+
+Omit `--optimized` for the 0.22.61 baseline. Compare multiple alternating
+runs. The burst reports synchronous and deferred work, elapsed time through
+forced layout and the following frame separately. The folded-history test
+starts with an empty DOM. These are synthetic, direct-Web checks, not a
+measurement of physical phone frame rate or gateway/network latency.
 
 Direct native shell calls to `iapeer self-fresh` are session maintenance, not
 activity steps. The console hides the call and its paired result before SSE and
