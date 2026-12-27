@@ -598,6 +598,15 @@
     #chat { --head-h: 48px; --comp-h: 68px; }
     body.chatting #sidebar { display: none; }
     body:not(.chatting) #chat { display: none; }
+    /* One live directory, below the moving chat. Neither surface is a
+       tap target while the finger or the settling animation owns it. */
+    main.edge-back {position:relative;overflow:hidden}
+    body.chatting:not(.local-chat-only) main.edge-back #sidebar {
+      display:flex;position:absolute;inset:0;isolation:isolate
+    }
+    main.edge-back #chat {z-index:1;background:var(--bg);box-shadow:-1px 0 var(--separator)}
+    main.edge-back::after {content:"";position:absolute;inset:0;z-index:2}
+    body:has(> main.edge-back) > #refreshSpinner {visibility:hidden}
     #back { display: inline; }
     .msg { max-width: 88%; }
     .iconbtn { min-width: 44px; min-height: 44px; }
@@ -3679,6 +3688,7 @@ setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
 
 function selectPeer(name,restoring=false) {
   if(!allowed(name)||navigationLocked()||(localOnly()&&!cachedPeer(name)))return;
+  cancelEdge();
   if(name!==state.selected){
     endMobileEditing();
     composerWrap.classList.remove('returned-chat');
@@ -7396,6 +7406,7 @@ function saveDirectory(){
   screen.side=$('sidebar').scrollTop;
 }
 function enterScreen(screen){
+  cancelEdge();
   // Selecting from settings replaces the dismissed sheet, not the list.
   const previous=screens[level];
   const reuse=!level&&history.state?.consolePage===navId&&history.state.spare===true;
@@ -7429,6 +7440,7 @@ function endMobileEditing(){
   scheduleViewport();
 }
 function leaveChat(){
+  cancelEdge();
   composerWrap.classList.remove('returned-chat');
   endMobileEditing();
   clearLimits();
@@ -7442,7 +7454,7 @@ function leaveChat(){
 }
 function restoreScreen(next){
   goingBack=false;
-  edge=null;
+  cancelEdge();
   const screen=screens[next];
   if(!screen)return;
   const from=level;
@@ -7476,6 +7488,7 @@ function restoreScreen(next){
 }
 function previousScreen(){
   if(goingBack||!level)return;
+  cancelEdge();
   if(history.state?.consolePage!==navId||history.state.level!==level){
     restoreScreen(level-1);
     return;
@@ -7495,47 +7508,91 @@ $('back').addEventListener('click',()=>{
   if(level)previousScreen();else leaveChat();
 });
 
-// Safari owns its edge. Only standalone uses the fallback. Require a
-// single, horizontal, cancelable swipe from the bezel, never a scroll.
-if(navigator.standalone||matchMedia('(display-mode: standalone)').matches){
-  const cancelEdge=()=>{edge=null};
-  window.addEventListener('touchstart',e=>{
-    edge=null;
-    const t=e.touches[0];
-    if(!level||goingBack||navigationLocked()||e.touches.length!==1||t.clientX>22||
-       (visualViewport&&visualViewport.scale!==1)||
-       e.target.closest('input,textarea,select,audio,video,pre,[contenteditable]'))return;
-    edge={x:t.clientX,y:t.clientY,id:t.identifier,level};
-  },{passive:true,capture:true});
-  window.addEventListener('touchmove',e=>{
-    if(!edge)return;
-    const t=e.touches[0];
-    if(!e.cancelable||e.touches.length!==1||t.identifier!==edge.id)return cancelEdge();
-    const dx=t.clientX-edge.x,dy=Math.abs(t.clientY-edge.y);
-    if(Math.hypot(dx,dy)<9)return;
-    if(dx<2*dy)return cancelEdge();
-    e.preventDefault();
-    edge.horizontal=true;
-  },{passive:false,capture:true});
-  window.addEventListener('touchend',e=>{
-    const swipe=edge,t=e.changedTouches[0];
-    edge=null;
-    if(!swipe?.horizontal||swipe.level!==level||navigationLocked()||e.touches.length||
-       t.identifier!==swipe.id||t.clientX-swipe.x<Math.max(64,innerWidth*.17)||
-       Math.abs(t.clientY-swipe.y)*2>t.clientX-swipe.x)return;
-    if(e.cancelable)e.preventDefault();
-    // The OS may also finish a native Back for this gesture. Close the
-    // chat locally, leaving one list slot for that traversal. Reuse it
-    // on re-entry instead of accumulating entries or restoring a chat.
-    if(level===1&&!screens[level].dialog&&state.selected){
+// A preview never changes history, focus, subscriptions or the active peer.
+// Native Back, another route and Gate can all win before the animation ends.
+function cancelEdge(){
+  const swipe=edge;
+  edge=null;
+  if(!swipe?.pane)return;
+  swipe.animation?.cancel();
+  swipe.pane.style.removeProperty('transform');
+  swipe.main.classList.remove('edge-back');
+  swipe.list.inert=swipe.wasInert;
+}
+function commitsBack(dx,dy,width){
+  return dx>=Math.max(64,width*.17)&&dx>=2*Math.abs(dy);
+}
+// Safari owns its edge. Only standalone uses the fallback.
+if(installedApp()){
+  const reduced=matchMedia('(prefers-reduced-motion:reduce)');
+  const ready=()=>level&&!goingBack&&!document.hidden&&!navigationLocked()&&
+    (!window.visualViewport||visualViewport.scale===1);
+  function preview(swipe,dx){
+    if(!swipe.pane){
+      const list=$('sidebar'),main=list.parentElement,pane=$('chat');
+      Object.assign(swipe,{list,main,pane,wasInert:list.inert});
+      list.inert=true;
+      main.classList.add('edge-back');
+      list.scrollTop=screens[0].side||0;
+      $('peers').scrollTop=screens[0].list||0;
+    }
+    swipe.pane.style.transform='translate3d('+Math.max(0,Math.min(dx,swipe.width))+'px,0,0)';
+  }
+  function finish(swipe,commit){
+    if(swipe!==edge)return;
+    cancelEdge();
+    if(!commit||!ready()||swipe.screen!==screens[level])return;
+    // The OS may also finish a native Back for this gesture. Return to
+    // the directory locally, leaving one list slot for that traversal.
+    // Reuse it on re-entry instead of accumulating entries.
+    if(level===1){
       const owned=history.state?.consolePage===navId&&history.state.level===1;
       restoreScreen(0);
       screens.length=1;
       markScreen(false,owned);
     }else previousScreen();
+  }
+  window.addEventListener('touchstart',e=>{
+    if(edge?.animation)return;
+    cancelEdge();
+    const t=e.touches[0],screen=screens[level];
+    if(!ready()||e.touches.length!==1||t.clientX>22||!e.target.closest||
+       screen.dialog?.matches('#viewer,#draftPhoto,#movieViewer')||
+       e.target.closest('input,textarea,select,audio,video,pre,[contenteditable],#chips,.album,#viewer,#draftPhoto,#movieViewer'))return;
+    edge={x:t.clientX,y:t.clientY,id:t.identifier,screen,width:innerWidth};
+  },{passive:true,capture:true});
+  window.addEventListener('touchmove',e=>{
+    if(!edge||edge.animation)return;
+    const t=e.touches[0];
+    if(!ready()||!e.cancelable||e.touches.length!==1||t.identifier!==edge.id)return cancelEdge();
+    const dx=t.clientX-edge.x,dy=t.clientY-edge.y;
+    if(!edge.horizontal){
+      if(Math.hypot(dx,dy)<9)return;
+      if(dx<2*Math.abs(dy))return cancelEdge();
+      edge.horizontal=true;
+    }else if(Math.abs(dy)>Math.max(16,Math.abs(dx)))return cancelEdge();
+    e.preventDefault();
+    if(level===1&&!edge.screen.dialog&&state.selected&&phoneLayout.matches&&!reduced.matches)
+      preview(edge,dx);
   },{passive:false,capture:true});
-  window.addEventListener('touchcancel',cancelEdge,true);
-  window.addEventListener('gate-suspend',cancelEdge);
+  window.addEventListener('touchend',e=>{
+    const swipe=edge,t=e.changedTouches[0];
+    if(!swipe||swipe.animation)return;
+    if(!swipe.horizontal||!ready()||e.touches.length||t?.identifier!==swipe.id)return cancelEdge();
+    if(e.cancelable)e.preventDefault();
+    const commit=commitsBack(t.clientX-swipe.x,t.clientY-swipe.y,swipe.width);
+    if(!swipe.pane?.animate||reduced.matches)return finish(swipe,commit);
+    const transform=commit?'translate3d(100%,0,0)':'none';
+    swipe.animation=swipe.pane.animate([{transform:swipe.pane.style.transform},{transform}],
+      {duration:150,easing:'ease-out',fill:'forwards'});
+    swipe.animation.onfinish=()=>finish(swipe,commit);
+  },{passive:false,capture:true});
+  for(const event of ['touchcancel','gate-suspend','pagehide','popstate'])
+    window.addEventListener(event,cancelEdge,true);
+  window.visualViewport?.addEventListener('resize',()=>{if(visualViewport.scale!==1)cancelEdge()});
+  window.addEventListener('resize',()=>{if(edge&&innerWidth!==edge.width)cancelEdge()});
+  phoneLayout.addEventListener('change',cancelEdge);
+  reduced.addEventListener('change',cancelEdge);
   document.addEventListener('visibilitychange',cancelEdge);
 }
 
