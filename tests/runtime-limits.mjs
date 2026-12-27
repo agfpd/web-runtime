@@ -54,7 +54,7 @@ function fixture({phone,single}){
     if(single&&url.pathname==='/api/messages')return reply({messages:peer?[
       'Я собрал примеры для проверки на телефоне и компьютере.',
       'Что теперь видно в заголовке?',
-      'Под названием модели показано, сколько контекста занято. Ниже остались лимиты на пять часов и на неделю.',
+      'Под названием модели показано, сколько контекста занято. Для каждого лимита видны остаток и время сброса.',
       'Покажи оба варианта.',
       'Оба варианта готовы.'
     ].map((text,i)=>({peer,id:i+1,dir:i%2?'out':'in',ts:new Date(Date.now()-(5-i)*45000).toISOString(),text})):[],
@@ -106,17 +106,25 @@ try{
       const info=await ctx.evaluate(el=>{
         const svg=el.querySelector(':scope > svg.context-ring')
         const arc=svg.querySelector('circle.context-arc:nth-of-type(2)')
-        const row=el.closest('.limit-row'),box=row.getBoundingClientRect()
+        const row=el.closest('.limit-row'),pill=$('peerPill').getBoundingClientRect()
+        const wide=pill.width>=568
+        const box=wide?pill:row.getBoundingClientRect()
         const model=row.querySelector('.limit-model').getBoundingClientRect()
         const r=el.getBoundingClientRect(),ring=svg.getBoundingClientRect(),text=svg.nextElementSibling.getBoundingClientRect()
-        const quota=document.createRange()
-        quota.selectNodeContents(el.parentElement.lastChild)
+        const quota=row.querySelector('.limit-windows')
+        const q=quota.getBoundingClientRect()
+        const periods=Array.from(quota.querySelectorAll('.limit-window'),s=>s.getBoundingClientRect())
         return {
-          separate:model.bottom<=r.top+1&&r.bottom<=quota.getBoundingClientRect().top+1&&r.top>=0&&
+          separate:model.bottom<=r.top+1&&r.top>=0&&(wide?
+            periods.length===2&&Math.abs(periods[0].left-periods[1].left)<1&&periods[0].bottom<=periods[1].top+1&&
+            Math.abs(periods[0].top-model.top)<1&&Math.abs(periods[1].top-r.top)<1&&
+            q.left>=model.right&&q.left>=r.right&&q.right<=pill.right-39&&
+            model.left>=$('chatPeer').getBoundingClientRect().right&&getComputedStyle(quota).fontSize==='12px':
+            r.bottom<=q.top+1)&&
             r.bottom<=$('chatHeader').getBoundingClientRect().bottom+1&&el.scrollWidth<=el.clientWidth+1,
           dx:(ring.left+text.right-box.left-box.right)/2,dy:(ring.top+ring.bottom-text.top-text.bottom)/2,
           visible:ring.width>0&&ring.width===ring.height&&text.width>0&&ring.right<=text.left,
-          quota:quota.toString(),stroke:getComputedStyle(arc).stroke,
+          quota:quota.textContent,stroke:getComputedStyle(arc).stroke,
           dash:arc.getAttribute('stroke-dasharray').split(' ').map(Number),
           length:arc.getAttribute('pathLength'),transform:arc.getAttribute('transform')
         }
@@ -153,26 +161,58 @@ try{
           rect('#log .msg').top-rect('#chatHeader').bottom,rect('#composerWrap').top-rect('#log .msg').bottom,
           visualViewport.height+visualViewport.offsetTop-rect('#composerWrap').bottom]
       })
-      console.log(engine,viewport.width,'overflow + clearance',rects)
+      console.log(engine,page.viewportSize().width,'overflow + clearance',rects)
       assert(rects.slice(0,3).every(v=>v<=1)&&rects.slice(3).every(v=>v>=-1))
+    }
+    const shot=async suffix=>{
+      if(!out)return
+      const prefix=resolve(out,'context-'+engine+'-'+page.viewportSize().width+'-'+suffix)
+      await page.screenshot({path:prefix+'.png',scale:phone?'device':'css'})
+      await page.locator('#peerPill').screenshot({path:prefix+'-detail.png'})
     }
     await layout()
     if(single){
       await page.waitForFunction(()=>state.previews.size===8&&$('refreshSpinner').hidden)
-      if(out)for(const theme of ['dark','light']){
-        await page.evaluate(mode=>applyTheme(mode),theme)
+      const before=await page.evaluate(()=>requests)
+      for(const width of phone?[375]:[1510,1180]){
+        await page.setViewportSize({...viewport,width})
+        for(const theme of ['dark','light']){
+          await page.evaluate(mode=>applyTheme(mode),theme)
+          await layout()
+          await check(132908,'133k/258k')
+          if(!phone)assert((await page.locator('#peerPill').boundingBox()).height<=54)
+          await shot(theme)
+        }
+      }
+      if(!phone){
+        // A narrow lane in an otherwise wide viewport must still stack.
+        await page.evaluate(()=>document.body.style.setProperty('--lane','460px'))
         await layout()
         await check(132908,'133k/258k')
-        const prefix=resolve(out,'context-'+engine+'-'+viewport.width+'-'+theme)
-        await page.screenshot({path:prefix+'.png',scale:phone?'device':'css'})
-        const {x,y,width,height}=await page.locator('#limits').boundingBox()
-        await page.screenshot({path:prefix+'-detail.png',clip:{x:x-12,y:y-8,width:width+24,height:height+16}})
+        await page.evaluate(()=>{
+          document.body.style.removeProperty('--lane')
+          paintLimits(['codex'],{models:{codex:{...currentModel,model:'model-'+'m'.repeat(58)}},
+            codex:[{minutes:10080,remaining:39,resetAt:Math.floor(Date.now()/1000)+604000}]})
+        })
+        await layout()
+        assert(await row.evaluate(el=>{
+          const box=s=>el.querySelector(s).getBoundingClientRect(),pill=$('peerPill').getBoundingClientRect()
+          const label=el.querySelector('.limit-model'),slot=box('.limit-window')
+          return label.title===label.textContent&&label.title.length>64&&box('.limit-model span+span').right<=slot.left&&
+            Math.abs(slot.top+slot.bottom-pill.top-pill.bottom)<2&&slot.height<=16&&pill.height<=54
+        }))
+        await shot('one')
+        await page.evaluate(()=>paintLimits(['codex'],null))
+        assert.equal(await row.innerText(),'нет данных')
+        await layout()
       }
+      assert.equal(await page.evaluate(()=>requests),before,'Geometry or theme change fetched limits')
       assert.deepEqual(errors,[])
       await page.close()
       continue
     }
     const claude=page.locator('#limits [data-runtime=claude] .limit-context')
+    await shot('multi')
     await check(44200,'44k/200k',200000,'claude')
     assert.equal(await page.locator('#limits [data-runtime=opencode] .limit-context').count(),0)
     if(phone){
@@ -217,7 +257,8 @@ try{
     await tick(base) // Previous server with no counter fields.
     assert.equal(await context.count(),0)
     assert.equal(await row.locator('.rdot').count(),1)
-    assert.match(await row.innerText(),/Ultra\s+5h 91% ↻ .* · 7d 82% ↻ /s)
+    assert.match(await row.locator('.limit-windows').textContent(),/^5h 91% ↻ .* · 7d 82% ↻ /)
+    assert.match(await row.innerText(),/Ultra\s+5h 91% ↻ .*7d 82% ↻ /s)
     const invalid=[{contextUsed:-1},{contextUsed:258401},{contextUsed:1.5},{contextUsed:'42180'},
       {contextWindow:null},{contextWindow:258400.5},{contextWindow:1_000_000_001},{contextWindow:'258400'},
       {model:null},{model:'../private'},{model:'sk-unknown'}]

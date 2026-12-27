@@ -1364,6 +1364,7 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 #limits:not(:empty) {max-width:100%;justify-self:center;padding:1px 9px;border-radius:12px}
 .limit-row {display:flex;align-items:center;justify-content:center;gap:5px}
 .limit-row .rdot {display:inline-block}
+.limit-model .rdot {margin-right:5px}
 .limit-row span:last-child {min-width:0;text-wrap:balance}
 .limit-model {display:block;font-weight:600;overflow-wrap:anywhere}
 .limit-context {
@@ -1374,7 +1375,7 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 .context-track {stroke:var(--label);stroke-opacity:.22}
 .limit-context,.limit-context>* {pointer-events:none}
 @media (hover:hover) and (pointer:fine) {
-  #limits .limit-context {pointer-events:auto}
+  #limits .limit-context,#limits .limit-model {pointer-events:auto}
 }
 #edgeGuide {
   position:fixed;inset:0;margin:0;transform:none;width:100%;height:100%;
@@ -1535,7 +1536,12 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   #chatHeader,#composerWrap,#log {padding-inline:var(--gutter)}
   #chatHeader {padding-block:14px 6px}
   #peerPill,#island {width:100%;max-width:none;position:relative;isolation:isolate;background:color-mix(in srgb,var(--label) 12%,var(--bg));box-shadow:0 2px 12px #0001,inset 0 0 0 1px color-mix(in srgb,var(--label) 9%,transparent);border:none;backdrop-filter:none;-webkit-backdrop-filter:none}
-  #peerPill {padding:7px 10px 7px 8px;gap:11px;border-radius:29px}
+  /* Always reserve the trailing spinner slot so connection changes don't move the title. */
+  #peerPill {
+    --leading:8px;--trailing:40px;--column-gap:11px;
+    padding:7px var(--trailing) 7px var(--leading);gap:var(--column-gap);border-radius:29px;
+    container:peer / inline-size
+  }
   #peerAvatar {width:40px;height:40px;font-size:18px;color:white;background:linear-gradient(155deg,hsl(var(--h) 82% 68%),hsl(calc(var(--h) + 22) 74% 49%))}
   #chatPeer {text-transform:capitalize;line-height:20px;margin-right:auto;max-height:60px;overflow:auto}
   #chatPeer::after {display:block;content:attr(data-engine);color:color-mix(in srgb,var(--label) 68%,transparent);font:400 12px/16px system-ui;text-transform:none}
@@ -1566,8 +1572,6 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   #refreshSpinner {left:calc(var(--side) + (100% - var(--side))/2 - 8px);top:33px}
   #peerPill>canvas.refraction,#island>canvas.refraction,#latest>canvas.refraction {
     position:absolute;inset:0;z-index:-1;width:100%;height:100%;border-radius:inherit;pointer-events:none}
-  /* Always reserve this slot: connection changes must not reflow the title. */
-  #peerPill {padding-right:40px}
   #limits .limit-row:not(.with-context) {justify-content:flex-end;text-align:right}
   body[data-access].chatting #refreshSpinner {left:auto;right:calc(14px + max(18px,(100% - var(--side) - var(--lane))/2))}
   body:not(.chatting) #chatHeader,body:not(.chatting) #composerWrap {display:none}
@@ -1577,7 +1581,30 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
     #peers .peer {padding:0 7px;gap:8px}
     #peers .portrait {width:42px;height:42px}
     #peers .headline time {font-size:11px}
-    #limits:not(:empty){max-width:37%}
+    #limits:not(:empty){max-width:52%}
+  }
+  /* Size from the reading lane, not the viewport. Mirror the quota track
+     and the 40px/8px padding difference to centre the meter in the pill. */
+  @container peer (min-width:520px) {
+    #chatPeer,#chatPeer::after {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #limits:not(:empty) {
+      --quota:max(150px,29cqi);flex:none;max-width:none;padding-inline:0;
+      width:calc(100% - var(--quota) - var(--column-gap) - var(--trailing) + var(--leading))
+    }
+    #limits .limit-row:has(.limit-model) .limit-summary {
+      flex:1;display:grid;grid-template-columns:minmax(0,1fr) var(--quota);column-gap:var(--column-gap);
+      align-items:center;text-align:center
+    }
+    #limits .limit-model {display:flex;min-width:0;justify-content:center;align-items:center}
+    #limits .limit-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #limits .limit-name+span {flex:none;white-space:pre}
+    #limits .limit-context {grid-area:2/1}
+    #limits .limit-windows {
+      grid-area:1/2;justify-self:end;display:grid;justify-items:start;font-variant-numeric:tabular-nums;white-space:nowrap
+    }
+    #limits .with-context .limit-windows {grid-row:1/3}
+    #limits .limit-window span {display:inline-block;width:4ch;text-align:right}
+    #limits .limit-sep {display:none}
   }
 }
 </style>
@@ -3842,6 +3869,7 @@ function renderChatHeader() {
   const portrait=Array.from($('peers').children).find(el=>el.dataset.peer===state.selected)?.firstElementChild;
   $('peerAvatar').style.setProperty('--h',portrait?.style.getPropertyValue('--h')||'216');
   pill.title = p && p.description ? p.description : state.selected; // описание — в подсказку, не в полосу
+  $('chatPeer').title=[state.selected,p?.description].filter(Boolean).join(' — ');
   const warns = peerWarnings(p);
   const pw = $('peerWarn'), wl = $('warnList');
   pw.classList.toggle('on', warns.length > 0);
@@ -3936,7 +3964,7 @@ function limitModel(rt,value){
   const context=model&&(rt==='codex'||rt==='claude')&&Number.isSafeInteger(used)&&Number.isSafeInteger(capacity)&&
     used>0&&used<=capacity&&capacity<=1_000_000_000?
     {used,capacity,title:'Контекст '+used.toLocaleString('ru-RU')+' / '+capacity.toLocaleString('ru-RU')}:null;
-  return {label:[model,effort].filter(Boolean).join(' · '),context};
+  return {model,effort,context};
 }
 function contextMeter(rt,{used,capacity,title}){
   const compact=n=>n<1000?String(n):Math.round(n/1000)+'k';
@@ -3954,22 +3982,28 @@ function paintLimits(runtimes,data){
   let next=Infinity;
   const rows=runtimes.map(rt=>{
     const values=['claude','codex'].includes(rt)&&Array.isArray(data?.[rt])?data[rt]:[];
-    const {label,context}=limitModel(rt,['codex','claude','opencode'].includes(rt)?data?.models?.[rt]:null);
-    const text=[300,10080].flatMap(minutes=>{
+    const {model,effort,context}=limitModel(rt,['codex','claude','opencode'].includes(rt)?data?.models?.[rt]:null);
+    const label=[model,effort].filter(Boolean).join(' · ');
+    const dot=context?'':glyphFor({runtime:rt,status:'live'});
+    const name='<span class="limit-name">'+esc(model||effort)+'</span>'+(model&&effort?'<span> · '+esc(effort)+'</span>':'');
+    const windows=[300,10080].flatMap(minutes=>{
       const matches=values.filter(w=>w?.minutes===minutes);
       const w=matches[0];
       if(matches.length!==1||!Number.isInteger(w.remaining)||w.remaining<0||w.remaining>100||
          !Number.isSafeInteger(w.resetAt)||w.resetAt*1000<=Date.now()||w.resetAt*1000>Date.now()+minutes*60000+1000)return [];
       next=Math.min(next,w.resetAt*1000);
       const date=fmt.format(w.resetAt*1000).replace(',','');
-      return [(minutes===300?'5h ':'7d ')+w.remaining+'% ↻ '+(date.startsWith(today)?date.slice(-5):date)];
-    }).join(' · ')||(context?'Лимиты: нет данных':'нет данных');
+      return [[minutes===300?'5h':'7d',w.remaining+'%','↻ '+(date.startsWith(today)?date.slice(-5):date)]];
+    });
+    const text=windows.map(parts=>parts.join(' ')).join(' · ')||(context?'Лимиты: нет данных':'нет данных');
+    const slots=windows.map(([period,left,reset])=>'<span class="limit-window">'+period+
+      ' <span>'+esc(left)+'</span> '+esc(reset)+'</span>').join('<span class="limit-sep"> · </span>');
     const row=document.createElement('span');
     row.className=context?'limit-row with-context':'limit-row';row.dataset.runtime=rt;
     row.setAttribute('aria-label',rt+': '+[label,context?.title,text].filter(Boolean).join(', '));
-    row.innerHTML=(context?'':glyphFor({runtime:rt,status:'live'}))+'<span>'+
-      (label?'<span class="limit-model">'+esc(label)+'</span>':'')+
-      (context?contextMeter(rt,context):'')+esc(text)+'</span>';
+    row.innerHTML=(label?'':dot)+'<span class="limit-summary">'+
+      (label?'<span class="limit-model" title="'+esc(label)+'">'+dot+name+'</span>':'')+
+      (context?contextMeter(rt,context):'')+'<span class="limit-windows">'+(slots||esc(text))+'</span></span>';
     return row;
   });
   $('limits')?.replaceChildren(...rows);
