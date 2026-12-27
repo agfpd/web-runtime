@@ -63,6 +63,12 @@ a second send or an activity subscription. Historical catch-up updates
 the ledger, not past notification banners. Legacy chat history, including
 its previous activity display rules, remains readable.
 
+When a bounded activity tail begins inside a service turn, Web checks
+the nearest service claim for that exact epoch against the original
+UserMessage on the pinned file before reading any steps. The claim alone
+is not enough. A new user input (including Web steering within the same
+turn) or a new task ends that suppression.
+
 ## Notifications
 
 Tap the peer name in chat. On a subscribed device, replies are on by

@@ -1,6 +1,6 @@
 // Read-only supervisor contract. A native thread, a cwd or even an open
 // descriptor is not sufficient: app-server can own several roots at once.
-import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,realpathSync,type Stats} from 'node:fs'
+import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,readSync,realpathSync,type Stats} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {basename,isAbsolute,join,sep} from 'node:path'
 import {resolveIapeerRoot} from './manifest.ts'
@@ -33,6 +33,61 @@ export function dialogFile(b:DialogInterval,st:Stats){
   return st.isFile()&&st.nlink===1&&b.fileKey===st.dev+':'+st.ino&&st.size>=b.observedTo
 }
 export const dialogEnd=(b:DialogInterval|undefined,size:number)=>Math.min(size,b?.to??b?.observedTo??size)
+
+// An activity tail can start *inside* an assessment after the live fence
+// has gone away. Match the core's service origin on this pinned descriptor.
+// The claim precedes submission; it is NOT evidence of an input by itself.
+// Return the actual UserMessage to prime the parser, never a fabricated
+// boundary, a command, or a row to be emitted in the chat.
+export function serviceInputBefore(b:DialogInterval,fd:number,start:number):unknown {
+  if(start<=b.from)return
+  if(!uuid.test(b.epoch)||start>b.observedTo)throw Error('invalid service interval')
+  let record
+  try{record=json(join(b.directory,'service-'+b.epoch+'.json'),4*1024*1024)}
+  catch(e:any){if(e.code==='ENOENT')return;throw e}
+  if(record?.version!==1||record.generation!==b.generation||record.epoch!==b.epoch||
+     record.threadId!==b.threadId||record.fileKey!==b.fileKey||!Array.isArray(record.claims))
+    throw Error('invalid service ledger')
+  let previous=b.from,claim:{client:string;offset:number}|undefined
+  for(const c of record.claims){
+    if(!offset(c?.offset)||c.offset<previous||typeof c.client!=='string'||!uuid.test(c.client)||
+       /^0d1a[0-9a-f]{4}-[0-9a-f]{4}-8/i.test(c.client))throw Error('invalid service claim')
+    previous=c.offset
+    if(c.offset<start)claim=c
+  }
+  if(!claim)return
+  // Only scan the nearest claim through its first following boundary.
+  // Skip large image/tool records through LF without retaining their bytes.
+  let input:any,parts:Buffer[]=[],length=0
+  for(let pos=claim.offset;pos<start;){
+    const buf=Buffer.allocUnsafe(Math.min(128*1024,start-pos))
+    if(readSync(fd,buf,0,buf.length,pos)!==buf.length)throw Error('short service read')
+    pos+=buf.length
+    for(let i=0;i<buf.length;){
+      const nl=buf.indexOf(10,i),piece=buf.subarray(i,nl<0?buf.length:nl)
+      length+=piece.length
+      if(length<=32*1024*1024)parts.push(piece)
+      else parts=[]
+      if(nl<0)break
+      i=nl+1
+      const line=parts.length===1?parts[0]!:Buffer.concat(parts)
+      parts=[];length=0
+      if(!line.includes('event_msg'))continue
+      let row
+      try{row=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(line))}catch{continue}
+      if(row?.type!=='event_msg')continue
+      const p=row.payload
+      if(p?.type==='item_completed'&&p.item?.type==='UserMessage'){
+        if(p.thread_id!==b.threadId||p.item.client_id!==claim.client||
+           !uuid.test(p.turn_id)||!uuid.test(p.item.id))return
+        if(input&&(input.payload.turn_id!==p.turn_id||input.payload.item.id!==p.item.id))return
+        input=row
+      }else if(p?.type==='task_complete'||p?.type==='turn_aborted'||input&&p?.type==='task_started')return
+    }
+  }
+  if(length)throw Error('unaligned service cursor')
+  return input
+}
 function valid(b:DialogInterval,base:string,cwd:string){
   try{
     const path=b.path

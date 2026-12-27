@@ -11,6 +11,8 @@ as serve.py. Web source defaults to this checkout; workspace to ~/Projects.
 No live endpoints, accounts or push subscriptions: real Web and core copies
 in lab_home, Codex under W29_POLICY, local synthetic Responses and Fleet.
 The Push assertion is against Web's Unix-socket gate feed, not device delivery.
+The late-attach pair shrinks only Web's inbound scan to 64 bytes. Service and
+literal have identical text and both cross a Web restart before their tool.
 """
 import argparse,contextlib,concurrent.futures,http.client,json,os,re,runpy,shutil
 import socket,sqlite3,subprocess as sp,sys,threading,time,uuid
@@ -151,8 +153,11 @@ def run(lab,c,pkg):
         assert wires==[dict(id=m['id'],peer='w29') for m in rows() if m['dir']=='in'],('push',tag,len(wires))
     def submit(text,tag):
         stage(tag)
+        before=len(acts)
         result=api('send',text)
         assert result.get('ok') or result.get('status')=='unknown',result
+        finish_submit(text,tag,before)
+    def finish_submit(text,tag,before):
         messages.extend([text,*lab.replies])
         eventually(lambda:len(rows())>=len(messages))
         eventually(lambda:len(wires)>=2*len(messages)//3)
@@ -161,7 +166,7 @@ def run(lab,c,pkg):
         safe(tag,messages)
         assert rows()[-3]['mode']=='native'
         assert len(turns())==len(messages)//3,turns()
-        assert any(e.get('kind')=='tool' for e in acts),acts[-6:]
+        assert any(e.get('kind')=='tool' for e in acts[before:]),acts[before:][-6:]
         print('PASS ordinary',tag,len(messages),'messages,',len(turns()),'turns,',len(wires),'push',flush=True)
     def start_service(tag):
         def clients():
@@ -208,10 +213,27 @@ def run(lab,c,pkg):
         sync();time.sleep(1)
         safe(tag,messages)
         verify_pages(tag,t)
-        assert len(turns())==len(messages)//3,(tag,turns())
+        actual=turns()
+        assert len(actual)==len(messages)//3,('private turn',tag,actual[len(messages)//3:])
         extra=[e['kind'] for e in acts[before:] if e.get('kind')]
         assert not extra,('private activity',tag,extra)
         print('PASS private absent: messages, scoped/history recovery, activity SSE + turns, preview, push:',tag,flush=True)
+    def check_late_input(ctx,public):
+        # Both readers must open at EOF *after* the real UserMessage is
+        # witnessed and outside the bounded tail, but before the first tool.
+        service,text=ctx[2:4]
+        def observed():
+            for off,p in reversed(raw()):
+                item=p.get('item') or {}
+                if p.get('type')!='item_completed' or item.get('type')!='UserMessage':continue
+                if item['content'][0]['text']!=text or (p['turn_id']!=service)!=public:return
+                cid=item['client_id']
+                assert (cid.startswith('0d1a') and cid[14]=='8')==public
+                assert off+64<current(lab)['observedTo']
+                return off
+        start=eventually(observed,12)
+        sync()
+        assert not any(p.get('type') in ('function_call','task_complete') for off,p in raw() if off>start)
     try:
         with directory(h/'iap'),host(lab),concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             try:
@@ -229,6 +251,29 @@ def run(lab,c,pkg):
                     sync();time.sleep(.9);safe('replay',messages)
                     assert len(turns())==3,turns()
                     print('PASS repeated restart, no extra stream/history/push; identical Web quotes visible',flush=True)
+                    late=start_service('late-attach')
+                    check_late_input(late,False)
+                env['WEB_RUNTIME_INBOUND_SCAN_BYTES']='64'
+                with boot():
+                    time.sleep(1)
+                    release(late);verify_service(late)
+                    # Same bytes, this time a real Web request with durable proof.
+                    stage('late-quote');(h/'hold').touch(exist_ok=False)
+                    result=api('send',late[3])
+                    assert result.get('ok') or result.get('status')=='unknown',result
+                    check_late_input(late,True)
+                    eventually(lambda:len(rows())==len(messages)+1)
+                    assert rows()[-1]['mode']=='native' and rows()[-1]['text']==late[3]
+                with boot():
+                    time.sleep(1)
+                    before=len(acts)
+                    (h/'hold').unlink()
+                    finish_submit(late[3],'late-quote',before)
+                    submit('ordinary after late attach','after-late')
+                with boot():
+                    sync();time.sleep(.9);safe('late-replay',messages)
+                    assert len(turns())==5,turns()
+                    print('PASS late attach: no private activity; exact quote and following public turn survive',flush=True)
             finally:
                 (h/'hold').unlink(missing_ok=True)
     except Exception:

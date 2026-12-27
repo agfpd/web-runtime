@@ -5,7 +5,7 @@ import {restricted} from './visibility.ts'
 import {turnStarts} from './panel.ts'
 import {codexSessions,sessionCwd,sessionHead} from './sessionHead.ts'
 import {CodexScope} from './codexScope.ts'
-import {dialogEnd,dialogFile,dialogSource,readDialog,sameDialog,webInput,type DialogInterval} from './dialogBinding.ts'
+import {dialogEnd,dialogFile,dialogSource,readDialog,sameDialog,serviceInputBefore,webInput,type DialogInterval} from './dialogBinding.ts'
 import {candidate,CodexAnswer,type Confirmation} from './answer.ts'
 import {helperFallback,HelperSummaries} from './codexHelpers.ts'
 import {supervisedRoot} from './supervised.ts'
@@ -711,6 +711,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
       const {turn}=scope
       trace.bind(scope.session)
       if(scope.started){
+        if(scope.dialog&&trace.id)trace.input('',undefined,turn)
         completed.clear(); direct.clear(); failed.clear(); requests.clear()
         inputs.clear();knownStart=true
         helpers?.reset()
@@ -1098,7 +1099,8 @@ function isTurnBoundary(obj: unknown, runtime: string): boolean {
  *  Общий примитив для добора шагов и для поиска конверта-причины: оба смотрят один и
  *  тот же хвост текущего хода. Обрезанная границей окна первая строка отбрасывается;
  *  недописанная прямо сейчас последняя строка молча пропускается. */
-export function readTailObjects(path: string, maxBytes: number, end?: number,dialog?:DialogInterval,complete?:(offset:number)=>void): unknown[] {
+export function readTailObjects(path: string, maxBytes: number, end?: number,dialog?:DialogInterval,complete?:(offset:number)=>void,
+  prime?:(input:unknown)=>void): unknown[] {
   let text: string
   try {
     if(dialog&&dialog.path!==path)return []
@@ -1108,9 +1110,26 @@ export function readTailObjects(path: string, maxBytes: number, end?: number,dia
     const buf = Buffer.allocUnsafe(len)
     const fd = openSync(path, constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
     try {
-      if(dialog&&!dialogFile(dialog,fstatSync(fd)))return []
+      if(dialog&&!dialogFile(dialog,fstatSync(fd)))throw Error('dialog changed')
       const read = readSync(fd, buf, 0, len, from)
       const bytes=dialog?buf.subarray(0,read).lastIndexOf(10)+1:read
+      if(dialog&&prime&&from>dialog.from){
+        // Drop through the first LF exactly as below. Even an empty tail
+        // needs the ownership of the first new line we will poll. If the
+        // whole window is a partial record, rewind to its actual beginning.
+        let first=from
+        if(bytes)first+=buf.indexOf(10)+1
+        else while(first>dialog.from){
+          const n=Math.min(65536,first-dialog.from),chunk=Buffer.allocUnsafe(n)
+          first-=n
+          if(readSync(fd,chunk,0,n,first)!==n)throw Error('short dialog read')
+          const lf=chunk.lastIndexOf(10)
+          if(lf>=0){first+=lf+1;break}
+        }
+        const input=serviceInputBefore(dialog,fd,first)
+        if(input)prime(input)
+        if(!bytes)complete?.(first)
+      }
       if(dialog&&(bytes||from===dialog.from))complete?.(from+bytes)
       text = buf.toString('utf8', 0, bytes)
     } finally {
@@ -1120,7 +1139,8 @@ export function readTailObjects(path: string, maxBytes: number, end?: number,dia
       const nl = text.indexOf('\n')
       text = nl >= 0 ? text.slice(nl + 1) : '' // первая строка обрезана окном — пропускаем
     }
-  } catch {
+  } catch(error) {
+    if(dialog&&prime)throw error
     return []
   }
   const parsed: unknown[] = []
@@ -1185,7 +1205,9 @@ export function backfillCurrentTurn(path: string, runtime: string, maxBytes = BA
   const helpers=scope?new HelperSummaries(path,readTailObjects):undefined
   const parse = nativeParser(runtime, undefined, undefined, undefined,scope,helpers)
   if (!parse) return []
-  const parsed = readTailObjects(path, maxBytes,end,dialog)
+  let parsed:unknown[]
+  try{parsed=readTailObjects(path,maxBytes,end,dialog,undefined,parse)}
+  catch{return []} // unreadable provenance: no technical replay
   let bi = -1
   if(scope){
     const fence=new CodexScope(scope.session,dialog)
@@ -1391,7 +1413,10 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
   const seed:RawEvent[]=[]
   if (parse && startAtEof) {
     // Restore native ownership even when active/ was already unlinked.
-    for (const obj of readTailObjects(path, summaryOnly?SUMMARY_TAIL_BYTES:INBOUND_SCAN_BYTES, offset,dialog,n=>{offset=n})){
+    let tail:unknown[]
+    try{tail=readTailObjects(path,summaryOnly?SUMMARY_TAIL_BYTES:INBOUND_SCAN_BYTES,offset,dialog,n=>{offset=n},parse)}
+    catch{return null} // retry discovery, never open an unclassified cursor
+    for (const obj of tail){
       const events=parse(obj)
       // A whole native task can finish while the supervisor is publishing
       // the first fileKey or while ps is pending. Only seed complete starts

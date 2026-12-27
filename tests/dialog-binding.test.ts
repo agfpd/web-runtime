@@ -118,6 +118,50 @@ test('dialog: partial observedTo at attach is retried once, genuine assessment s
   expect(backfillCurrentTurn(s.path,'codex',1e6,false,undefined,grant)).toEqual([])
 }))
 
+test('dialog: a pinned service input outside 4 MiB hides private tools, not the same-turn Web steer or the next task',()=>lab(s=>{
+  const grant=s.binding(),service=user(assessment),owner=user(assessment,client())
+  s.proof(owner)
+  const {generation,epoch,fileKey}=grant
+  const claim={offset:grant.observedTo,client:service.client_id}
+  const ledger={version:1,generation,epoch,fileKey,threadId,claims:[claim]}
+  const file=join(grant.directory,'service-'+epoch+'.json')
+  write(file,ledger)
+  // A replay of the exact service input is not a steer. The last line
+  // spans the whole default prime window, including the partial case.
+  s.append(event('task_started'),item(service),item(service),{padding:'я'.repeat(2*1024*1024)})
+  Object.assign(grant,s.binding())
+  grant.observedTo--
+  const reader=createRichReader(s.path,'codex',true,undefined,false,grant)!
+  expect(reader.trace.id).toBeTruthy()
+  expect(reader.position!()).toBeLessThan(grant.observedTo)
+  s.append(shell('private'))
+  Object.assign(grant,s.binding())
+  expect(reader.poll()).toEqual([])
+  const tail=()=>backfillCurrentTurn(s.path,'codex',4096,true,undefined,grant)
+  expect(tail()).toEqual([])
+  s.append(item(owner),shell('public'))
+  Object.assign(grant,s.binding())
+  const visible=reader.poll()
+  expect(reader.trace.id).toBeUndefined()
+  expect(visible.length).toBe(1)
+  expect(tail().map(e=>e.kind)).toEqual(['tool'])
+  expect(JSON.stringify(tail())).not.toContain('private')
+  expect(JSON.stringify(tail())).toContain('public')
+  // A new reader below the steer must not resurrect the earlier claim.
+  s.append({padding:'x'.repeat(4200)},shell('after-steer'))
+  Object.assign(grant,s.binding())
+  expect(JSON.stringify(tail())).toContain('after-steer')
+  s.append(event('task_complete'),event('task_started',{turn_id:uuid()}),shell('next'))
+  Object.assign(grant,s.binding())
+  expect(JSON.stringify(tail())).toContain('next')
+  for(const bad of [{fileKey:'1:0'},{generation:uuid()},{epoch:uuid()},{threadId:uuid()},
+                    {claims:[{...claim,client:owner.client_id}]},{claims:[{...claim,offset:-1}]}]){
+    write(file,{...ledger,...bad})
+    expect(tail()).toEqual([])
+    expect(createRichReader(s.path,'codex',true,undefined,false,grant)).toBeNull()
+  }
+}))
+
 test('dialog: after rollback a different embedded host is legacy, not the previous closed selection; exact older actions remain replayable',()=>lab(async s=>{
   const a=shell('managed')
   s.append(event('task_started'),a,event('task_complete'))
