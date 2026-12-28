@@ -200,8 +200,9 @@ try{
   assert(peak>=2&&peak<=10,'Unbounded canvas count: '+peak)
   const width=()=>p.locator('#docScroll').evaluate(el=>el.scrollWidth)
   const before=await width(),box=await p.locator(sheet(1)).boundingBox()
-  await p.mouse.dblclick(box.x+box.width-22,box.y+box.height/2)
+  await p.mouse.dblclick(box.x+box.width*.3,box.y+box.height*.58)
   assert(await width()>before*1.5,'Double-click the white margin to zoom')
+  assert(await p.evaluate(()=>window.getSelection().isCollapsed),'Zoom must not also select the paper')
   const wheel=deltaY=>p.locator('#docScroll').evaluate((el,deltaY)=>{
     return !el.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,ctrlKey:true,deltaY,clientX:201,clientY:300}))
   },deltaY)

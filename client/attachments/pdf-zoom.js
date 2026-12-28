@@ -60,7 +60,11 @@ function pdfZoom(scroll,root,signal,changed){
   });
   listen('dblclick',e=>{
     if(e.target.closest('.pdf-text span')||e.sourceCapabilities?.firesTouchEvents)return;
-    e.preventDefault();toggle(e.clientX,e.clientY);
+    e.preventDefault();
+    // The second mousedown can select the canvas or a nearby line even
+    // on bare paper. Keep native word selection for actual text above.
+    window.getSelection()?.removeAllRanges();
+    toggle(e.clientX,e.clientY);
   });
   listen('wheel',e=>{
     if(!e.ctrlKey||!e.cancelable)return;
