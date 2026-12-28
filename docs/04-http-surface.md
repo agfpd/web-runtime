@@ -14,7 +14,7 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/send` | POST | JSON `{ peer, message, topic? }` **or** multipart (`peer`, `message`, `topic?`, `files`×N) → deliver from the owner's web identity; slash commands intercepted (below) |
 | `/api/photo-part`, `/api/photo-check`, `/api/photo-cancel` | POST | Temporary photo bytes, readiness or discard; no message, history, inbox or peer delivery |
 | `/api/file/<msgId>/<idx>` | GET | download a RECORDED attachment; `?download=1` forces attachment disposition |
-| `/api/owner-file/<peer>/<msgId>/<idx>/<token>` | GET | single verified original, `?thumb=1` for a small PNG tile or `?preview=1` for a larger PNG |
+| `/api/owner-file/<peer>/<msgId>/<idx>/<token>` | GET | verified original, PNG tile (`?thumb=1`), larger preview (`?preview=1`) or one PDF page (`?page=N`) |
 | `/api/peer/<p>/commands` | GET | composer menu: `{ control:[{name,hint}], aliases:[{name,preview}], activity }` |
 | `/api/peer/<p>/command` | POST | `{ command }` → daemon control verb via Fleet API |
 | `/api/activity?peer=<p>` | GET | SSE: live turn events for one peer (replays the current turn on connect) |
@@ -217,6 +217,7 @@ node tests/runtime-limits.mjs "$pkg" "$pw" wk
 node tests/slow-snapshot.mjs "$pkg" "$pw" wk
 node tests/snapshot-recovery.mjs "$pkg" "$pw" wk
 node tests/phone-navigation.mjs "$pkg" "$pw" wk
+node tests/document-viewer.mjs "$pkg" "$pw" wk
 swift tests/push-navigation.swift "$pkg"  # macOS system WKWebView
 ```
 
@@ -339,6 +340,35 @@ Old direct browser tabs cannot distinguish a cleaned image from a chosen
 original: reject image batches with an editable receipt, not a silent conversion.
 Use a fresh tab, preserving unsent drafts first.
 
+### Document reader
+
+Tapping a granted TXT, MD, Markdown or PDF file opens a reader over the
+current chat. Close or one Back returns to the same chat. The history step
+is taken on tap, before any network read, including in a chat opened by a
+notification. The draft and reading position stay in the original page.
+Closing the reader, suspending access or revoking previews discards the
+reader contents. There is no document cache or file reference in history.
+
+Text is read from the original as UTF-8. Short reports use the chat's
+escaped Markdown with a source toggle. Longer or complex files display as
+plain text, up to the first MiB with a notice when truncated. Saving always
+uses the complete original. In an installed Apple app, Save offers the
+system share sheet (Save to Files); cancelling does not start a download.
+When file sharing is unavailable, a separate tap allows a browser download.
+PDF originals are fetched only on explicit request; tap Save again when
+ready. Reading does not trigger an original PDF download.
+
+PDF preview requires a matching gateway and a macOS host supporting the
+sandboxed system decoder. The exact query `?page=N` accepts 1–99999 in
+canonical decimal. Web verifies the same grant and SHA-256 as for the
+original, checks the PDF suffix and signature and passes bytes on stdin
+to a separate, time-limited CoreGraphics renderer. It returns just one PNG
+(up to 2048 px, 20 MiB), with the preview headers below plus
+`X-PDF-Pages` (total pages, at least N and at most 99999). The gateway
+must validate the count and PNG. No embedded PDF, active links or form
+controls. Encrypted files, missing host support and render errors leave
+Save available. Page requests share the album decoder and transfer limits.
+
 ### Album tiles and originals
 
 For messages with `files`, each index has a separate opaque, process-local
@@ -368,7 +398,8 @@ the viewer aborts that request and releases its temporary URL. Playback
 loads only the tapped video; seeking uses the local Blob.
 
 Within the single owner-file preview queue, a tile in the visible portion
-of the log takes priority over a document or a tile outside it. A temporary
+of the log takes priority over an unknown file or a tile outside it.
+Recognized documents are not probed for thumbnails. A temporary
 network failure, 408, 429 or 5xx on a negotiated thumbnail allows one
 retry after 1.2 seconds, then at most one on connectivity or access
 recovery under the same grant. Invalid content, denial and revocation do

@@ -833,6 +833,8 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   }
 }
 .bound-file {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
+.bound-file.document {display:flex;align-items:center;gap:7px;padding-inline:12px;text-align:start;background:var(--bg);color:var(--tint)}
+.bound-file.document svg {width:19px;height:19px;flex:none}
 .movieSlot {overflow:hidden}
 .movieSlot video,.movieExpand,.videoPlay {position:absolute;inset:0;width:100%;height:100%;border:0;padding:0}
 .movieSlot video {object-fit:contain;background:#101218}
@@ -1090,15 +1092,31 @@ body>header.bar,#settings,#peers .peer {padding-inline:var(--rail)}
 #settings footer {margin:16px}
 #settings section>#lab-logout {margin-top:16px}
 #runtimeRows>div {overflow-wrap:anywhere}
-dialog:not(#settings,#movieViewer,#viewer,#draftPhoto,#edgeGuide) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
-#movieViewer,#draftPhoto,#viewer {
+dialog:not(#settings,#movieViewer,#viewer,#draftPhoto,#docViewer,#edgeGuide) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
+#movieViewer,#draftPhoto,#viewer,#docViewer {
   background:#101012;color:white;width:100%;height:var(--visible);max-height:none;max-width:none;
   border:0;border-radius:0;overflow:hidden;
   padding:max(4px,env(safe-area-inset-top)) env(safe-area-inset-right) max(8px,env(safe-area-inset-bottom)) env(safe-area-inset-left)
 }
-:is(#movieViewer,#draftPhoto,#viewer)[open] {display:flex;flex-direction:column}
-:is(#movieViewer,#draftPhoto,#viewer) .tools {flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 8px 0}
-:is(#movieViewer,#draftPhoto,#viewer) .tools button {color:white;background:#34343a;font-weight:600;min-height:44px;margin:0}
+:is(#movieViewer,#draftPhoto,#viewer,#docViewer)[open] {display:flex;flex-direction:column}
+:is(#movieViewer,#draftPhoto,#viewer,#docViewer) .tools {flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 8px 0}
+:is(#movieViewer,#draftPhoto,#viewer,#docViewer) .tools button {color:white;background:#34343a;font-weight:600;min-height:44px;margin:0}
+#docViewer {background:var(--bg2);color:var(--label)}
+#docViewer .tools {padding-block:4px;width:min(100%,960px);margin-inline:auto}
+#docViewer .tools button {flex:none;white-space:nowrap;background:none;color:var(--tint);padding-inline:6px}
+#docViewer button:disabled {color:var(--secondary-label);cursor:default}
+#docName {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+#docStatus {text-align:center;padding:6px 12px}
+#docStatus:empty,#docViewer [hidden] {display:none}
+#docViewer #docControls {justify-content:center;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+#docPage {text-align:center;min-width:5em}
+#docPrev,#docNext {font-size:24px;line-height:1}
+#docScroll {flex:1;min-height:0;overflow:auto;overscroll-behavior-y:contain;background:var(--bg)}
+#docContent {width:min(100%,76ch);margin:auto;font-size:17px;line-height:1.55;padding:18px;user-select:text;-webkit-user-select:text}
+#docContent.source {white-space:pre-wrap}
+#docContent.pdf {padding:0;width:min(100%,960px)}
+#docContent.pdf.zoom {width:max(220%,960px)}
+#docContent.pdf img {display:block;width:100%;height:auto;background:white}
 #movieViewer .tools {order:1}
 html.ios:not(.keyboard):not(.short) body:has(#composerWrap.returned-chat) #movieViewer {
   padding-bottom:max(8px,calc(max(58px,var(--safe-b)) - var(--covered-b,0px)))
@@ -1789,6 +1807,23 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   <img id="viewerPhoto" alt="Your photo">
   <div class="tools"><button type="button" id="closePhoto">Закрыть</button><a id="savePhoto" download hidden></a><button type="button" id="downloadPhoto" hidden>Скачать оригинал</button></div>
 </dialog>
+<dialog id="docViewer" aria-labelledby="docName">
+  <div class="tools">
+    <button id="docClose" autofocus>Закрыть</button>
+    <strong id="docName"></strong>
+    <button id="docSave">Сохранить</button>
+  </div>
+  <div id="docStatus" role="status"></div>
+  <div id="docScroll" tabindex="0"><article id="docContent"></article></div>
+  <div id="docControls" class="tools" hidden>
+    <button id="docRetry" hidden>Повторить</button>
+    <button id="docPrev" aria-label="Предыдущая страница">‹</button>
+    <span id="docPage" aria-live="polite"></span>
+    <button id="docNext" aria-label="Следующая страница">›</button>
+    <button id="docZoom">Увеличить</button>
+    <button id="docSource">Исходник</button>
+  </div>
+</dialog>
 <script>
 'use strict';
 const state = {
@@ -1977,7 +2012,7 @@ function renderMarkdown(src){
   return mdBlocks(String(src??'').replace(/\0/g,'\ufffd').replace(/\r\n?/g,'\n').split('\n'));
 }
 // END MARKDOWN RENDERER
-$('log').addEventListener('click',async event=>{
+for(const surface of [$('log'),$('docContent')])surface.addEventListener('click',async event=>{
   const button=event.target.closest('.md-code .md-copy');
   if(!button||!event.isTrusted||gateLocked()||button.dataset.copying)return;
   const code=button.closest('.md-code').querySelector('pre code'),label=button.querySelector('span');
@@ -6785,7 +6820,7 @@ function saveBlob(blob,name){
   setTimeout(()=>{if(downloads.delete(url))URL.revokeObjectURL(url)},1000);
 }
 function stopDownload(){
-  forgetMovie();forgetPrepared();
+  forgetDocument();forgetMovie();forgetPrepared();
   for(const url of downloads)URL.revokeObjectURL(url);
   downloads.clear();
   downloadJob?.abort();
@@ -6802,6 +6837,9 @@ function mediaHint(f){
   const ext=extOf(f.name);
   return VIDEO_EXT.has(ext)||!!window.IntersectionObserver&&['jpg','jpeg','png'].includes(ext);
 }
+function readableDocument(name){
+  return ['txt','md','markdown','pdf'].includes(extOf(name));
+}
 // Stable markup, independent of the transient preview cache. Let the
 // observer fill a slot in place so turn updates never restart playback.
 function boundFiles(m,files,images){
@@ -6813,13 +6851,14 @@ function boundFiles(m,files,images){
       if(video)return '';
     }
     // Legacy standalone attachments keep their original controls.
-    if(full&&m.attachments?.[i])return renderAttachment(m,i,images,false,media);
+    if(full&&m.attachments?.[i]&&!(f&&readableDocument(f.name)))return renderAttachment(m,i,images,false,media);
     return f?fileCard(f.name,(media?' hidden':'')+' data-mid="'+m.id+'" data-index="'+i+'"'):'';
   }
   if(full&&m.attachments?.length)return m.attachments.map((_,i)=>render(files.find(f=>f.index===i),i)).join('');
   return files.map(f=>render(f,f.index)).join('');
 }
 function fileCard(name,attrs){
+  if(readableDocument(name))return '<button class="bound-file document"'+attrs+' aria-label="Открыть '+esc(name)+'">'+ICON_FILE+'<span>'+esc(name)+'</span></button>';
   return '<button class="bound-file"'+attrs+'>Download · '+esc(name)+'</button>';
 }
 function originalPath(peer,mid,f){
@@ -6827,6 +6866,22 @@ function originalPath(peer,mid,f){
 }
 function fileHeaders(peer){
   return full?ownerHeaders(peer):{'X-Session-Family':receiptScope,'X-Owner':'1'};
+}
+function cleanFilename(name){
+  return name.replace(/[\p{Cc}\p{Cf}\/\\":]/gu,'_').replace(/^\.+/,'').trim()||'attachment';
+}
+async function readOriginal(peer,mid,f,signal){
+  const r=await fetch(originalPath(peer,mid,f),{
+    headers:fileHeaders(peer),redirect:'error',cache:'no-store',signal
+  });
+  if(!r.ok)throw Object.assign(Error(),{status:r.status});
+  const length=Number(r.headers.get('Content-Length'));
+  if(r.status!==200||r.headers.get('Content-Type')!=='application/octet-stream'||
+     !/^attachment;/.test(r.headers.get('Content-Disposition'))||
+     !Number.isSafeInteger(length)||length<1||length>52428800)throw Error();
+  const blob=await r.blob();
+  if(blob.size!==length||signal.aborted)throw Error();
+  return blob;
 }
 async function downloadOriginal(e,button,mid,index){
   const peer=state.selected,epoch=generation,family=receiptScope;
@@ -6854,30 +6909,15 @@ async function downloadOriginal(e,button,mid,index){
   forgetPrepared();
   const ctl=downloadJob=new AbortController();
   const timer=setTimeout(()=>ctl.abort(),210000);
-  let failure='Download interrupted · no file saved';
   const label=button.textContent;
   if(play)openMovie(button,mid,f,ctl);
   else {button.disabled=true;button.textContent='Downloading…'}
   const valid=()=>button.isConnected&&downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked()&&
     (!play||movie?.ctl===ctl&&$('movieViewer').open);
   try{
-    let blob=saveMovie&&movie.blob;
-    if(!blob){
-      const r=await fetch(originalPath(peer,mid,f),{
-        headers:fileHeaders(peer),redirect:'error',cache:'no-store',signal:ctl.signal
-      });
-      if(r.status===408||r.status===504)failure='Download timed out · no file saved';
-      else if(r.status===429)failure='Download busy · try again later';
-      else if(!r.ok)failure='File unavailable · HTTP '+r.status+' · no file saved';
-      const length=Number(r.headers.get('Content-Length'));
-      if(r.status!==200||r.headers.get('Content-Type')!=='application/octet-stream'||
-         !/^attachment;/.test(r.headers.get('Content-Disposition'))||
-         !Number.isSafeInteger(length)||length<1||length>52428800)throw Error();
-      blob=await r.blob();
-      if(!valid())return;
-      if(blob.size!==length||ctl.signal.aborted)throw Error();
-    }
-    const name=f.name.replace(/[\p{Cc}\p{Cf}\/\\":]/gu,'_').replace(/^\.+/,'').trim()||'attachment';
+    const blob=saveMovie?movie.blob:await readOriginal(peer,mid,f,ctl.signal);
+    if(!valid())return;
+    const name=cleanFilename(f.name);
     const safe=/\.(txt|png|jpe?g|webp|gif|mp3|mp4|mov|m4v|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
     const type=video&&await movieType(blob,ext);
     if(!valid()||ctl.signal.aborted)return;
@@ -6894,8 +6934,12 @@ async function downloadOriginal(e,button,mid,index){
     }
     delete button.dataset.direct;
     saveBlob(blob,safe);
-  }catch{
+  }catch(err){
     if(valid()){
+      const status=err?.status;
+      const failure=status===408||status===504?'Download timed out · no file saved':
+        status===429?'Download busy · try again later':
+        status?'File unavailable · HTTP '+status+' · no file saved':'Download interrupted · no file saved';
       if(play)movieNotice('Не удалось загрузить видео. Закройте и попробуйте ещё раз.');
       else showSendError(ctl.signal.aborted?'Download timed out after 210 s · no file saved':failure);
     }
@@ -6907,8 +6951,186 @@ async function downloadOriginal(e,button,mid,index){
 }
 $('log').addEventListener('click',e=>{
   const button=e.target.closest('.bound-file,.videoPlay');
-  if(button&&feature('files'))downloadOriginal(e,button,Number(button.closest('.msg').dataset.row),Number(button.dataset.index));
+  if(!button||!e.isTrusted||button.disabled||!feature('files'))return;
+  const mid=Number(button.closest('.msg').dataset.row),index=Number(button.dataset.index);
+  if(button.classList.contains('document'))openDocument(mid,currentFile(state.selected,mid,index));
+  else downloadOriginal(e,button,mid,index);
 });
+
+// A document is a screen in this chat, never a navigation to the original.
+// Take the history step in the tap itself, not after a network round trip.
+let reader=null;
+const docViewer=$('docViewer'),docContent=$('docContent'),docStatus=$('docStatus');
+function currentDocument(d){
+  return d&&reader===d&&docViewer.open&&selected(d.peer,d.epoch)&&d.family===receiptScope&&
+    !gateLocked()&&(!window.gateVerifiedFamily||window.gateVerifiedFamily===d.family)&&
+    currentFile(d.peer,d.mid,d.f.index)?.token===d.f.token;
+}
+function forgetDocument(){
+  const d=reader;
+  if(!d)return;
+  reader=null;
+  d.job?.abort();
+  if(docViewer.open)docViewer.close();
+  docContent.replaceChildren();
+  if(d.url)URL.revokeObjectURL(d.url);
+  d.blob=d.text=null;
+  $('docName').textContent=docStatus.textContent=$('docPage').textContent='';
+  if(selected(d.peer,d.epoch))notePosition();
+  if(!gateLocked())queueIncoming();
+}
+$('docClose').onclick=()=>docViewer.close();
+docViewer.onclose=()=>{if(!docViewer.open)forgetDocument()};
+function openDocument(mid,f){
+  const peer=state.selected;
+  if(!f||!readableDocument(f.name)||goingBack||downloadJob||document.hidden||!incomingAllowed()||
+     !selected(peer,generation)||docViewer.open)return;
+  forgetDocument();
+  forgetPrepared();
+  const d=reader={peer,mid,f,epoch:generation,family:receiptScope,pdf:extOf(f.name)==='pdf'};
+  $('docName').textContent=cleanFilename(f.name);
+  $('docControls').hidden=true;
+  $('docSave').textContent='Сохранить';
+  docContent.className='';
+  endMobileEditing();
+  notePosition(); // hold the chat even if new messages arrive at the tail
+  present(docViewer);
+  loadDocument(d,d.pdf?1:0);
+}
+function documentControls(d){
+  $('docRetry').hidden=d.retry==null;
+  $('docPrev').hidden=$('docNext').hidden=$('docPage').hidden=!d.page||d.pages===1;
+  $('docPrev').disabled=d.page===1;
+  $('docNext').disabled=d.page===d.pages;
+  $('docPage').textContent=d.page?d.page+' / '+d.pages:'';
+  $('docZoom').hidden=!d.page;
+  $('docZoom').textContent=docContent.classList.contains('zoom')?'Целиком':'Увеличить';
+  $('docSource').hidden=!d.markdown;
+  $('docSource').textContent=d.raw?'Разметка':'Исходник';
+  $('docControls').hidden=d.retry==null&&!d.page&&!d.markdown;
+}
+function drawText(d){
+  if(d.markdown&&!d.raw){
+    docContent.className='md';
+    docContent.innerHTML=renderMarkdown(d.text);
+  }else{
+    docContent.className='source';
+    docContent.textContent=d.text;
+  }
+  $('docScroll').scrollTo(0,0);
+}
+async function loadDocument(d,page,saving=false){
+  if(!currentDocument(d)||d.job||document.hidden)return;
+  const ctl=d.job=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),page?30000:210000);
+  docStatus.textContent=saving?'Загружаю оригинал…':'Загрузка';
+  $('docSave').disabled=$('docControls').inert=true;
+  try{
+    if(page){
+      // Never request or embed a PDF for display. Decode only a bounded PNG
+      // returned under the same grant. Keep the last good page on error.
+      const draw=()=>readPreview(d.peer,d.mid,d.f,false,ctl.signal,page);
+      let result=await draw();
+      // Another tab or the last thumbnail can still hold the shared decoder.
+      if(result===429){
+        await new Promise(done=>setTimeout(done,1200));
+        if(!currentDocument(d)||ctl.signal.aborted||!incomingAllowed())throw Error();
+        result=await draw();
+      }
+      if(!currentDocument(d))return;
+      if(!result.blob||d.pages&&d.pages!==result.pages)throw Error();
+      const img=new Image(),url=URL.createObjectURL(result.blob);
+      img.alt='Страница '+page;
+      img.src=url;
+      try{
+        await img.decode();
+        if(!currentDocument(d))return;
+        if(ctl.signal.aborted)throw Error();
+        docContent.classList.add('pdf');
+        docContent.replaceChildren(img);
+        if(d.url)URL.revokeObjectURL(d.url);
+        d.url=url;
+        d.page=page;d.pages=result.pages;
+        $('docScroll').scrollTo(0,0);
+      }finally{if(d.url!==url)URL.revokeObjectURL(url)}
+    }else{
+      const blob=await readOriginal(d.peer,d.mid,d.f,ctl.signal);
+      if(!currentDocument(d))return;
+      d.blob=blob;
+      if(saving){
+        docStatus.textContent='Файл готов. Нажмите «Сохранить» ещё раз.';
+        return;
+      }
+      // Bound both DOM expansion and synchronous parsing on small devices.
+      // Keep all original bytes for Save, including unrenderable content.
+      const limit=1024*1024;
+      const bytes=await blob.slice(0,limit).arrayBuffer();
+      if(!currentDocument(d))return;
+      const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes,{stream:blob.size>limit});
+      if(text.includes('\0'))throw Error();
+      d.text=text;
+      const lines=text.length<=65536&&text.split(/\r\n?|\n/);
+      d.markdown=lines&&lines.length<=2048&&lines.every(line=>line.length<=4096);
+      drawText(d);
+      if(blob.size>limit){
+        docStatus.textContent='Показано начало файла. Сохранить можно целиком.';
+        return;
+      }
+    }
+    d.retry=null;
+    docStatus.textContent='';
+  }catch{
+    if(!currentDocument(d))return;
+    if(!saving)d.retry=page;
+    docStatus.textContent=saving?'Не удалось загрузить оригинал.':'Не удалось открыть. Можно повторить или сохранить оригинал.';
+  }finally{
+    clearTimeout(timer);
+    if(reader===d){
+      d.job=null;
+      if(!currentDocument(d))forgetDocument();
+      else{
+        $('docSave').disabled=$('docControls').inert=false;
+        documentControls(d);
+      }
+    }
+  }
+}
+$('docPrev').onclick=()=>loadDocument(reader,reader.page-1);
+$('docNext').onclick=()=>loadDocument(reader,reader.page+1);
+$('docRetry').onclick=()=>loadDocument(reader,reader.retry);
+$('docZoom').onclick=()=>{
+  docContent.classList.toggle('zoom');
+  documentControls(reader);
+};
+$('docSource').onclick=()=>{
+  reader.raw=!reader.raw;
+  drawText(reader);
+  documentControls(reader);
+};
+$('docSave').onclick=async e=>{
+  const d=reader;
+  if(!e.isTrusted||!currentDocument(d)||d.job||document.hidden)return;
+  // PDF originals are opt-in. Do not use an expired activation to save
+  // after fetching, nor silently turn a cancelled share into a download.
+  if(!d.blob)return loadDocument(d,0,true);
+  const name=cleanFilename(d.f.name);
+  if(!d.direct&&installedApp()&&document.documentElement.classList.contains('ios')){
+    const file=new File([d.blob],name,{type:d.pdf?'application/pdf':'text/plain'});
+    try{
+      if(!navigator.canShare?.({files:[file]}))throw Error();
+      docStatus.textContent='';
+      await navigator.share({files:[file]});
+    }catch(err){
+      if(err.name!=='AbortError'&&currentDocument(d)){
+        d.direct=true;
+        $('docSave').textContent='Скачать';
+        docStatus.textContent='Не удалось поделиться. Скачивание может открыть файл вне чата.';
+      }
+    }
+    return;
+  }
+  saveBlob(d.blob,name);
+};
 function makePicker(){
   $('fileInput')?.remove();
   const picker=document.createElement('input'),peer=state.selected,epoch=generation;
@@ -7009,7 +7231,7 @@ function resetIncoming(forget=false){
     if(!retain||!v.blob)incomingCache.delete(key);
   }
 }
-window.addEventListener('gate-forget-previews',()=>resetIncoming(true));
+window.addEventListener('gate-forget-previews',()=>{forgetDocument();resetIncoming(true)});
 function resumeIncoming(){
   if(gateLocked()||pausedTab())return;
   for(const row of incomingRoot.querySelectorAll('.incoming-files')){
@@ -7109,6 +7331,7 @@ function incomingAllowed(){
 function pumpIncoming(){
   const peer=state.selected,epoch=generation,family=receiptScope;
   if(!peer||!selected(peer,epoch)||!feature('files')||!incomingAllowed()||incomingJob||viewerJob||!incomingRoot.isConnected)return;
+  if(reader)return;
   if(downloadJob){queueIncoming(400);return}
   // The observer watches whole rows. A long caption can be on screen
   // while its album is behind the header; probe the actual tile first.
@@ -7124,6 +7347,7 @@ function pumpIncoming(){
     const files=grantedFiles(m);
     paintIncoming(row,files);
     for(const f of files){
+      if(readableDocument(f.name))continue;
       const record=tileRecord(peer,mid,f);
       if(record){
         if(record.retryAt){
@@ -7144,13 +7368,15 @@ function pumpIncoming(){
 }
 // Both image sizes are re-encoded PNGs under the same grant. A failed
 // thumbnail never authorizes a larger preview or an original.
-async function readPreview(peer,mid,f,thumb,signal){
-  const r=await fetch(originalPath(peer,mid,f)+(thumb?'?thumb=1':'?preview=1'),{
+async function readPreview(peer,mid,f,thumb,signal,page=0){
+  const r=await fetch(originalPath(peer,mid,f)+(page?'?page='+page:thumb?'?thumb=1':'?preview=1'),{
     headers:fileHeaders(peer),signal,cache:'no-store',redirect:'error'
   }).catch(()=>null);
   if(!r)return 0;
   if(r.status!==200)return r.status;
   const size=Number(r.headers.get('Content-Length'));
+  const pages=r.headers.get('X-PDF-Pages');
+  if(page&&(!/^[1-9]\d{0,4}$/.test(pages)||Number(pages)<page))throw Error();
   if(r.headers.get('X-Photo-Preview')!=='png'||r.headers.get('Content-Type')!=='application/octet-stream'||
      !/^attachment;/.test(r.headers.get('Content-Disposition'))||!Number.isSafeInteger(size)||size<33||size>20*1024*1024)throw Error();
   const bytes=await r.arrayBuffer().catch(()=>null);
@@ -7160,7 +7386,7 @@ async function readPreview(peer,mid,f,thumb,signal){
   const header=new DataView(b.buffer);
   const w=header.getUint32(16),h=header.getUint32(20),edge=thumb?640:2048;
   if(!w||!h||w>edge||h>edge)throw Error();
-  return {blob:new Blob([b],{type:'image/png'}),size:{w,h},bytes:Math.max(size,4*w*h)};
+  return {blob:new Blob([b],{type:'image/png'}),size:{w,h},bytes:Math.max(size,4*w*h),pages:Number(pages)};
 }
 function thumbUnavailable(row){
   const meta=row?.querySelector('.mmeta');
@@ -8370,6 +8596,9 @@ function restoreScreen(next){
   if(!gateLocked()&&screen.dialog===$('settings')&&!screen.dialog.open)screen.dialog.showModal();
 }
 function renderRoute(screen){
+  // Forward or a legacy warm fragment can land on a discarded reader.
+  // Never refetch, or strand a push behind an invisible modal.
+  if(screen.dialog===docViewer&&!docViewer.open)return previousScreen();
   const peer=screen.peer&&allowed(screen.peer)&&(!localOnly()||cachedPeer(screen.peer))?screen.peer:null;
   if(peer!==state.selected){
     if(peer)selectPeer(peer,true);
@@ -8881,7 +9110,7 @@ function readPosition(){
 function notePosition(){
   if(!chatLog.clientHeight || !state.selected)return;
   lastTop=chatLog.scrollTop;
-  followTail=!iapPin && !disclosure?.pin && chatLog.scrollHeight-chatLog.clientHeight-lastTop<=2;
+  followTail=!reader&&!iapPin && !disclosure?.pin && chatLog.scrollHeight-chatLog.clientHeight-lastTop<=2;
   $('latest').hidden=followTail;
   readingAnchor=followTail?null:readPosition();
 }
@@ -9940,6 +10169,13 @@ function takeReplyFragment(event){
     const added=event?.isTrusted&&event.newURL===location.href&&event.oldURL===location.href.split('#')[0]&&history.state==null&&
       (current.entryKey?prior?.sameDocument&&prior.key===current.entryKey:history.length===current.depth+1);
     history.replaceState(history.state,'',location.pathname+location.search);
+    // Without the Navigation API a warm push can add a duplicate over
+    // the open reader. Pop just that verified entry, not the reader.
+    if(added&&current.dialog===docViewer&&docViewer.open&&!navigationLocked()&&!goingBack){
+      goingBack=true;
+      history.back();
+      return;
+    }
     if(added&&!level&&!needsReplyFrame()){
       markScreen(false,true); // claim this slot, do not push a second one on resolve
     }else if(added&&(!level||level===1&&current.peer&&!current.dialog)){

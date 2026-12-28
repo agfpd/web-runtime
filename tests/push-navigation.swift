@@ -61,6 +61,7 @@ func trial(_ mode: String) -> Bool {
       window.EventSource=class extends EventTarget{close(){}}
       window.gateReady=window.gateContinuity=true
       const sessionFamily=window.gateVerifiedFamily='a'.repeat(32)
+      const report={index:0,name:'report.txt',token:'c'.repeat(64)}
       let resolves=0, backs=0
       const back=history.back
       history.back=function(){backs++;return back.call(this)}
@@ -73,12 +74,21 @@ func trial(_ mode: String) -> Bool {
           say(second?'resolve:B':'resolve:A')
           return Response.json({peer:second?'gamma':'beta',id:second?112:12})
         }
+        if(mode==='document'&&route==='/api/owner-file/beta/12/0/'+report.token){
+          const headers=new Headers(init.headers)
+          check(headers.get('X-Owner')==='1'&&headers.get('X-Session-Family')===sessionFamily,'wrong file scope')
+          const bytes=new TextEncoder().encode('# Report\\n\\n**Проверка**')
+          return new Response(bytes,{headers:{'Content-Type':'application/octet-stream',
+            'Content-Disposition':'attachment; filename="attachment.bin"','Content-Length':String(bytes.length)}})
+        }
         const peer=new URL(path,location.href).searchParams.get('peer')
         const messages=Array.from({length:peer?42:0},(_,i)=>({
           peer,dir:'in',id:(peer==='gamma'?101:1)+i,ts:new Date((i+1)*60000).toISOString(),text:'Message '+i
         }))
+        if(mode==='document'&&peer==='beta')messages[11].files=[report]
         const rows={
-          '/api/meta':{owner:'demo',sessionFamily,accessProfile:'gate-v1',gatePush:true},
+          '/api/meta':{owner:'demo',sessionFamily,accessProfile:'gate-v1',gatePush:true,
+            ownerFeatures:mode==='document'?{files:1}:undefined},
           '/api/fleet/snapshot':{peers:['beta','gamma',
             ...Array.from({length:30},(_,i)=>'bot'+i)].map(personality=>({personality,intelligence:'artificial',runtimes:[]}))},
           '/api/messages':{messages,sessionStarts:[],hasOlder:false},
@@ -139,6 +149,18 @@ func trial(_ mode: String) -> Bool {
           await waitFor(()=>level===1&&!$('settings').open)
           check(state.selected===peer,'dialog lost chat')
         }
+        if(mode==='document'){
+          const top=chatLog.scrollTop
+          check(top>0&&chatLog.querySelector('.push-target .bound-file'),'missing scrolled attachment')
+          say('DOCUMENT')
+          await waitFor(()=>level===2&&$('docViewer').open&&
+            document.querySelector('#docContent.md strong')?.textContent==='Проверка')
+          check($('docClose').getClientRects().length&&history.length===4,'wrong reader screen')
+          say('BACK')
+          await waitFor(()=>level===1&&!$('docViewer').open&&!goingBack)
+          check(history.state.consolePage===owner&&history.state.level===1&&state.selected===peer,'reader lost chat')
+          check($('input').value==='unsent'&&Math.abs(chatLog.scrollTop-top)<2,'reader lost draft or position')
+        }
         if(mode==='lock'){
           document.body.inert=true
           dispatchEvent(new Event('gate-suspend'))
@@ -192,6 +214,7 @@ func trial(_ mode: String) -> Bool {
         if event == "FORWARD", view.goForward() == nil { break }
         // Only intentional manual actions, never the notification itself.
         if event == "DIALOG" { view.evaluateJavaScript("present($('settings'))") }
+        if event == "DOCUMENT" { view.evaluateJavaScript("openDocument(12,currentFile('beta',12,0))") }
         if event.hasPrefix("OPEN ") {
             let peer = event.dropFirst(5)
             view.evaluateJavaScript("document.querySelector('.peer[data-peer=\(peer)]').click()")
@@ -207,7 +230,7 @@ func trial(_ mode: String) -> Bool {
 }
 
 var success = true
-let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","lock","button","forward"]
+let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward"]
 for mode in trials {
     if !trial(mode) { success = false }
 }

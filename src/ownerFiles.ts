@@ -8,6 +8,7 @@ import { inboxDir, sanitizeFilename } from './uploads.ts'
 import type { ConsoleMessage } from './server.ts'
 import { rasterHeader, rasterPreview } from './rasterPreview.ts'
 import { movieDecoder, movieFormat, moviePreview } from './moviePreview.ts'
+import { pdfPreview } from './pdfPreview.ts'
 
 const sha = /^[a-f0-9]{64}$/
 const max = 50 * 1024 * 1024
@@ -54,15 +55,16 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
   }
   async function download(req:Request,url:URL) {
     const match=/^\/api\/owner-file\/([a-z][a-z0-9-]{0,31})\/([1-9]\d{0,15})\/(0|[1-9]\d?)\/([a-f0-9]{64})$/.exec(url.pathname)
-    // Exact opt-in only. Both sizes share one decoder slot and all grant checks.
+    // Exact opt-in only. All previews share one decoder slot and all grant checks.
     const thumb=url.search==='?thumb=1'
-    const preview=thumb||url.search==='?preview=1'
+    const page=/^\?page=[1-9]\d{0,4}$/.test(url.search)?Number(url.search.slice(6)):0
+    const preview=!!page||thumb||url.search==='?preview=1'
     if (!match || req.method!=='GET' || (url.search&&!preview) || req.headers.has('range') ||
         match[1]!==req.headers.get('x-iapeer-peer') || !Number.isSafeInteger(Number(match[2]))) return miss()
     const m=lookup(Number(match[2]))
     if (!m || m.peer!==match[1] || m.id!==Number(match[2])) return miss()
     const file=resolve(m,Number(match[3]))
-    if (!file || file.handle.token!==match[4]) return miss()
+    if (!file || file.handle.token!==match[4] || (page&&!/\.pdf$/i.test(file.handle.name))) return miss()
     if (active>=2 || (preview&&previewing)) return new Response(null,{status:429,headers:{'cache-control':'no-store'}})
     if(preview)previewing=true
     active++
@@ -74,7 +76,7 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
         if(!stat.isFile() || stat.nlink!==1 || stat.size>max || stat.size<=0)return miss()
         // Only return the immutable verified snapshot, never reopen by path.
         let movie:{format:'mov'|'matroska',bin:string}|undefined
-        if(preview){
+        if(preview&&!page){
           const prefix=Buffer.alloc(12)
           if((await fh.read(prefix,0,12,0)).bytesRead!==12)return miss()
           const format=movieFormat(file.handle.name,prefix)
@@ -96,13 +98,15 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
         if(createHash('sha256').update(bytes).digest('hex')!==file.hash || lookup(m.id)!==m)return miss()
         if(preview){
           const count=m.attachments!.length
-          const image=movie
+          const pdf=page?await pdfPreview(Buffer.from(bytes.buffer),req.signal,page):undefined
+          const image=page?pdf?.image:movie
             ?await moviePreview(movie.bin,movie.format,Buffer.from(bytes.buffer),req.signal,count,thumb)
             :await rasterPreview(Buffer.from(bytes.buffer),req.signal,count,thumb)
           if(!image||req.signal.aborted||lookup(m.id)!==m)return miss()
           return new Response(new Uint8Array(image),{headers:{
             'content-length':String(image.length),'content-type':'application/octet-stream','cache-control':'private, no-store',
             'content-disposition':'attachment; filename="preview.png"','x-photo-preview':'png',
+            ...(pdf?{'x-pdf-pages':String(pdf.pages)}:{}),
             'content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff',
           }})
         }

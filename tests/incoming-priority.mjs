@@ -78,11 +78,11 @@ try{
     await p.waitForSelector('.msg.incoming-files')
   }
   const decoded=mid=>p.waitForFunction(id=>document.querySelector('.msg[data-row="'+id+'"] img.photo')?.naturalWidth===128,mid)
-  await open([row(5,['first.pdf','visible.png'])])
+  await open([row(5,['first.bin','visible.png','report.pdf','report.txt'])])
   await decoded(5)
   await p.waitForFunction(()=>incomingCache.size===2&&!incomingJob)
-  assert.deepEqual(log,['5:1','5:0'],'Photo before PDF in one row')
-  await open([row(1,['above.jpg'],'Long caption. '.repeat(120)),row(2,['first.pdf','visible.png'])])
+  assert.deepEqual(log,['5:1','5:0'],'Photo before unknown file, no speculative document reads')
+  await open([row(1,['above.jpg'],'Long caption. '.repeat(120)),row(2,['first.bin','visible.png'])])
   const inView=await p.evaluate(()=>{
     const bottom=id=>document.querySelector('[data-row="'+id+'"] .open-photo').getBoundingClientRect().bottom
     const top=document.querySelector('#chatHeader').getBoundingClientRect().bottom
@@ -92,7 +92,7 @@ try{
   await p.waitForFunction(()=>incomingCache.size>0)
   assert.equal(log[0],'2:1')
   await decoded(2)
-  assert.deepEqual(log.slice(0,2),['2:1','2:1'],'Visible photo and its single retry before PDF or hidden tile')
+  assert.deepEqual(log.slice(0,2),['2:1','2:1'],'Visible photo and its single retry before unknown file or hidden tile')
   await p.waitForFunction(()=>incomingCache.size===3&&!incomingJob)
   assert.deepEqual(log.slice(2).sort(),['1:0','2:0'])
   assert.equal(peak,1)
