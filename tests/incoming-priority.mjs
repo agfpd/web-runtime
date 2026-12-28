@@ -18,8 +18,9 @@ const browser=await (engine==='wk'?webkit:chromium).launch(engine==='wk'?{}:{cha
 try{
   const p=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:375,height:812},serviceWorkers:'block'})
   p.setDefaultTimeout(6000)
-  const errors=[],log=[]
+  const errors=[],log=[],sizes=[]
   let messages,active=0,peak=0
+  let blockedSize,releaseSize
   p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
   await p.addInitScript(family=>{
     window.gateReady=true
@@ -50,6 +51,24 @@ try{
       const [,,,peer,mid,index,token]=path.split('/'),h=req.headers()
       if(peer!=='echo'||messages.find(m=>m.id===+mid)?.files[index]?.token!==token||
         h['x-session-family']!==family||h['x-owner']!=='1')errors.push('invalid grant')
+      if(url.search==='?size=1'){
+        const key=mid+':'+index
+        sizes.push(key)
+        if(!['2:0','5:0','5:2','5:3'].includes(key)&&+mid<7)errors.push('size for media: '+key)
+        const headers={'Content-Length':'0','X-File-Size':'1024'}
+        if(mid==='7'){
+          if(index==='0')return route.fulfill({status:404})
+          if(index==='1'&&sizes.filter(k=>k===key).length===1)return route.fulfill({status:429})
+          headers['X-File-Size']=['','52428800','01','52428801','0','1, 2','1'][index]
+        }
+        if(mid==='9'||mid==='10')await blockedSize
+        return route.fulfill({body:'',headers})
+      }
+      if(mid==='10'&&!url.search){
+        const body=Buffer.from('# Report')
+        return route.fulfill({body,headers:{'Content-Type':'application/octet-stream',
+          'Content-Length':String(body.length),'Content-Disposition':'attachment; filename="fixture"'}})
+      }
       if(url.search!=='?thumb=1')errors.push('unexpected size '+url.search)
       const key=mid+':'+index,n=log.filter(k=>k===key).length+1
       log.push(key)
@@ -72,7 +91,7 @@ try{
   })
   const open=async list=>{
     messages=list
-    log.length=0
+    log.length=sizes.length=0
     await p.goto('https://chat.invalid/')
     await p.tap('.peer[data-peer=echo]')
     await p.waitForSelector('.msg.incoming-files')
@@ -82,6 +101,46 @@ try{
   await decoded(5)
   await p.waitForFunction(()=>incomingCache.size===2&&!incomingJob)
   assert.deepEqual(log,['5:1','5:0'],'Photo before unknown file, no speculative document reads')
+  const sizeField=i=>'.bound-file[data-index="'+i+'"] .file-size'
+  const sizeShown=i=>p.waitForSelector(sizeField(i)+':not(:empty)')
+  await sizeShown(3)
+  assert.deepEqual(sizes,['5:0','5:2','5:3'])
+  assert.equal(await p.textContent(sizeField(2)),'1 KB')
+  await open([{...row(7,Array(7).fill('report.txt')),dir:'out'}])
+  await Promise.all([sizeShown(1),sizeShown(6)])
+  assert.deepEqual(await p.locator('.bound-file .file-size').allTextContents(),['','50 MB','','','','','1 B'])
+  assert.deepEqual([...sizes].sort(),['7:0','7:1','7:1','7:2','7:3','7:4','7:5','7:6'])
+  assert.deepEqual(log,[],'No preview or original to display size')
+  await p.evaluate(()=>{
+    document.body.inert=true
+    dispatchEvent(new Event('gate-suspend'))
+  })
+  assert.equal(await p.locator('.incoming-files .file-size:not(:empty)').count(),0,'Hints cleared on lock')
+  await open([row(8,Array(20).fill('report.pdf'))])
+  await sizeShown(19)
+  assert(!sizes.includes('8:0'),'Offscreen card in a visible row')
+  await p.evaluate(()=>{$('log').scrollTop=0})
+  await sizeShown(0)
+  assert.equal(new Set(sizes).size,sizes.length,'Read visible sizes once')
+  assert.deepEqual(log,[])
+  const duringSize=async id=>{
+    blockedSize=new Promise(resolve=>releaseSize=resolve)
+    const pending=p.waitForRequest(r=>r.url().includes('/echo/'+id+'/')&&r.url().endsWith('?size=1'))
+    await open([row(id,['report.txt'])])
+    await pending
+  }
+  await duringSize(9)
+  await p.evaluate(()=>{state.messages.find(m=>m.id===9).files=[]})
+  releaseSize()
+  await p.waitForFunction(()=>!sizeJob)
+  assert.equal(await p.textContent(sizeField(0)),'','Revoked while loading')
+  assert.deepEqual(sizes,['9:0'])
+  await duringSize(10)
+  await p.tap('.bound-file.document')
+  await p.waitForFunction(()=>document.querySelector('#docContent')?.textContent.includes('Report'))
+  assert.deepEqual(sizes,['10:0'],'The reader does not wait for a hint')
+  releaseSize()
+  await p.waitForFunction(()=>!sizeJob)
   await open([row(1,['above.jpg'],'Long caption. '.repeat(120)),row(2,['first.bin','visible.png'])])
   const inView=await p.evaluate(()=>{
     const bottom=id=>document.querySelector('[data-row="'+id+'"] .open-photo').getBoundingClientRect().bottom
@@ -136,5 +195,5 @@ try{
   assert.deepEqual(log,['6:0'])
   assert.equal(peak,1)
   assert.deepEqual(errors,[])
-  console.log(engine,'PASS: visible tile, single flight, retry, locked online, bounded recovery, revoked/invalid')
+  console.log(engine,'PASS: visible tile, single flight, retry, locked online, bounded recovery, revoked/invalid, scoped visible file sizes')
 }finally{await browser.close()}

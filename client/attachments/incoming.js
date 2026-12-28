@@ -3,6 +3,8 @@
 const incomingCache=new Map(),visibleIncoming=new Set(),failedThumbs=new WeakMap();
 const mediaThumb=()=>state.meta?.mediaThumb===1&&feature('mediaThumb');
 let incomingJob=null,incomingTimer=0,viewerJob=null,incomingRecovery=0;
+let sizeJob=null;
+const sizeReads=new WeakMap(),deniedSizes=new WeakMap();
 const incomingRoot=$('log');
 const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(entries=>{
   for(const entry of entries){
@@ -54,8 +56,13 @@ function cachedTile(peer,mid,f){
 function resetIncoming(forget=false){
   if($('viewer')?.open)$('viewer').close();
   forgetViewer();
-  clearTimeout(incomingTimer);
+  clearTimeout(incomingTimer);incomingTimer=0;
   incomingJob?.abort();incomingJob=null;
+  sizeJob?.abort();sizeJob=null;
+  for(const field of incomingRoot.querySelectorAll('.incoming-files .file-size')){
+    field.textContent='';
+    sizeReads.delete(field);
+  }
   const retain=!forget&&keepPreviews();
   for(const row of incomingRoot.querySelectorAll('.incoming-files.with-album')){
     for(const cover of row.querySelectorAll('.local-cover'))cover.remove();
@@ -135,7 +142,7 @@ function paintIncoming(row,files){
     [...grid.children].forEach((tile,i)=>tile.classList.toggle('pair',i<paired));
   }else grid?.remove();
   row.classList.toggle('with-album',!!grid?.childElementCount);
-  let stamp=grid?.childElementCount&&row.classList.contains('out')&&!row.querySelector('.mtopic,.thumb-error');
+  let stamp=grid?.childElementCount&&row.classList.contains('out')&&!row.querySelector('.mtopic,.thumb-error,.file-card');
   for(const el of row.querySelectorAll(':scope > .bound-file,:scope > .att')){
     el.hidden=!!grid?.querySelector(':scope > .granted[data-index="'+el.dataset.index+'"]');
     if(!el.hidden)stamp=false;
@@ -168,6 +175,7 @@ function incomingAllowed(){
       (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope));
 }
 function pumpIncoming(){
+  incomingTimer=0;
   const peer=state.selected,epoch=generation,family=receiptScope;
   if(!peer||!selected(peer,epoch)||!feature('files')||!incomingAllowed()||incomingJob||viewerJob||!incomingRoot.isConnected)return;
   if(reader)return;
@@ -204,6 +212,70 @@ function pumpIncoming(){
   }
   if(wait<Infinity)queueIncoming(wait);
   else if(fallback)fetchIncoming(fallback.row,peer,epoch,family,fallback.mid,fallback.f);
+  else if(!sizeJob&&!document.hidden&&!document.querySelector('dialog[open]'))
+    pumpSizes(peer,epoch,family,bounds,top,bottom);
+}
+// A long row can stay intersecting while individual cards scroll into view.
+// Never postpone a pending thumbnail, or open a second metadata slot.
+function checkVisibleSizes(){
+  if(!incomingTimer&&!sizeJob&&visibleIncoming.size)queueIncoming();
+}
+incomingRoot.addEventListener('scroll',checkVisibleSizes,{passive:true});
+window.addEventListener('resize',checkVisibleSizes);
+window.visualViewport?.addEventListener('resize',checkVisibleSizes);
+document.addEventListener('close',checkVisibleSizes,true);
+function pumpSizes(peer,epoch,family,bounds,top,bottom){
+  if(top>=bottom)return;
+  let wait=Infinity;
+  for(const row of visibleIncoming){
+    if(!row.isConnected)continue;
+    const mid=Number(row.dataset.row);
+    const message=state.messages.find(x=>x.peer===peer&&x.id===mid);
+    const files=message?grantedFiles(message):[];
+    for(const button of row.querySelectorAll('.bound-file[data-index]')){
+      const field=button.querySelector('.file-size');
+      if(!field)continue;
+      const f=files.find(x=>x.index===Number(button.dataset.index));
+      const key=f&&previewKey(peer,mid,f);
+      const previous=sizeReads.get(field);
+      if(previous&&previous.key!==key){field.textContent='';sizeReads.delete(field)}
+      if(!f||button.disabled||button.hidden||mediaHint(f)||deniedSizes.get(f)===key||tileRecord(peer,mid,f)?.denied)continue;
+      const retry=previous?.key===key;
+      if(retry&&!previous.retryAt)continue;
+      const rect=button.getBoundingClientRect();
+      if(!rect.width||!rect.height||rect.bottom<=top||rect.top>=bottom||rect.right<=bounds.left||rect.left>=bounds.right)continue;
+      if(retry&&previous.retryAt>performance.now()){
+        wait=Math.min(wait,previous.retryAt-performance.now());
+        continue;
+      }
+      fetchSize(field,peer,epoch,family,mid,f,key,retry);
+      return;
+    }
+  }
+  if(wait<Infinity)queueIncoming(wait);
+}
+// One display-only hint per visible grant. No original or decoder, no
+// fallback to a larger read, no dependency from explicit opens or saves.
+async function fetchSize(field,peer,epoch,family,mid,f,key,retry){
+  const ctl=sizeJob=new AbortController(),{token,index}=f;
+  const timer=setTimeout(()=>ctl.abort(),6000);
+  try{
+    const r=await fetch(originalPath(peer,mid,f)+'?size=1',{
+      headers:fileHeaders(peer),cache:'no-store',redirect:'error',priority:'low',signal:ctl.signal
+    }).catch(()=>null);
+    r?.body?.cancel().catch(()=>{});
+    if(r?.status===401||r?.status===403||r?.status===404)deniedSizes.set(f,key);
+    if(sizeJob!==ctl||!field.isConnected||!selected(peer,epoch)||family!==receiptScope||
+       !incomingAllowed()||document.hidden||currentFile(peer,mid,index)?.token!==token)return;
+    const transient=!r||r.status===408||r.status===429||r.status>=500;
+    sizeReads.set(field,{key,retryAt:!retry&&transient?performance.now()+1200:0});
+    const bytes=r?.headers.get('X-File-Size');
+    if(!ctl.signal.aborted&&r?.status===200&&r.headers.get('Content-Length')==='0'&&
+       /^[1-9]\d{0,7}$/.test(bytes)&&Number(bytes)<=52428800)field.textContent=fileSizeText(Number(bytes));
+  }finally{
+    clearTimeout(timer);
+    if(sizeJob===ctl){sizeJob=null;checkVisibleSizes()}
+  }
 }
 // Both image sizes are re-encoded PNGs under the same grant. A failed
 // thumbnail never authorizes a larger preview or an original.
@@ -285,4 +357,8 @@ function recoverIncoming(){
 window.addEventListener('online',recoverIncoming);
 window.addEventListener('gate-resume',recoverIncoming);
 window.addEventListener('pageshow',resumeIncoming);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!continuousTab())resumeIncoming()});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)sizeJob?.abort();
+  else if(continuousTab())checkVisibleSizes();
+  else resumeIncoming();
+});

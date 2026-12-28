@@ -832,9 +832,62 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
     #back,#chatPeer {background:color-mix(in srgb,color-mix(in srgb,var(--label) 14%,var(--bg)) 82%,transparent);backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);box-shadow:inset 0 1px 1px #fff3}
   }
 }
-.bound-file {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
-.bound-file.document {display:flex;align-items:center;gap:7px;padding-inline:12px;text-align:start;background:var(--bg);color:var(--tint)}
-.bound-file.document svg {width:19px;height:19px;flex:none}
+/* File cells use the same two lines in the composer and in the transcript.
+   The action column is outside the open target, never a nested button. */
+.file-card,.msg>.bound-file,.file-chip {
+  --file-accent:var(--tint);--file-fill:var(--bg2);--file-text:var(--label);
+  --file-gap:9px;--file-icon:40px;--file-action:44px;
+  color:var(--file-text);background:var(--file-fill)
+}
+.out>:is(.file-card,.bound-file) {
+  --file-accent:var(--out-bubble-text);--file-text:var(--out-bubble-text);--file-fill:#0002
+}
+.bound-file,.file-share {
+  display:flex;align-items:center;min-width:0;min-height:44px;margin:0;padding:0;
+  background:none;color:inherit;border:0;border-radius:12px;text-align:start;cursor:pointer
+}
+.file-card,.msg>.bound-file {display:flex;width:330px;max-width:100%;border-radius:14px;margin-top:6px}
+.bound-file {flex:auto;gap:var(--file-gap);padding:9px 0 9px var(--file-gap)}
+.bound-file:disabled {padding-right:var(--file-gap)}
+.file-icon {
+  display:grid;place-items:center;flex:none;width:var(--file-icon);height:var(--file-icon);border-radius:50%;
+  color:var(--file-accent);background:color-mix(in srgb,currentColor 12%,transparent)
+}
+.file-icon svg {width:66%;height:66%}
+.file-details {flex:auto;min-width:0;white-space:nowrap;container:file / inline-size}
+.file-name {display:flex;direction:ltr;white-space:pre;font:550 15px/20px system-ui}
+.file-name>* {overflow:hidden;text-overflow:ellipsis}
+.file-name>span {flex:none;max-width:calc(100% - 1.8em)}
+@container file (min-width:135px) {
+  .file-name bdi {display:flex}
+  .file-name bdi>span {overflow:hidden;text-overflow:ellipsis}
+}
+@media (max-width:359px) {
+  .file-card,.msg>.bound-file {--file-gap:6px;--file-icon:36px}
+  .file-name {font-size:14px}
+}
+.file-meta {
+  display:block;overflow:hidden;text-overflow:ellipsis;
+  font:400 13px/18px system-ui;font-variant-numeric:tabular-nums;
+  color:color-mix(in srgb,var(--file-text) 68%,var(--file-fill))
+}
+.out .file-meta {color:#fffe}
+.file-size:not(:empty)::before {content:' · '}
+.file-share,.bound-file>svg {flex:none;width:var(--file-action);color:var(--file-accent);justify-content:center}
+.file-share svg,.bound-file>svg,.file-chip button svg {height:21px;width:21px;display:block}
+.bound-file>svg {margin-inline:calc((var(--file-action) - 21px) / 2)}
+:is(.bound-file,.file-share):focus-visible {outline:2px solid var(--file-accent);outline-offset:-2px}
+:is(.bound-file,.file-share):active,.bound-file[aria-busy] {opacity:.65}
+.bound-file[aria-busy] {cursor:progress}
+@media (prefers-reduced-motion:no-preference) {
+  .bound-file[aria-busy]>svg {border:2px solid;border-right-color:transparent;border-radius:50%;animation:video-wait 1s linear infinite}
+  .bound-file[aria-busy]>svg>* {display:none}
+}
+#log .msg.in.prose.with-album {width:auto;max-width:100%}
+#log .msg.in.prose.with-album>.album {max-width:var(--album-width)}
+#log .msg.in.prose.with-album>:is(.mtext:not(:empty),.mmeta) {padding:0}
+.out.with-album>:is(.file-card,.bound-file) {margin-inline:10px;max-width:calc(100% - 20px)}
+#log .optimistic:has(>.bound-file) .cancel-upload:not(.photo-remove) {position:static;margin-top:5px}
 .movieSlot {overflow:hidden}
 .movieSlot video,.movieExpand,.videoPlay {position:absolute;inset:0;width:100%;height:100%;border:0;padding:0}
 .movieSlot video {object-fit:contain;background:#101218}
@@ -846,7 +899,6 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
 .movieSlot.playing .videoPlay {visibility:hidden}
 .movieSlot.playing:not(:only-child) video {object-fit:cover}
 .incoming-files :is(.bound-file,.att)[hidden] {display:none}
-.incoming-files.with-album>.bound-file {margin-inline:10px;max-width:calc(100% - 20px)}
 #chips {padding-inline:4px;align-items:center}
 #chips .chip button {min-width:44px;min-height:44px;color:var(--label)}
 #chips .chip {background:var(--bg2);padding:0 1px 0 6px;gap:2px;min-height:44px}
@@ -887,8 +939,14 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
 #waitSend button {min-height:44px;background:none;border:none;color:var(--tint);font:inherit;cursor:pointer}
 #chips button:focus-visible {outline:2px solid var(--tint);outline-offset:-2px}
 #chips .chip:has(img) :is(.cname,.csize){display:none}
-#chips .chip .cname {max-width:102px}
-#chips .chip .csize {display:none}
+#chips .file-chip {
+  --file-icon:30px;--file-gap:6px;gap:var(--file-gap);width:clamp(200px,55vw,234px);min-height:52px;
+  padding-left:var(--file-gap);color:var(--file-text)
+}
+#chips .file-chip .file-name {font:550 14px/18px system-ui;max-width:none}
+#chips .file-chip .file-meta {font-size:12px;line-height:16px}
+#chips .file-chip .file-size {color:inherit}
+#chips .file-chip button {display:grid;place-items:center;padding:0;color:var(--secondary-label)}
 #speechNotice:not([hidden]) {position:absolute;bottom:calc(var(--comp-h) + 9px);left:50%;transform:translateX(-50%);z-index:5;background:var(--bg2);border:1px solid var(--separator);border-radius:20px;padding-left:15px;display:flex;align-items:center;font-size:14px;width:max-content;max-width:95%}
 #speechNotice button {font:inherit;color:var(--label);background:none;border:0;min-height:44px;min-width:44px;cursor:pointer}
   /* Chat directory and in-app settings */
@@ -1109,14 +1167,37 @@ dialog:not(#settings,#movieViewer,#viewer,#draftPhoto,#docViewer,#edgeGuide) {wi
 #docStatus {text-align:center;padding:6px 12px}
 #docStatus:empty,#docViewer [hidden] {display:none}
 #docViewer #docControls {justify-content:center;flex-wrap:wrap;font-variant-numeric:tabular-nums}
-#docPage {text-align:center;min-width:5em}
-#docPrev,#docNext {font-size:24px;line-height:1}
-#docScroll {flex:1;min-height:0;overflow:auto;overscroll-behavior-y:contain;background:var(--bg)}
 #docContent {width:min(100%,76ch);margin:auto;font-size:17px;line-height:1.55;padding:18px;user-select:text;-webkit-user-select:text}
 #docContent.source {white-space:pre-wrap}
-#docContent.pdf {padding:0;width:min(100%,960px)}
-#docContent.pdf.zoom {width:max(220%,960px)}
-#docContent.pdf img {display:block;width:100%;height:auto;background:white}
+.doc-frame {flex:1;min-height:0;position:relative}
+#docPage {
+  position:absolute;inset:12px auto auto 12px;background:#25252acf;color:#fff;
+  border-radius:16px;padding:5px 11px;font:600 13px/18px system-ui;
+  font-variant-numeric:tabular-nums;pointer-events:none;opacity:0;transition:opacity .2s
+}
+#docPage.visible {opacity:1}
+#docScroll {position:absolute;inset:0;overflow:auto;overscroll-behavior-y:contain;background:var(--bg)}
+#docScroll:has(.pdf) {background:var(--bg2);overflow-anchor:none;touch-action:pan-x pan-y}
+#docContent.pdf {padding:0;width:min(100%,960px);position:relative;transform-origin:0 0}
+.pdf-sheet {position:absolute;left:0;width:100%;overflow:hidden;display:grid;place-items:center;background:white;color:#111}
+.pdf-sheet :is(img,canvas) {display:block;width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
+.pdf-sheet button {z-index:1;color:#1679d1}
+/* PDF.js TextLayer geometry (Apache-2.0, see vendor/pdfjs). Only text;
+   no interactive annotations, forms or links from the PDF. */
+.pdf-text {
+  position:absolute;left:0;top:0;overflow:clip;transform-origin:0 0;text-align:initial;
+  line-height:1;letter-spacing:normal;word-spacing:normal;-webkit-text-size-adjust:none;text-size-adjust:none;
+  --min-font-size:1;--scale-round-x:1px;--scale-round-y:1px
+}
+.pdf-text :is(span,br) {
+  color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;
+  user-select:text;-webkit-user-select:text;font-size:calc(var(--total-scale-factor)*var(--min-font-size)*var(--font-height,0px));
+  transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)))
+}
+.pdf-text ::selection {color:transparent;background:#1188ff55}
+.pdf-text[data-main-rotation="90"] {transform:rotate(90deg) translateY(-100%)}
+.pdf-text[data-main-rotation="180"] {transform:rotate(180deg) translate(-100%,-100%)}
+.pdf-text[data-main-rotation="270"] {transform:rotate(270deg) translateX(-100%)}
 #movieViewer .tools {order:1}
 html.ios:not(.keyboard):not(.short) body:has(#composerWrap.returned-chat) #movieViewer {
   padding-bottom:max(8px,calc(max(58px,var(--safe-b)) - var(--covered-b,0px)))
@@ -1814,13 +1895,12 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
     <button id="docSave">Сохранить</button>
   </div>
   <div id="docStatus" role="status"></div>
-  <div id="docScroll" tabindex="0"><article id="docContent"></article></div>
+  <div class="doc-frame">
+    <div id="docScroll" tabindex="0"><article id="docContent"></article></div>
+    <span id="docPage" hidden></span>
+  </div>
   <div id="docControls" class="tools" hidden>
     <button id="docRetry" hidden>Повторить</button>
-    <button id="docPrev" aria-label="Предыдущая страница">‹</button>
-    <span id="docPage" aria-live="polite"></span>
-    <button id="docNext" aria-label="Следующая страница">›</button>
-    <button id="docZoom">Увеличить</button>
     <button id="docSource">Исходник</button>
   </div>
 </dialog>
@@ -3048,6 +3128,11 @@ function extOf(name) {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
+function documentAttachment(f) {
+  const ext=extOf(f.name);
+  return !IMAGE_EXT.has(ext)&&!VIDEO_EXT.has(ext)&&!AUDIO_EXT.has(ext);
+}
+
 function renderAttachment(m, idx, images, preview=false, fallback=false) {
   const path = (m.attachments || [])[idx];
   const name = (m.attachmentNames || [])[idx] || String(path).split('/').pop() || 'file';
@@ -3084,8 +3169,9 @@ function pendingMedia(p,images){
       images.push({idx,name:(video?'Video ':'Photo ')+(idx+1),local:true,video,size});continue;
     }
     const name=f.name;
-    if(!full||VIDEO_EXT.has(extOf(name)))cards+=fileCard(name,' disabled');
-    else cards+=renderAttachment({attachments:[name],attachmentNames:[name],dir:'out'},0,images,true);
+    if(full&&(IMAGE_EXT.has(extOf(name))||AUDIO_EXT.has(extOf(name))))
+      cards+=renderAttachment({attachments:[name],attachmentNames:[name],dir:'out'},0,images,true);
+    else cards+=fileCard(name,null,f.size);
   }
   return cards;
 }
@@ -3098,7 +3184,8 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   const confirmed=attempt?attempt.status==='delivered':m.dir==='out' && m.peer===recipient && m.chatId && Number.isSafeInteger(m.id);
   const media=attempt?.files||m.files?.length||m.photos?.length||m.attachments?.length;
   const compact=!media&&!m.topic;
-  const prose=m.dir==='in'&&!media;
+  const files=grantedFiles(m);
+  const prose=m.dir==='in'&&(!media||files.some(documentAttachment));
   const source=m.dir==='in'&&m.runtime&&m.runtime!=='web';
   const speak=feature('tts') && m.dir==='in' && !!m.text;
   const d=new Date(m.ts);
@@ -3110,7 +3197,6 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
   const images=full?[]:photos(m);
-  const files=grantedFiles(m);
   const atts=attempt?pendingMedia(attempt,images):boundFiles(m,files,images);
   const stamp=images.length&&(!atts||images.length===files.length)&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
   const incoming=files.length&&m.peer===recipient;
@@ -6657,8 +6743,11 @@ function renderChips(){
         }
       }
     }else{
-      chip.innerHTML='<span class="cname">'+esc(f.name)+'</span><span class="csize">'+Math.ceil(f.size/1024)+' KB</span>';
-      btn.textContent='✕';
+      chip.classList.add('file-chip');
+      chip.title=fileLabel(f.name);
+      chip.innerHTML=fileDetails(chip.title,f.size);
+      btn.setAttribute('aria-label','Remove attachment '+chip.title);
+      btn.innerHTML=SVG_('<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6m0-6-6 6"/>');
     }
     btn.disabled=checking;
     btn.onclick=()=>{
@@ -6840,6 +6929,29 @@ function mediaHint(f){
 function readableDocument(name){
   return ['txt','md','markdown','pdf'].includes(extOf(name));
 }
+function fileSizeText(bytes){
+  if(!Number.isSafeInteger(bytes)||bytes<1)return '';
+  if(bytes<1024)return bytes+' B';
+  const mb=bytes>=1048576;
+  return Number((bytes/(mb?1048576:1024)).toFixed(1))+(mb?' MB':' KB');
+}
+function fileLabel(name){
+  return String(name).split(/[\\/]/).pop().replace(/[\p{Cc}\p{Cf}]/gu,'_')||'attachment';
+}
+// Keep the extension and, where space allows, the distinguishing date or
+// revision. The text and accessible name always contain the full basename.
+function fileDetails(name,bytes){
+  const ext=extOf(name),suffix=ext?name.slice(name.lastIndexOf('.')):'';
+  const stem=name.slice(0,name.length-suffix.length);
+  const tail=stem.length>15&&ext.length<=5&&stem.match(/(?:\d{2,4}[-_.]\d{2}[-_.]\d{2,4}|\d{1,8}|[\p{L}\p{N}]{4})$/u)?.[0]||'';
+  const type=/^[a-z0-9]{1,5}$/.test(ext)?ext.toUpperCase():ext==='markdown'?'MD':'File';
+  return '<span class="file-icon" aria-hidden="true">'+ICON_FILE+'</span>'+
+    '<span class="file-details"><span class="file-name cname"><bdi><span>'+esc(stem.slice(0,stem.length-tail.length))+
+    '</span>'+esc(tail)+'</bdi><span>'+esc(suffix)+'</span></span>'+
+    '<span class="file-meta">'+type+'<span class="file-size csize">'+fileSizeText(bytes)+'</span></span></span>';
+}
+const FILE_SHARE=SVG_('<path d="M8 9H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2M12 15V2m-4 4 4-4 4 4"/>');
+const FILE_DOWNLOAD=SVG_('<path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12m-5-5 5 5 5-5"/>');
 // Stable markup, independent of the transient preview cache. Let the
 // observer fill a slot in place so turn updates never restart playback.
 function boundFiles(m,files,images){
@@ -6850,16 +6962,22 @@ function boundFiles(m,files,images){
       images.push({idx:i,video,grant:true});
       if(video)return '';
     }
-    // Legacy standalone attachments keep their original controls.
-    if(full&&m.attachments?.[i]&&!(f&&readableDocument(f.name)))return renderAttachment(m,i,images,false,media);
+    // Preserve standalone media controls and older unbound attachments.
+    if(full&&m.attachments?.[i]&&(!f||!documentAttachment(f)))
+      return renderAttachment(m,i,images,false,media);
     return f?fileCard(f.name,(media?' hidden':'')+' data-mid="'+m.id+'" data-index="'+i+'"'):'';
   }
   if(full&&m.attachments?.length)return m.attachments.map((_,i)=>render(files.find(f=>f.index===i),i)).join('');
   return files.map(f=>render(f,f.index)).join('');
 }
-function fileCard(name,attrs){
-  if(readableDocument(name))return '<button class="bound-file document"'+attrs+' aria-label="Открыть '+esc(name)+'">'+ICON_FILE+'<span>'+esc(name)+'</span></button>';
-  return '<button class="bound-file"'+attrs+'>Download · '+esc(name)+'</button>';
+function fileCard(filename,attrs,bytes){
+  const name=fileLabel(filename),details=fileDetails(name,bytes),title=' title="'+esc(name)+'"';
+  if(!attrs)return '<button class="bound-file" disabled'+title+'>'+details+'</button>';
+  if(!readableDocument(name))
+    return '<button class="bound-file"'+attrs+title+' aria-label="Download '+esc(name)+'">'+details+FILE_DOWNLOAD+'</button>';
+  return '<div class="file-card">'+
+    '<button class="bound-file document"'+attrs+title+' aria-label="Открыть '+esc(name)+'">'+details+'</button>'+
+    '<button class="file-share" title="Share / Save" aria-label="Share / Save '+esc(name)+'">'+FILE_SHARE+'</button></div>';
 }
 function originalPath(peer,mid,f){
   return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
@@ -6911,14 +7029,18 @@ async function downloadOriginal(e,button,mid,index){
   const timer=setTimeout(()=>ctl.abort(),210000);
   const label=button.textContent;
   if(play)openMovie(button,mid,f,ctl);
-  else {button.disabled=true;button.textContent='Downloading…'}
+  else {
+    button.disabled=true;
+    if(saveMovie)button.textContent='Downloading…';
+    else button.setAttribute('aria-busy','true');
+  }
   const valid=()=>button.isConnected&&downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked()&&
     (!play||movie?.ctl===ctl&&$('movieViewer').open);
   try{
     const blob=saveMovie?movie.blob:await readOriginal(peer,mid,f,ctl.signal);
     if(!valid())return;
     const name=cleanFilename(f.name);
-    const safe=/\.(txt|png|jpe?g|webp|gif|mp3|mp4|mov|m4v|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
+    const safe=/\.(txt|md|markdown|png|jpe?g|webp|gif|mp3|mp4|mov|m4v|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
     const type=video&&await movieType(blob,ext);
     if(!valid()||ctl.signal.aborted)return;
     if(play){
@@ -6944,19 +7066,408 @@ async function downloadOriginal(e,button,mid,index){
       else showSendError(ctl.signal.aborted?'Download timed out after 210 s · no file saved':failure);
     }
   }finally{
-    if(!play){button.disabled=false;if(prepared?.button!==button)button.textContent=label}
+    if(!play){
+      button.disabled=false;button.removeAttribute('aria-busy');
+      if(saveMovie&&prepared?.button!==button)button.textContent=label;
+    }
     if(play&&movie?.ctl===ctl&&document.hidden)forgetMovie();
     clearTimeout(timer);if(downloadJob===ctl)downloadJob=null;
   }
 }
 $('log').addEventListener('click',e=>{
-  const button=e.target.closest('.bound-file,.videoPlay');
+  const share=e.target.closest('.file-share');
+  const button=share?share.closest('.file-card')?.querySelector('.document'):e.target.closest('.bound-file,.videoPlay');
   if(!button||!e.isTrusted||button.disabled||!feature('files'))return;
   const mid=Number(button.closest('.msg').dataset.row),index=Number(button.dataset.index);
-  if(button.classList.contains('document'))openDocument(mid,currentFile(state.selected,mid,index));
+  if(button.classList.contains('document')&&(!share||iosFiles()))openDocument(mid,currentFile(state.selected,mid,index),!!share);
   else downloadOriginal(e,button,mid,index);
 });
 
+// Lazy, pinned display module. No URL, credentials, filename, annotations,
+// embedded files or script actions from a document reach the browser UI.
+let pdfLibrary;
+function pdfDisplay(){
+  if(!pdfLibrary)pdfLibrary=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.type='module';
+    script.integrity='sha256-UirSyDvIoAEOfwzGDQiSt3yNK/LJcC3BIogxHZQnD0I=';
+    script.src='/pdf-display.js';
+    const timer=setTimeout(()=>finish(false),20000);
+    function finish(ok){
+      clearTimeout(timer);
+      script.onload=script.onerror=null;
+      script.remove();
+      if(ok&&window.pdfjsLib)resolve(window.pdfjsLib);
+      else reject(Error());
+    }
+    script.onload=()=>finish(true);
+    script.onerror=()=>finish(false);
+    document.head.append(script);
+  }).catch(error=>{pdfLibrary=null;throw error});
+  return pdfLibrary;
+}
+
+async function pdfSource(blob,signal){
+  const aborted=new Promise((_,reject)=>{
+    signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+  });
+  const api=await Promise.race([pdfDisplay(),aborted]);
+  signal.throwIfAborted();
+  const bytes=await blob.arrayBuffer();
+  signal.throwIfAborted();
+  // Supply our own same-origin port. No CDN wrapper or fake worker that
+  // would try to parse untrusted bytes on the main thread.
+  const port=new Worker('/pdf-worker.mjs',{type:'module'});
+  let worker;
+  let task,closed=false;
+  function close(){
+    if(closed)return;
+    closed=true;
+    task?.destroy().catch(()=>{});
+    worker?.destroy();
+    port.terminate();
+  }
+  signal.addEventListener('abort',close,{once:true});
+  try{
+    worker=new api.PDFWorker({port});
+    task=api.getDocument({
+      data:new Uint8Array(bytes),worker,useWorkerFetch:false,useWasm:false,
+      disableWorkerRendering:true,enableXfa:false,maxImageSize:16777216,verbosity:0
+    });
+    let timer;
+    const unavailable=new Promise((_,reject)=>{
+      port.onerror=()=>reject(Error());
+      timer=setTimeout(()=>reject(Error()),25000);
+    });
+    const pdf=await Promise.race([task.promise,unavailable,aborted]).finally(()=>clearTimeout(timer));
+    if(!pdf.numPages||pdf.numPages>99999)throw Error();
+    return {
+      count:pdf.numPages,
+      async page(number){
+        const page=await pdf.getPage(number);
+        const view=page.getViewport({scale:1});
+        return {
+          ratio:view.height/view.width,
+          cleanup:()=>page.cleanup(),
+          async paint(slot,width,ratio){
+            // Keep the backing store bounded independently of CSS zoom.
+            const scale=Math.min(width*ratio/view.width,4096/Math.max(view.width,view.height),
+              Math.sqrt(3000000/(view.width*view.height)));
+            const viewport=page.getViewport({scale});
+            const canvas=document.createElement('canvas');
+            canvas.width=Math.ceil(viewport.width);
+            canvas.height=Math.ceil(viewport.height);
+            const render=page.render({canvas,viewport,annotationMode:api.AnnotationMode.DISABLE});
+            slot.cancel=()=>render.cancel();
+            try{
+              await render.promise;
+              if(slot.removed)return;
+              slot.replace(canvas);
+            }finally{
+              slot.cancel=null;
+              if(!canvas.isConnected)canvas.width=0;
+            }
+            if(!slot.text)await selectable(slot,width).catch(()=>{});
+          }
+        };
+        async function selectable(slot,width){
+          const content=await page.getTextContent();
+          if(slot.removed||content.items.length>16000)return;
+          const viewport=page.getViewport({scale:width/view.width});
+          const layer=document.createElement('div');
+          layer.className='pdf-text';
+          layer.style.setProperty('--total-scale-factor',viewport.scale);
+          const text=new api.TextLayer({container:layer,viewport,textContentSource:content});
+          slot.cancel=()=>text.cancel();
+          try{
+            await text.render();
+            if(slot.removed)return;
+            slot.text=layer;
+            slot.node.append(layer);
+          }finally{slot.cancel=null}
+        }
+      }
+    };
+  }catch(error){
+    close();
+    throw error;
+  }
+}
+
+// Compatibility path for engines without module workers. Same grant,
+// same scrolling/zoom surface. Never navigate to a blob or a file URL.
+async function pdfRasterSource(read,signal){
+  async function fetchPage(number,slot){
+    signal.throwIfAborted();
+    const ctl=new AbortController(),abort=()=>ctl.abort();
+    const timer=setTimeout(abort,30000);
+    signal.addEventListener('abort',abort,{once:true});
+    if(slot)slot.cancel=abort;
+    try{
+      let result=await read(number,ctl.signal);
+      if(result===429){
+        await new Promise(done=>setTimeout(done,900));
+        ctl.signal.throwIfAborted();
+        result=await read(number,ctl.signal);
+      }
+      if(!result.blob)throw Error();
+      return result;
+    }finally{
+      clearTimeout(timer);
+      signal.removeEventListener('abort',abort);
+      if(slot)slot.cancel=null;
+    }
+  }
+  let first=await fetchPage(1);
+  const count=first.pages;
+  return {
+    count,raster:true,
+    async page(number,slot){
+      const result=number===1&&first||await fetchPage(number,slot);
+      if(number===1)first=null;
+      if(count!==result.pages)throw Error();
+      return {
+        ratio:result.size.h/result.size.w,
+        async paint(slot){
+          const image=new Image(),url=URL.createObjectURL(result.blob);
+          try{
+            image.src=url;
+            await image.decode();
+            if(!slot.removed)slot.replace(image);
+          }finally{URL.revokeObjectURL(url)}
+        }
+      };
+    }
+  };
+}
+// One finger still belongs to native momentum scrolling (and edge Back).
+// Magnify the sheets, never the app or its Close button. Preserve the
+// content point under the midpoint even as the two fingers move together.
+function pdfZoom(scroll,root,signal,changed){
+  let zoom=1,pinch,lastTap,touch,settle;
+  const listen=(name,fn,passive=false)=>scroll.addEventListener(name,fn,{passive,signal});
+  function anchor(x,y){
+    const rect=root.getBoundingClientRect();
+    return {x:(x-rect.left)/zoom,y:(y-rect.top)/zoom,zoom};
+  }
+  function apply(at,x,y,scale){
+    zoom=Math.max(1,Math.min(5,scale));
+    root.style.transform='scale('+zoom+')';
+    const rect=root.getBoundingClientRect();
+    scroll.scrollLeft+=rect.left+at.x*zoom-x;
+    scroll.scrollTop+=rect.top+at.y*zoom-y;
+    clearTimeout(settle);
+    changed(zoom,true);
+    settle=setTimeout(()=>changed(zoom,false),140);
+  }
+  function toggle(x,y){
+    apply(anchor(x,y),x,y,zoom>1?1:2.3);
+  }
+  function fingers([a,b]){
+    return {x:(a.clientX+b.clientX)/2,y:(a.clientY+b.clientY)/2,
+      distance:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)};
+  }
+  listen('touchstart',e=>{
+    if(e.touches.length===1){
+      touch={x:e.touches[0].clientX,y:e.touches[0].clientY,time:e.timeStamp};
+      return;
+    }
+    touch=lastTap=null;
+    if(e.touches.length!==2)return;
+    const {x,y,distance}=fingers(e.touches);
+    pinch={at:anchor(x,y),distance:Math.max(1,distance)};
+    if(e.cancelable)e.preventDefault();
+  });
+  listen('touchmove',e=>{
+    if(!pinch||e.touches.length!==2)return;
+    if(e.cancelable)e.preventDefault();
+    const {x,y,distance}=fingers(e.touches);
+    apply(pinch.at,x,y,pinch.at.zoom*distance/pinch.distance);
+  });
+  // Native pinch is handled by gesture events on some WebKit versions.
+  for(const event of ['gesturestart','gesturechange'])
+    listen(event,e=>{if(pinch&&e.cancelable)e.preventDefault()});
+  listen('touchcancel',()=>{pinch=touch=lastTap=null},true);
+  listen('touchend',e=>{
+    pinch=null;
+    if(!touch||e.touches.length)return;
+    const {x,y,time}=touch,t=e.changedTouches[0];
+    touch=null;
+    if(!t||e.timeStamp-time>260||Math.hypot(t.clientX-x,t.clientY-y)>10)return;
+    if(lastTap&&time-lastTap.time<330&&Math.hypot(lastTap.x-x,lastTap.y-y)<26){
+      if(e.cancelable)e.preventDefault();
+      lastTap=null;
+      toggle(x,y);
+    }else lastTap={x,y,time};
+  });
+  listen('dblclick',e=>{
+    if(e.target.closest('.pdf-text span')||e.sourceCapabilities?.firesTouchEvents)return;
+    e.preventDefault();toggle(e.clientX,e.clientY);
+  });
+  listen('wheel',e=>{
+    if(!e.ctrlKey||!e.cancelable)return;
+    e.preventDefault();
+    const {clientX:x,clientY:y}=e;
+    apply(anchor(x,y),x,y,zoom*Math.exp(-e.deltaY*.01));
+  });
+  signal.addEventListener('abort',()=>clearTimeout(settle),{once:true});
+}
+// The entire document is scrollable from the first paint. Use page one's
+// aspect ratio until another crop is known. Keep a small moving window of
+// canvases and text nodes, not a decoded bitmap for every page of a report.
+async function mountPdf(source,scroll,root,badge,signal){
+  const first=await source.page(1);
+  signal.throwIfAborted();
+  const count=source.count,gap=7,slots=new Map();
+  const ratios=new Float64Array(count).fill(first.ratio);
+  const tops=new Float64Array(count+1);
+  let zoom=1,scaling=false,width,height,frame,fade,active;
+  if(!(first.ratio>0&&first.ratio<=100))throw Error();
+  root.className='pdf';
+  root.style.transform='';
+  scroll.scrollTo(0,0);
+  function at(y){
+    let lo=0,hi=count;
+    while(lo+1<hi){
+      const mid=(lo+hi)>>>1;
+      if(tops[mid]<=y)lo=mid;
+      else hi=mid;
+    }
+    return lo;
+  }
+  function position(slot){
+    slot.node.style.top=tops[slot.index]+'px';
+    slot.node.style.height=width*ratios[slot.index]+'px';
+  }
+  function layout(){
+    const y=scroll.scrollTop/zoom,index=at(y);
+    const fraction=width?(y-tops[index])/(tops[index+1]-tops[index]):0;
+    width=root.clientWidth;
+    height=scroll.clientHeight;
+    // A PDF can consist of very thin strips. Give each at least a
+    // twelfth of a viewport without stretching its contents; the window
+    // below must cover every visible strip, not clip at a fixed index.
+    for(let i=0;i<count;i++)tops[i+1]=tops[i]+Math.max(width*ratios[i]+gap,height/12);
+    root.style.height=tops[count]-gap+'px';
+    for(const slot of slots.values())position(slot);
+    if(y)scroll.scrollTop=zoom*(tops[index]+fraction*(tops[index+1]-tops[index]));
+  }
+  function showPage(){
+    const index=at((scroll.scrollTop+scroll.clientHeight*.45)/zoom);
+    badge.textContent=(index+1)+' / '+count;
+    badge.hidden=count===1;
+    badge.classList.add('visible');
+    clearTimeout(fade);
+    fade=setTimeout(()=>badge.classList.remove('visible'),1300);
+  }
+  function release(slot){
+    slot.removed=true;
+    slot.cancel?.();
+    slot.page?.cleanup?.();
+    slot.node.remove();
+    if(slot.bitmap)slot.bitmap.width=0;
+    slots.delete(slot.index);
+  }
+  function reserve(index){
+    const node=document.createElement('section');
+    node.className='pdf-sheet';
+    node.dataset.page=index+1;
+    node.setAttribute('aria-label','Страница '+(index+1));
+    const slot={index,node,replace(bitmap){
+      if(slot.bitmap)slot.bitmap.width=0;
+      slot.bitmap?.remove();
+      slot.bitmap=bitmap;
+      bitmap.setAttribute('aria-hidden','true');
+      node.prepend(bitmap);
+    }};
+    slots.set(index,slot);
+    position(slot);
+    // Preserve selection order even when scrolling backwards.
+    root.insertBefore(node,slots.get(index+1)?.node||null);
+    return slot;
+  }
+  function schedule(){
+    if(!frame&&!signal.aborted)frame=requestAnimationFrame(update);
+  }
+  async function paint(slot,density){
+    active=slot;
+    const i=slot.index;
+    try{
+      const page=slot.page||await source.page(i+1,slot);
+      if(slot.removed){page.cleanup?.();return}
+      slot.page=page;
+      if(!(page.ratio>0&&page.ratio<=100))throw Error();
+      if(ratios[i]!==page.ratio){
+        ratios[i]=page.ratio;
+        layout();
+      }
+      await page.paint(slot,width,density);
+      slot.density=density;
+    }catch{
+      if(slot.removed)return;
+      slot.failed=true;
+      const retry=document.createElement('button');
+      retry.textContent='Повторить загрузку страницы';
+      retry.onclick=()=>{release(slot);schedule()};
+      slot.node.append(retry);
+    }finally{
+      active=null;
+      schedule();
+    }
+  }
+  function update(){
+    frame=0;
+    if(signal.aborted)return;
+    const top=at(scroll.scrollTop/zoom),bottom=at((scroll.scrollTop+scroll.clientHeight)/zoom);
+    const start=Math.max(0,top-2),end=Math.min(count-1,bottom+3);
+    for(const slot of slots.values())if(slot.index<start||slot.index>end)release(slot);
+    // Reserve in reverse order so the following sibling always exists.
+    for(let i=end;i>=start;i--)if(!slots.has(i))reserve(i);
+    if(active||document.hidden)return;
+    const distance=i=>i<top?top-i:i>bottom?i-bottom:0;
+    const next=[...slots.values()].sort((a,b)=>distance(a.index)-distance(b.index)||a.index-b.index);
+    for(const slot of next){
+      if(slot.failed)continue;
+      const density=Math.min(5,Math.max(1.5,devicePixelRatio)*zoom);
+      if(!slot.bitmap||(!source.raster&&!scaling&&!distance(slot.index)&&slot.density<density*.85)){
+        paint(slot,density);
+        break;
+      }
+    }
+  }
+  layout();
+  reserve(0).page=first;
+  showPage();
+  update();
+  const resize=new ResizeObserver(()=>{
+    if(signal.aborted)return;
+    if(width!==root.clientWidth||height!==scroll.clientHeight){
+      if(width!==root.clientWidth)for(const slot of slots.values())release(slot);
+      layout();
+      showPage();
+    }
+    schedule();
+  });
+  resize.observe(scroll);
+  scroll.addEventListener('scroll',()=>{showPage();schedule()},{passive:true,signal});
+  document.addEventListener('visibilitychange',schedule,{signal});
+  pdfZoom(scroll,root,signal,(scale,moving)=>{
+    zoom=scale;
+    scaling=moving;
+    showPage();
+    schedule();
+  });
+  signal.addEventListener('abort',()=>{
+    cancelAnimationFrame(frame);
+    clearTimeout(fade);
+    resize.disconnect();
+    for(const slot of slots.values())release(slot);
+    root.style.removeProperty('height');
+    root.style.removeProperty('transform');
+    badge.hidden=true;
+    badge.classList.remove('visible');
+  },{once:true});
+}
 // A document is a screen in this chat, never a navigation to the original.
 // Take the history step in the tap itself, not after a network round trip.
 let reader=null;
@@ -6971,9 +7482,9 @@ function forgetDocument(){
   if(!d)return;
   reader=null;
   d.job?.abort();
+  d.view?.abort();
   if(docViewer.open)docViewer.close();
   docContent.replaceChildren();
-  if(d.url)URL.revokeObjectURL(d.url);
   d.blob=d.text=null;
   $('docName').textContent=docStatus.textContent=$('docPage').textContent='';
   if(selected(d.peer,d.epoch))notePosition();
@@ -6981,33 +7492,27 @@ function forgetDocument(){
 }
 $('docClose').onclick=()=>docViewer.close();
 docViewer.onclose=()=>{if(!docViewer.open)forgetDocument()};
-function openDocument(mid,f){
+function openDocument(mid,f,share=false){
   const peer=state.selected;
   if(!f||!readableDocument(f.name)||goingBack||downloadJob||document.hidden||!incomingAllowed()||
      !selected(peer,generation)||docViewer.open)return;
   forgetDocument();
   forgetPrepared();
   const d=reader={peer,mid,f,epoch:generation,family:receiptScope,pdf:extOf(f.name)==='pdf'};
-  $('docName').textContent=cleanFilename(f.name);
+  $('docName').textContent=fileLabel(f.name);
   $('docControls').hidden=true;
-  $('docSave').textContent='Сохранить';
+  $('docSave').textContent=share?'Поделиться':'Сохранить';
   docContent.className='';
   endMobileEditing();
   notePosition(); // hold the chat even if new messages arrive at the tail
   present(docViewer);
-  loadDocument(d,d.pdf?1:0);
+  loadDocument(d,share);
 }
 function documentControls(d){
-  $('docRetry').hidden=d.retry==null;
-  $('docPrev').hidden=$('docNext').hidden=$('docPage').hidden=!d.page||d.pages===1;
-  $('docPrev').disabled=d.page===1;
-  $('docNext').disabled=d.page===d.pages;
-  $('docPage').textContent=d.page?d.page+' / '+d.pages:'';
-  $('docZoom').hidden=!d.page;
-  $('docZoom').textContent=docContent.classList.contains('zoom')?'Целиком':'Увеличить';
+  $('docRetry').hidden=!d.retry;
   $('docSource').hidden=!d.markdown;
   $('docSource').textContent=d.raw?'Разметка':'Исходник';
-  $('docControls').hidden=d.retry==null&&!d.page&&!d.markdown;
+  $('docControls').hidden=!d.retry&&!d.markdown;
 }
 function drawText(d){
   if(d.markdown&&!d.raw){
@@ -7019,89 +7524,71 @@ function drawText(d){
   }
   $('docScroll').scrollTo(0,0);
 }
-async function loadDocument(d,page,saving=false){
+async function displayPdf(d){
+  const signal=(d.view=new AbortController()).signal;
+  let source;
+  try{
+    source=await pdfSource(d.blob,signal);
+  }catch{
+    if(!currentDocument(d)||signal.aborted)throw Error();
+    source=await pdfRasterSource((number,pageSignal)=>{
+      if(!currentDocument(d)||!incomingAllowed())throw Error();
+      return readPreview(d.peer,d.mid,d.f,false,pageSignal,number);
+    },signal);
+  }
+  if(!currentDocument(d))throw Error();
+  await mountPdf(source,$('docScroll'),docContent,$('docPage'),signal);
+}
+async function loadDocument(d,share=false){
   if(!currentDocument(d)||d.job||document.hidden)return;
   const ctl=d.job=new AbortController();
-  const timer=setTimeout(()=>ctl.abort(),page?30000:210000);
-  docStatus.textContent=saving?'Загружаю оригинал…':'Загрузка';
+  const timer=setTimeout(()=>ctl.abort(),210000);
+  docStatus.textContent='Загрузка';
   $('docSave').disabled=$('docControls').inert=true;
+  d.retry=false;
   try{
-    if(page){
-      // Never request or embed a PDF for display. Decode only a bounded PNG
-      // returned under the same grant. Keep the last good page on error.
-      const draw=()=>readPreview(d.peer,d.mid,d.f,false,ctl.signal,page);
-      let result=await draw();
-      // Another tab or the last thumbnail can still hold the shared decoder.
-      if(result===429){
-        await new Promise(done=>setTimeout(done,1200));
-        if(!currentDocument(d)||ctl.signal.aborted||!incomingAllowed())throw Error();
-        result=await draw();
-      }
-      if(!currentDocument(d))return;
-      if(!result.blob||d.pages&&d.pages!==result.pages)throw Error();
-      const img=new Image(),url=URL.createObjectURL(result.blob);
-      img.alt='Страница '+page;
-      img.src=url;
-      try{
-        await img.decode();
-        if(!currentDocument(d))return;
-        if(ctl.signal.aborted)throw Error();
-        docContent.classList.add('pdf');
-        docContent.replaceChildren(img);
-        if(d.url)URL.revokeObjectURL(d.url);
-        d.url=url;
-        d.page=page;d.pages=result.pages;
-        $('docScroll').scrollTo(0,0);
-      }finally{if(d.url!==url)URL.revokeObjectURL(url)}
-    }else{
-      const blob=await readOriginal(d.peer,d.mid,d.f,ctl.signal);
-      if(!currentDocument(d))return;
-      d.blob=blob;
-      if(saving){
-        docStatus.textContent='Файл готов. Нажмите «Сохранить» ещё раз.';
-        return;
-      }
-      // Bound both DOM expansion and synchronous parsing on small devices.
-      // Keep all original bytes for Save, including unrenderable content.
-      const limit=1024*1024;
-      const bytes=await blob.slice(0,limit).arrayBuffer();
-      if(!currentDocument(d))return;
-      const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes,{stream:blob.size>limit});
-      if(text.includes('\0'))throw Error();
-      d.text=text;
-      const lines=text.length<=65536&&text.split(/\r\n?|\n/);
-      d.markdown=lines&&lines.length<=2048&&lines.every(line=>line.length<=4096);
-      drawText(d);
-      if(blob.size>limit){
-        docStatus.textContent='Показано начало файла. Сохранить можно целиком.';
-        return;
-      }
+    // One explicit tap authorizes one original, shared by reader and Save.
+    // The protected resource URL is never a navigation or a PDF.js input.
+    const blob=d.blob||await readOriginal(d.peer,d.mid,d.f,ctl.signal);
+    if(!currentDocument(d))return;
+    d.blob=blob;
+    $('docSave').disabled=false;
+    docStatus.textContent=share?'Файл готов. Нажмите «Поделиться».':'';
+    if(d.pdf){
+      if(!share)docStatus.textContent='Открываю PDF…';
+      await displayPdf(d);
+      if(currentDocument(d)&&docStatus.textContent==='Открываю PDF…')docStatus.textContent='';
+      return;
     }
-    d.retry=null;
-    docStatus.textContent='';
+    // Bound both DOM expansion and synchronous parsing on small devices.
+    const limit=1024*1024;
+    const bytes=await blob.slice(0,limit).arrayBuffer();
+    if(!currentDocument(d))return;
+    const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes,{stream:blob.size>limit});
+    if(text.includes('\0'))throw Error();
+    d.text=text;
+    const lines=text.length<=65536&&text.split(/\r\n?|\n/);
+    d.markdown=lines&&lines.length<=2048&&lines.every(line=>line.length<=4096);
+    drawText(d);
+    if(blob.size>limit)docStatus.textContent='Показано начало файла. Сохранить можно целиком.';
   }catch{
     if(!currentDocument(d))return;
-    if(!saving)d.retry=page;
-    docStatus.textContent=saving?'Не удалось загрузить оригинал.':'Не удалось открыть. Можно повторить или сохранить оригинал.';
+    d.view?.abort();
+    d.retry=true;
+    docStatus.textContent=d.blob?'Не удалось открыть. Можно повторить или сохранить оригинал.':'Не удалось загрузить файл.';
   }finally{
     clearTimeout(timer);
     if(reader===d){
       d.job=null;
       if(!currentDocument(d))forgetDocument();
       else{
-        $('docSave').disabled=$('docControls').inert=false;
+        $('docControls').inert=false;
         documentControls(d);
       }
     }
   }
 }
-$('docPrev').onclick=()=>loadDocument(reader,reader.page-1);
-$('docNext').onclick=()=>loadDocument(reader,reader.page+1);
-$('docRetry').onclick=()=>loadDocument(reader,reader.retry);
-$('docZoom').onclick=()=>{
-  docContent.classList.toggle('zoom');
-  documentControls(reader);
-};
+$('docRetry').onclick=()=>loadDocument(reader);
 $('docSource').onclick=()=>{
   reader.raw=!reader.raw;
   drawText(reader);
@@ -7109,12 +7596,9 @@ $('docSource').onclick=()=>{
 };
 $('docSave').onclick=async e=>{
   const d=reader;
-  if(!e.isTrusted||!currentDocument(d)||d.job||document.hidden)return;
-  // PDF originals are opt-in. Do not use an expired activation to save
-  // after fetching, nor silently turn a cancelled share into a download.
-  if(!d.blob)return loadDocument(d,0,true);
+  if(!e.isTrusted||!currentDocument(d)||!d.blob||document.hidden)return;
   const name=cleanFilename(d.f.name);
-  if(!d.direct&&installedApp()&&document.documentElement.classList.contains('ios')){
+  if(!d.direct&&iosFiles()){
     const file=new File([d.blob],name,{type:d.pdf?'application/pdf':'text/plain'});
     try{
       if(!navigator.canShare?.({files:[file]}))throw Error();
@@ -7131,6 +7615,7 @@ $('docSave').onclick=async e=>{
   }
   saveBlob(d.blob,name);
 };
+function iosFiles(){return installedApp()&&document.documentElement.classList.contains('ios')}
 function makePicker(){
   $('fileInput')?.remove();
   const picker=document.createElement('input'),peer=state.selected,epoch=generation;
@@ -7164,6 +7649,8 @@ $('attachBtn').onclick=()=>{
 const incomingCache=new Map(),visibleIncoming=new Set(),failedThumbs=new WeakMap();
 const mediaThumb=()=>state.meta?.mediaThumb===1&&feature('mediaThumb');
 let incomingJob=null,incomingTimer=0,viewerJob=null,incomingRecovery=0;
+let sizeJob=null;
+const sizeReads=new WeakMap(),deniedSizes=new WeakMap();
 const incomingRoot=$('log');
 const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(entries=>{
   for(const entry of entries){
@@ -7215,8 +7702,13 @@ function cachedTile(peer,mid,f){
 function resetIncoming(forget=false){
   if($('viewer')?.open)$('viewer').close();
   forgetViewer();
-  clearTimeout(incomingTimer);
+  clearTimeout(incomingTimer);incomingTimer=0;
   incomingJob?.abort();incomingJob=null;
+  sizeJob?.abort();sizeJob=null;
+  for(const field of incomingRoot.querySelectorAll('.incoming-files .file-size')){
+    field.textContent='';
+    sizeReads.delete(field);
+  }
   const retain=!forget&&keepPreviews();
   for(const row of incomingRoot.querySelectorAll('.incoming-files.with-album')){
     for(const cover of row.querySelectorAll('.local-cover'))cover.remove();
@@ -7296,7 +7788,7 @@ function paintIncoming(row,files){
     [...grid.children].forEach((tile,i)=>tile.classList.toggle('pair',i<paired));
   }else grid?.remove();
   row.classList.toggle('with-album',!!grid?.childElementCount);
-  let stamp=grid?.childElementCount&&row.classList.contains('out')&&!row.querySelector('.mtopic,.thumb-error');
+  let stamp=grid?.childElementCount&&row.classList.contains('out')&&!row.querySelector('.mtopic,.thumb-error,.file-card');
   for(const el of row.querySelectorAll(':scope > .bound-file,:scope > .att')){
     el.hidden=!!grid?.querySelector(':scope > .granted[data-index="'+el.dataset.index+'"]');
     if(!el.hidden)stamp=false;
@@ -7329,6 +7821,7 @@ function incomingAllowed(){
       (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope));
 }
 function pumpIncoming(){
+  incomingTimer=0;
   const peer=state.selected,epoch=generation,family=receiptScope;
   if(!peer||!selected(peer,epoch)||!feature('files')||!incomingAllowed()||incomingJob||viewerJob||!incomingRoot.isConnected)return;
   if(reader)return;
@@ -7365,6 +7858,70 @@ function pumpIncoming(){
   }
   if(wait<Infinity)queueIncoming(wait);
   else if(fallback)fetchIncoming(fallback.row,peer,epoch,family,fallback.mid,fallback.f);
+  else if(!sizeJob&&!document.hidden&&!document.querySelector('dialog[open]'))
+    pumpSizes(peer,epoch,family,bounds,top,bottom);
+}
+// A long row can stay intersecting while individual cards scroll into view.
+// Never postpone a pending thumbnail, or open a second metadata slot.
+function checkVisibleSizes(){
+  if(!incomingTimer&&!sizeJob&&visibleIncoming.size)queueIncoming();
+}
+incomingRoot.addEventListener('scroll',checkVisibleSizes,{passive:true});
+window.addEventListener('resize',checkVisibleSizes);
+window.visualViewport?.addEventListener('resize',checkVisibleSizes);
+document.addEventListener('close',checkVisibleSizes,true);
+function pumpSizes(peer,epoch,family,bounds,top,bottom){
+  if(top>=bottom)return;
+  let wait=Infinity;
+  for(const row of visibleIncoming){
+    if(!row.isConnected)continue;
+    const mid=Number(row.dataset.row);
+    const message=state.messages.find(x=>x.peer===peer&&x.id===mid);
+    const files=message?grantedFiles(message):[];
+    for(const button of row.querySelectorAll('.bound-file[data-index]')){
+      const field=button.querySelector('.file-size');
+      if(!field)continue;
+      const f=files.find(x=>x.index===Number(button.dataset.index));
+      const key=f&&previewKey(peer,mid,f);
+      const previous=sizeReads.get(field);
+      if(previous&&previous.key!==key){field.textContent='';sizeReads.delete(field)}
+      if(!f||button.disabled||button.hidden||mediaHint(f)||deniedSizes.get(f)===key||tileRecord(peer,mid,f)?.denied)continue;
+      const retry=previous?.key===key;
+      if(retry&&!previous.retryAt)continue;
+      const rect=button.getBoundingClientRect();
+      if(!rect.width||!rect.height||rect.bottom<=top||rect.top>=bottom||rect.right<=bounds.left||rect.left>=bounds.right)continue;
+      if(retry&&previous.retryAt>performance.now()){
+        wait=Math.min(wait,previous.retryAt-performance.now());
+        continue;
+      }
+      fetchSize(field,peer,epoch,family,mid,f,key,retry);
+      return;
+    }
+  }
+  if(wait<Infinity)queueIncoming(wait);
+}
+// One display-only hint per visible grant. No original or decoder, no
+// fallback to a larger read, no dependency from explicit opens or saves.
+async function fetchSize(field,peer,epoch,family,mid,f,key,retry){
+  const ctl=sizeJob=new AbortController(),{token,index}=f;
+  const timer=setTimeout(()=>ctl.abort(),6000);
+  try{
+    const r=await fetch(originalPath(peer,mid,f)+'?size=1',{
+      headers:fileHeaders(peer),cache:'no-store',redirect:'error',priority:'low',signal:ctl.signal
+    }).catch(()=>null);
+    r?.body?.cancel().catch(()=>{});
+    if(r?.status===401||r?.status===403||r?.status===404)deniedSizes.set(f,key);
+    if(sizeJob!==ctl||!field.isConnected||!selected(peer,epoch)||family!==receiptScope||
+       !incomingAllowed()||document.hidden||currentFile(peer,mid,index)?.token!==token)return;
+    const transient=!r||r.status===408||r.status===429||r.status>=500;
+    sizeReads.set(field,{key,retryAt:!retry&&transient?performance.now()+1200:0});
+    const bytes=r?.headers.get('X-File-Size');
+    if(!ctl.signal.aborted&&r?.status===200&&r.headers.get('Content-Length')==='0'&&
+       /^[1-9]\d{0,7}$/.test(bytes)&&Number(bytes)<=52428800)field.textContent=fileSizeText(Number(bytes));
+  }finally{
+    clearTimeout(timer);
+    if(sizeJob===ctl){sizeJob=null;checkVisibleSizes()}
+  }
 }
 // Both image sizes are re-encoded PNGs under the same grant. A failed
 // thumbnail never authorizes a larger preview or an original.
@@ -7446,7 +8003,11 @@ function recoverIncoming(){
 window.addEventListener('online',recoverIncoming);
 window.addEventListener('gate-resume',recoverIncoming);
 window.addEventListener('pageshow',resumeIncoming);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!continuousTab())resumeIncoming()});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)sizeJob?.abort();
+  else if(continuousTab())checkVisibleSizes();
+  else resumeIncoming();
+});
 function photos(m){
   if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return [];
   return m.photos.slice(0,20).flatMap((id,i)=>{

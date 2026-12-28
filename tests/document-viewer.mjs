@@ -19,7 +19,7 @@ try{
   const p=await browser.newPage({viewport:{width:320,height:690},isMobile:true,hasTouch:true,serviceWorkers:'block'})
   p.setDefaultTimeout(6000)
   const errors=[],requests=[],downloads=[]
-  let pages='2',busy=true,slow=false,roots=0,resolves=0
+  let pages='02',busy=true,slow=false,roots=0,resolves=0
   p.on('pageerror',e=>errors.push(e.message))
   p.on('popup',()=>errors.push('popup'))
   p.on('download',d=>downloads.push(d))
@@ -48,10 +48,14 @@ try{
     if(path==='/api/fleet/snapshot')return json({peers:['echo','blue'].map(personality=>({personality,intelligence:'artificial',runtimes:[]}))})
     if(path==='/api/turns')return json({turns:[],hasOlder:false})
     if(path==='/api/messages')return json({messages:url.searchParams.get('peer')==='echo'?messages:[],hasOlder:false,sessionStarts:[]})
+    // Exercise the compatibility path; pdf-scroll.mjs uses the real worker.
+    if(path==='/pdf-display.js')return route.fulfill({status:404})
     if(path.startsWith('/api/owner-file/')){
       const [,,,peer,id,index,token]=path.split('/'),h=req.headers()
       if(peer!=='echo'||id!=='32'||files[index]?.token!==token||h['x-owner']!=='1'||h['x-session-family']!==family||
-         req.isNavigationRequest()||url.search&&!/^\?page=[12]$/.test(url.search))errors.push('invalid request')
+         req.isNavigationRequest()||url.search&&!/^\?(page=[12]|size=1)$/.test(url.search))errors.push('invalid request')
+      if(url.search==='?size=1')return route.fulfill({body:'',headers:{
+        'Content-Length':'0','X-File-Size':String(Buffer.byteLength(originals[index]))}})
       requests.push(index+url.search)
       if(slow)await wait(700)
       if(busy&&url.search){busy=false;return route.fulfill({status:429})}
@@ -101,19 +105,14 @@ try{
   await closed()
   assert.deepEqual(requests,['0'])
   await open(1)
-  await p.waitForSelector('#docContent img')
-  await p.tap('#docZoom')
-  assert(await p.evaluate(()=>$('docScroll').scrollWidth>$('docScroll').clientWidth))
-  pages='02'
-  await p.tap('#docNext')
   await p.waitForSelector('#docRetry')
-  assert.equal(await p.textContent('#docPage'),'1 / 2')
+  assert.equal(await p.locator('#docContent img').count(),0)
   pages='2'
   await p.tap('#docRetry')
-  await p.waitForFunction(()=>$('docPage').textContent==='2 / 2')
-  assert.deepEqual(requests,['0','1?page=1','1?page=1','1?page=2','1?page=2'])
-  await p.tap('#docSave')
-  await p.waitForFunction(()=>!!reader.blob&&!reader.job)
+  await p.waitForSelector('#docContent [data-page="2"] img')
+  assert.equal(await p.locator('#docContent img').count(),2)
+  assert.equal(await p.locator('#docZoom,#docNext,#docPrev').count(),0)
+  assert.deepEqual(requests,['0','1','1?page=1','1?page=1','1?page=1','1?page=2'])
   assert.equal(await p.evaluate(()=>shares.length),2)
   await p.tap('#docSave')
   await p.waitForFunction(()=>shares.length===3)
@@ -123,7 +122,7 @@ try{
   assert.deepEqual(await snapshot(),before)
   assert.equal(downloads.length,0)
   slow=true
-  const pending=p.waitForRequest(r=>r.url().includes('/echo/32/2/'))
+  const pending=p.waitForRequest(r=>r.url().includes('/echo/32/2/')&&!new URL(r.url()).search)
   await open(2)
   await pending
   await p.evaluate(()=>dispatchEvent(new Event('gate-forget-previews')))

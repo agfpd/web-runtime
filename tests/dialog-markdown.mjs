@@ -215,7 +215,9 @@ async function run(theme,scene){
       arrive(row(7,'x'.repeat(500),{dir:'out'}))
     })
     await bubble(6).locator('.bound-file').waitFor()
-    assert.equal(await bubble(6).locator('img,svg,a,iframe,object,script').count(),0)
+    // Only the attachment controls may contain icons, never the message body.
+    assert.equal(await bubble(6).locator('img,.md svg,a,iframe,object,script').count(),0)
+    await plain(bubble(6).locator('.md'))
     assert.equal(await bubble(7).locator('.mode-iap').count(),0)
     assert.equal(await p.evaluate(()=>String(getSelection())),literal)
     assert.equal(await work.getAttribute('aria-expanded'),'false')

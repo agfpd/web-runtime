@@ -6,11 +6,34 @@
 #docStatus {text-align:center;padding:6px 12px}
 #docStatus:empty,#docViewer [hidden] {display:none}
 #docViewer #docControls {justify-content:center;flex-wrap:wrap;font-variant-numeric:tabular-nums}
-#docPage {text-align:center;min-width:5em}
-#docPrev,#docNext {font-size:24px;line-height:1}
-#docScroll {flex:1;min-height:0;overflow:auto;overscroll-behavior-y:contain;background:var(--bg)}
 #docContent {width:min(100%,76ch);margin:auto;font-size:17px;line-height:1.55;padding:18px;user-select:text;-webkit-user-select:text}
 #docContent.source {white-space:pre-wrap}
-#docContent.pdf {padding:0;width:min(100%,960px)}
-#docContent.pdf.zoom {width:max(220%,960px)}
-#docContent.pdf img {display:block;width:100%;height:auto;background:white}
+.doc-frame {flex:1;min-height:0;position:relative}
+#docPage {
+  position:absolute;inset:12px auto auto 12px;background:#25252acf;color:#fff;
+  border-radius:16px;padding:5px 11px;font:600 13px/18px system-ui;
+  font-variant-numeric:tabular-nums;pointer-events:none;opacity:0;transition:opacity .2s
+}
+#docPage.visible {opacity:1}
+#docScroll {position:absolute;inset:0;overflow:auto;overscroll-behavior-y:contain;background:var(--bg)}
+#docScroll:has(.pdf) {background:var(--bg2);overflow-anchor:none;touch-action:pan-x pan-y}
+#docContent.pdf {padding:0;width:min(100%,960px);position:relative;transform-origin:0 0}
+.pdf-sheet {position:absolute;left:0;width:100%;overflow:hidden;display:grid;place-items:center;background:white;color:#111}
+.pdf-sheet :is(img,canvas) {display:block;width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
+.pdf-sheet button {z-index:1;color:#1679d1}
+/* PDF.js TextLayer geometry (Apache-2.0, see vendor/pdfjs). Only text;
+   no interactive annotations, forms or links from the PDF. */
+.pdf-text {
+  position:absolute;left:0;top:0;overflow:clip;transform-origin:0 0;text-align:initial;
+  line-height:1;letter-spacing:normal;word-spacing:normal;-webkit-text-size-adjust:none;text-size-adjust:none;
+  --min-font-size:1;--scale-round-x:1px;--scale-round-y:1px
+}
+.pdf-text :is(span,br) {
+  color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0 0;
+  user-select:text;-webkit-user-select:text;font-size:calc(var(--total-scale-factor)*var(--min-font-size)*var(--font-height,0px));
+  transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)))
+}
+.pdf-text ::selection {color:transparent;background:#1188ff55}
+.pdf-text[data-main-rotation="90"] {transform:rotate(90deg) translateY(-100%)}
+.pdf-text[data-main-rotation="180"] {transform:rotate(180deg) translate(-100%,-100%)}
+.pdf-text[data-main-rotation="270"] {transform:rotate(270deg) translateX(-100%)}

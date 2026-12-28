@@ -14,7 +14,8 @@ single-page client at `/` is the reference consumer; the API is plain JSON + SSE
 | `/api/send` | POST | JSON `{ peer, message, topic? }` **or** multipart (`peer`, `message`, `topic?`, `files`×N) → deliver from the owner's web identity; slash commands intercepted (below) |
 | `/api/photo-part`, `/api/photo-check`, `/api/photo-cancel` | POST | Temporary photo bytes, readiness or discard; no message, history, inbox or peer delivery |
 | `/api/file/<msgId>/<idx>` | GET | download a RECORDED attachment; `?download=1` forces attachment disposition |
-| `/api/owner-file/<peer>/<msgId>/<idx>/<token>` | GET | verified original, PNG tile (`?thumb=1`), larger preview (`?preview=1`) or one PDF page (`?page=N`) |
+| `/api/owner-file/<peer>/<msgId>/<idx>/<token>` | GET | verified original, size hint (`?size=1`), PNG tile (`?thumb=1`), larger preview (`?preview=1`) or fallback PDF page (`?page=N`) |
+| `/pdf-display.js`, `/pdf-worker.mjs` | GET | pinned local PDF.js modules, no query or Range |
 | `/api/peer/<p>/commands` | GET | composer menu: `{ control:[{name,hint}], aliases:[{name,preview}], activity }` |
 | `/api/peer/<p>/command` | POST | `{ command }` → daemon control verb via Fleet API |
 | `/api/activity?peer=<p>` | GET | SSE: live turn events for one peer (replays the current turn on connect) |
@@ -342,6 +343,13 @@ Use a fresh tab, preserving unsent drafts first.
 
 ### Document reader
 
+Document cards show a basename, type, and size where available. Local files
+can be removed individually before sending. Only visible remote cards request
+`?size=1` with the same grant and headers as a download. This returns an empty
+200 (Content-Length: 0) and a single `X-File-Size` (canonical decimal bytes,
+1–52428800) from the checked file descriptor. It does not read or hash the
+payload. This display hint never substitutes for verifying the full original.
+
 Tapping a granted TXT, MD, Markdown or PDF file opens a reader over the
 current chat. Close or one Back returns to the same chat. The history step
 is taken on tap, before any network read, including in a chat opened by a
@@ -355,11 +363,23 @@ plain text, up to the first MiB with a notice when truncated. Saving always
 uses the complete original. In an installed Apple app, Save offers the
 system share sheet (Save to Files); cancelling does not start a download.
 When file sharing is unavailable, a separate tap allows a browser download.
-PDF originals are fetched only on explicit request; tap Save again when
-ready. Reading does not trigger an original PDF download.
+Opening a PDF reads the verified original once into memory. It does not
+start a browser download. Save reuses those bytes in a fresh user gesture.
+The reader draws a small window of pages, including adjacent pages, in a
+continuous scroll surface. Pinch or double tap to zoom. A selection layer
+is provided where text can be extracted; there is no OCR.
 
-PDF preview requires a matching gateway and a macOS host supporting the
-sandboxed system decoder. The exact query `?page=N` accepts 1–99999 in
+The gateway must pin and serve the two packaged PDF.js assets to an
+authenticated session as `text/javascript` (no-store, nosniff, CSP
+`default-src 'none'; connect-src 'none'`). The page loads the display
+module on demand with integrity; add that exact SHA-256 to script-src,
+not a broad origin. The worker uses worker-src 'self'. See vendor/pdfjs
+for provenance. No document URL, scripting, form controls or external
+resources are passed to a viewer.
+
+If the local PDF engine cannot open a document, the same scrolling surface
+can use a matching gateway and a macOS host supporting the sandboxed
+system decoder. The exact query `?page=N` accepts 1–99999 in
 canonical decimal. Web verifies the same grant and SHA-256 as for the
 original, checks the PDF suffix and signature and passes bytes on stdin
 to a separate, time-limited CoreGraphics renderer. It returns just one PNG

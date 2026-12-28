@@ -13,6 +13,11 @@ function extOf(name) {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
 }
 
+function documentAttachment(f) {
+  const ext=extOf(f.name);
+  return !IMAGE_EXT.has(ext)&&!VIDEO_EXT.has(ext)&&!AUDIO_EXT.has(ext);
+}
+
 function renderAttachment(m, idx, images, preview=false, fallback=false) {
   const path = (m.attachments || [])[idx];
   const name = (m.attachmentNames || [])[idx] || String(path).split('/').pop() || 'file';
@@ -49,8 +54,9 @@ function pendingMedia(p,images){
       images.push({idx,name:(video?'Video ':'Photo ')+(idx+1),local:true,video,size});continue;
     }
     const name=f.name;
-    if(!full||VIDEO_EXT.has(extOf(name)))cards+=fileCard(name,' disabled');
-    else cards+=renderAttachment({attachments:[name],attachmentNames:[name],dir:'out'},0,images,true);
+    if(full&&(IMAGE_EXT.has(extOf(name))||AUDIO_EXT.has(extOf(name))))
+      cards+=renderAttachment({attachments:[name],attachmentNames:[name],dir:'out'},0,images,true);
+    else cards+=fileCard(name,null,f.size);
   }
   return cards;
 }
@@ -63,7 +69,8 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   const confirmed=attempt?attempt.status==='delivered':m.dir==='out' && m.peer===recipient && m.chatId && Number.isSafeInteger(m.id);
   const media=attempt?.files||m.files?.length||m.photos?.length||m.attachments?.length;
   const compact=!media&&!m.topic;
-  const prose=m.dir==='in'&&!media;
+  const files=grantedFiles(m);
+  const prose=m.dir==='in'&&(!media||files.some(documentAttachment));
   const source=m.dir==='in'&&m.runtime&&m.runtime!=='web';
   const speak=feature('tts') && m.dir==='in' && !!m.text;
   const d=new Date(m.ts);
@@ -75,7 +82,6 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
   const images=full?[]:photos(m);
-  const files=grantedFiles(m);
   const atts=attempt?pendingMedia(attempt,images):boundFiles(m,files,images);
   const stamp=images.length&&(!atts||images.length===files.length)&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
   const incoming=files.length&&m.peer===recipient;

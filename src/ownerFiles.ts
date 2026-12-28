@@ -56,10 +56,11 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
   async function download(req:Request,url:URL) {
     const match=/^\/api\/owner-file\/([a-z][a-z0-9-]{0,31})\/([1-9]\d{0,15})\/(0|[1-9]\d?)\/([a-f0-9]{64})$/.exec(url.pathname)
     // Exact opt-in only. All previews share one decoder slot and all grant checks.
+    const sizeOnly=url.search==='?size=1'
     const thumb=url.search==='?thumb=1'
     const page=/^\?page=[1-9]\d{0,4}$/.test(url.search)?Number(url.search.slice(6)):0
     const preview=!!page||thumb||url.search==='?preview=1'
-    if (!match || req.method!=='GET' || (url.search&&!preview) || req.headers.has('range') ||
+    if (!match || req.method!=='GET' || (url.search&&!preview&&!sizeOnly) || req.headers.has('range') ||
         match[1]!==req.headers.get('x-iapeer-peer') || !Number.isSafeInteger(Number(match[2]))) return miss()
     const m=lookup(Number(match[2]))
     if (!m || m.peer!==match[1] || m.id!==Number(match[2])) return miss()
@@ -74,6 +75,15 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
       try {
         const stat=await fh.stat()
         if(!stat.isFile() || stat.nlink!==1 || stat.size>max || stat.size<=0)return miss()
+        // Display hint only: never read the payload or authorize a subsequent
+        // download from this stat. The original still needs full verification.
+        if(sizeOnly){
+          if(req.signal.aborted||lookup(m.id)!==m)return miss()
+          return new Response(null,{status:200,headers:{
+            'content-length':'0','x-file-size':String(stat.size),'cache-control':'private, no-store',
+            'content-security-policy':"default-src 'none'; sandbox",'x-content-type-options':'nosniff',
+          }})
+        }
         // Only return the immutable verified snapshot, never reopen by path.
         let movie:{format:'mov'|'matroska',bin:string}|undefined
         if(preview&&!page){

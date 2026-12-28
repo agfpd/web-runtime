@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { MessageHub, startConsoleServer, type SendVerdict } from '../src/server.ts'
@@ -62,6 +62,27 @@ describe('console HTTP surface', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('text/html')
     expect(await res.text()).toContain('iapeer console')
+  })
+
+  test('PDF scripts are fixed, same-package assets served only on exact GETs', async () => {
+    for (const name of ['pdf-display.js', 'pdf-worker.mjs']) {
+      const url = base + '/' + name
+      const res = await fetch(url)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('text/javascript')
+      expect(res.headers.get('content-security-policy')).toBe("default-src 'none'; connect-src 'none'")
+      expect(res.headers.get('cache-control')).toContain('no-store')
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+      const expected = readFileSync(new URL('../vendor/pdfjs/' + name, import.meta.url))
+      expect(expected.length).toBeGreaterThan(0)
+      expect(Buffer.from(await res.arrayBuffer()).equals(expected)).toBe(true)
+      for (const suffix of ['?v=1', '?', '/'])
+        expect((await fetch(url + suffix)).status).toBe(404)
+      expect((await fetch(url, { headers: { Range: 'bytes=0-1' } })).status).toBe(404)
+      for (const method of ['HEAD', 'POST'])
+        expect((await fetch(url, { method })).status).toBe(405)
+    }
+    expect((await fetch(base + '/pdf-worker.js')).status).toBe(404)
   })
 
   test('GET /api/meta reports owner + runtime', async () => {

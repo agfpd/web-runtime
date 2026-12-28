@@ -5,13 +5,12 @@
     <button id="docSave">Сохранить</button>
   </div>
   <div id="docStatus" role="status"></div>
-  <div id="docScroll" tabindex="0"><article id="docContent"></article></div>
+  <div class="doc-frame">
+    <div id="docScroll" tabindex="0"><article id="docContent"></article></div>
+    <span id="docPage" hidden></span>
+  </div>
   <div id="docControls" class="tools" hidden>
     <button id="docRetry" hidden>Повторить</button>
-    <button id="docPrev" aria-label="Предыдущая страница">‹</button>
-    <span id="docPage" aria-live="polite"></span>
-    <button id="docNext" aria-label="Следующая страница">›</button>
-    <button id="docZoom">Увеличить</button>
     <button id="docSource">Исходник</button>
   </div>
 </dialog>

@@ -32,6 +32,29 @@ function mediaHint(f){
 function readableDocument(name){
   return ['txt','md','markdown','pdf'].includes(extOf(name));
 }
+function fileSizeText(bytes){
+  if(!Number.isSafeInteger(bytes)||bytes<1)return '';
+  if(bytes<1024)return bytes+' B';
+  const mb=bytes>=1048576;
+  return Number((bytes/(mb?1048576:1024)).toFixed(1))+(mb?' MB':' KB');
+}
+function fileLabel(name){
+  return String(name).split(/[\\/]/).pop().replace(/[\p{Cc}\p{Cf}]/gu,'_')||'attachment';
+}
+// Keep the extension and, where space allows, the distinguishing date or
+// revision. The text and accessible name always contain the full basename.
+function fileDetails(name,bytes){
+  const ext=extOf(name),suffix=ext?name.slice(name.lastIndexOf('.')):'';
+  const stem=name.slice(0,name.length-suffix.length);
+  const tail=stem.length>15&&ext.length<=5&&stem.match(/(?:\d{2,4}[-_.]\d{2}[-_.]\d{2,4}|\d{1,8}|[\p{L}\p{N}]{4})$/u)?.[0]||'';
+  const type=/^[a-z0-9]{1,5}$/.test(ext)?ext.toUpperCase():ext==='markdown'?'MD':'File';
+  return '<span class="file-icon" aria-hidden="true">'+ICON_FILE+'</span>'+
+    '<span class="file-details"><span class="file-name cname"><bdi><span>'+esc(stem.slice(0,stem.length-tail.length))+
+    '</span>'+esc(tail)+'</bdi><span>'+esc(suffix)+'</span></span>'+
+    '<span class="file-meta">'+type+'<span class="file-size csize">'+fileSizeText(bytes)+'</span></span></span>';
+}
+const FILE_SHARE=SVG_('<path d="M8 9H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2M12 15V2m-4 4 4-4 4 4"/>');
+const FILE_DOWNLOAD=SVG_('<path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12m-5-5 5 5 5-5"/>');
 // Stable markup, independent of the transient preview cache. Let the
 // observer fill a slot in place so turn updates never restart playback.
 function boundFiles(m,files,images){
@@ -42,16 +65,22 @@ function boundFiles(m,files,images){
       images.push({idx:i,video,grant:true});
       if(video)return '';
     }
-    // Legacy standalone attachments keep their original controls.
-    if(full&&m.attachments?.[i]&&!(f&&readableDocument(f.name)))return renderAttachment(m,i,images,false,media);
+    // Preserve standalone media controls and older unbound attachments.
+    if(full&&m.attachments?.[i]&&(!f||!documentAttachment(f)))
+      return renderAttachment(m,i,images,false,media);
     return f?fileCard(f.name,(media?' hidden':'')+' data-mid="'+m.id+'" data-index="'+i+'"'):'';
   }
   if(full&&m.attachments?.length)return m.attachments.map((_,i)=>render(files.find(f=>f.index===i),i)).join('');
   return files.map(f=>render(f,f.index)).join('');
 }
-function fileCard(name,attrs){
-  if(readableDocument(name))return '<button class="bound-file document"'+attrs+' aria-label="Открыть '+esc(name)+'">'+ICON_FILE+'<span>'+esc(name)+'</span></button>';
-  return '<button class="bound-file"'+attrs+'>Download · '+esc(name)+'</button>';
+function fileCard(filename,attrs,bytes){
+  const name=fileLabel(filename),details=fileDetails(name,bytes),title=' title="'+esc(name)+'"';
+  if(!attrs)return '<button class="bound-file" disabled'+title+'>'+details+'</button>';
+  if(!readableDocument(name))
+    return '<button class="bound-file"'+attrs+title+' aria-label="Download '+esc(name)+'">'+details+FILE_DOWNLOAD+'</button>';
+  return '<div class="file-card">'+
+    '<button class="bound-file document"'+attrs+title+' aria-label="Открыть '+esc(name)+'">'+details+'</button>'+
+    '<button class="file-share" title="Share / Save" aria-label="Share / Save '+esc(name)+'">'+FILE_SHARE+'</button></div>';
 }
 function originalPath(peer,mid,f){
   return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
@@ -103,14 +132,18 @@ async function downloadOriginal(e,button,mid,index){
   const timer=setTimeout(()=>ctl.abort(),210000);
   const label=button.textContent;
   if(play)openMovie(button,mid,f,ctl);
-  else {button.disabled=true;button.textContent='Downloading…'}
+  else {
+    button.disabled=true;
+    if(saveMovie)button.textContent='Downloading…';
+    else button.setAttribute('aria-busy','true');
+  }
   const valid=()=>button.isConnected&&downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked()&&
     (!play||movie?.ctl===ctl&&$('movieViewer').open);
   try{
     const blob=saveMovie?movie.blob:await readOriginal(peer,mid,f,ctl.signal);
     if(!valid())return;
     const name=cleanFilename(f.name);
-    const safe=/\.(txt|png|jpe?g|webp|gif|mp3|mp4|mov|m4v|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
+    const safe=/\.(txt|md|markdown|png|jpe?g|webp|gif|mp3|mp4|mov|m4v|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
     const type=video&&await movieType(blob,ext);
     if(!valid()||ctl.signal.aborted)return;
     if(play){
@@ -136,15 +169,19 @@ async function downloadOriginal(e,button,mid,index){
       else showSendError(ctl.signal.aborted?'Download timed out after 210 s · no file saved':failure);
     }
   }finally{
-    if(!play){button.disabled=false;if(prepared?.button!==button)button.textContent=label}
+    if(!play){
+      button.disabled=false;button.removeAttribute('aria-busy');
+      if(saveMovie&&prepared?.button!==button)button.textContent=label;
+    }
     if(play&&movie?.ctl===ctl&&document.hidden)forgetMovie();
     clearTimeout(timer);if(downloadJob===ctl)downloadJob=null;
   }
 }
 $('log').addEventListener('click',e=>{
-  const button=e.target.closest('.bound-file,.videoPlay');
+  const share=e.target.closest('.file-share');
+  const button=share?share.closest('.file-card')?.querySelector('.document'):e.target.closest('.bound-file,.videoPlay');
   if(!button||!e.isTrusted||button.disabled||!feature('files'))return;
   const mid=Number(button.closest('.msg').dataset.row),index=Number(button.dataset.index);
-  if(button.classList.contains('document'))openDocument(mid,currentFile(state.selected,mid,index));
+  if(button.classList.contains('document')&&(!share||iosFiles()))openDocument(mid,currentFile(state.selected,mid,index),!!share);
   else downloadOriginal(e,button,mid,index);
 });

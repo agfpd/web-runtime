@@ -76,6 +76,9 @@ import clientHtmlRaw from './client.html' with { type: 'text' }
 // .txt, а не .js — иначе tsc пытается типизировать его как модуль проекта, хотя
 // это ресурс, который мы отдаём браузеру строкой.
 import swJsRaw from './sw.txt' with { type: 'text' }
+// Ship exact source bytes in the compiled server, never run the PDF scripts in Bun.
+import pdfDisplay from '../vendor/pdfjs/pdf-display.js' with { type: 'text' }
+import pdfWorker from '../vendor/pdfjs/pdf-worker.mjs' with { type: 'text' }
 
 const clientHtml = clientHtmlRaw as unknown as string
 const swJs = swJsRaw as unknown as string
@@ -450,6 +453,19 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
       if (path === '/' || path === '/index.html') {
         if (method !== 'GET') return json(405, { error: 'method not allowed' })
         return new Response(clientHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+      }
+
+      if (path === '/pdf-display.js' || path === '/pdf-worker.mjs') {
+        if (method !== 'GET') return json(405, { error: 'method not allowed' })
+        if (req.url !== url.origin + path || req.headers.has('range')) return json(404, {})
+        return new Response(path === '/pdf-display.js' ? pdfDisplay : pdfWorker, {
+          headers: {
+            'content-type': 'text/javascript',
+            'content-security-policy': "default-src 'none'; connect-src 'none'",
+            'cache-control': 'private, no-store',
+            'x-content-type-options': 'nosniff',
+          },
+        })
       }
 
       // ── PWA: установка консоли как приложения («На экран Домой» на iOS) ─────

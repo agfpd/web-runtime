@@ -1,6 +1,59 @@
-.bound-file {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
-.bound-file.document {display:flex;align-items:center;gap:7px;padding-inline:12px;text-align:start;background:var(--bg);color:var(--tint)}
-.bound-file.document svg {width:19px;height:19px;flex:none}
+/* File cells use the same two lines in the composer and in the transcript.
+   The action column is outside the open target, never a nested button. */
+.file-card,.msg>.bound-file,.file-chip {
+  --file-accent:var(--tint);--file-fill:var(--bg2);--file-text:var(--label);
+  --file-gap:9px;--file-icon:40px;--file-action:44px;
+  color:var(--file-text);background:var(--file-fill)
+}
+.out>:is(.file-card,.bound-file) {
+  --file-accent:var(--out-bubble-text);--file-text:var(--out-bubble-text);--file-fill:#0002
+}
+.bound-file,.file-share {
+  display:flex;align-items:center;min-width:0;min-height:44px;margin:0;padding:0;
+  background:none;color:inherit;border:0;border-radius:12px;text-align:start;cursor:pointer
+}
+.file-card,.msg>.bound-file {display:flex;width:330px;max-width:100%;border-radius:14px;margin-top:6px}
+.bound-file {flex:auto;gap:var(--file-gap);padding:9px 0 9px var(--file-gap)}
+.bound-file:disabled {padding-right:var(--file-gap)}
+.file-icon {
+  display:grid;place-items:center;flex:none;width:var(--file-icon);height:var(--file-icon);border-radius:50%;
+  color:var(--file-accent);background:color-mix(in srgb,currentColor 12%,transparent)
+}
+.file-icon svg {width:66%;height:66%}
+.file-details {flex:auto;min-width:0;white-space:nowrap;container:file / inline-size}
+.file-name {display:flex;direction:ltr;white-space:pre;font:550 15px/20px system-ui}
+.file-name>* {overflow:hidden;text-overflow:ellipsis}
+.file-name>span {flex:none;max-width:calc(100% - 1.8em)}
+@container file (min-width:135px) {
+  .file-name bdi {display:flex}
+  .file-name bdi>span {overflow:hidden;text-overflow:ellipsis}
+}
+@media (max-width:359px) {
+  .file-card,.msg>.bound-file {--file-gap:6px;--file-icon:36px}
+  .file-name {font-size:14px}
+}
+.file-meta {
+  display:block;overflow:hidden;text-overflow:ellipsis;
+  font:400 13px/18px system-ui;font-variant-numeric:tabular-nums;
+  color:color-mix(in srgb,var(--file-text) 68%,var(--file-fill))
+}
+.out .file-meta {color:#fffe}
+.file-size:not(:empty)::before {content:' · '}
+.file-share,.bound-file>svg {flex:none;width:var(--file-action);color:var(--file-accent);justify-content:center}
+.file-share svg,.bound-file>svg,.file-chip button svg {height:21px;width:21px;display:block}
+.bound-file>svg {margin-inline:calc((var(--file-action) - 21px) / 2)}
+:is(.bound-file,.file-share):focus-visible {outline:2px solid var(--file-accent);outline-offset:-2px}
+:is(.bound-file,.file-share):active,.bound-file[aria-busy] {opacity:.65}
+.bound-file[aria-busy] {cursor:progress}
+@media (prefers-reduced-motion:no-preference) {
+  .bound-file[aria-busy]>svg {border:2px solid;border-right-color:transparent;border-radius:50%;animation:video-wait 1s linear infinite}
+  .bound-file[aria-busy]>svg>* {display:none}
+}
+#log .msg.in.prose.with-album {width:auto;max-width:100%}
+#log .msg.in.prose.with-album>.album {max-width:var(--album-width)}
+#log .msg.in.prose.with-album>:is(.mtext:not(:empty),.mmeta) {padding:0}
+.out.with-album>:is(.file-card,.bound-file) {margin-inline:10px;max-width:calc(100% - 20px)}
+#log .optimistic:has(>.bound-file) .cancel-upload:not(.photo-remove) {position:static;margin-top:5px}
 .movieSlot {overflow:hidden}
 .movieSlot video,.movieExpand,.videoPlay {position:absolute;inset:0;width:100%;height:100%;border:0;padding:0}
 .movieSlot video {object-fit:contain;background:#101218}
@@ -12,7 +65,6 @@
 .movieSlot.playing .videoPlay {visibility:hidden}
 .movieSlot.playing:not(:only-child) video {object-fit:cover}
 .incoming-files :is(.bound-file,.att)[hidden] {display:none}
-.incoming-files.with-album>.bound-file {margin-inline:10px;max-width:calc(100% - 20px)}
 #chips {padding-inline:4px;align-items:center}
 #chips .chip button {min-width:44px;min-height:44px;color:var(--label)}
 #chips .chip {background:var(--bg2);padding:0 1px 0 6px;gap:2px;min-height:44px}
@@ -53,7 +105,13 @@
 #waitSend button {min-height:44px;background:none;border:none;color:var(--tint);font:inherit;cursor:pointer}
 #chips button:focus-visible {outline:2px solid var(--tint);outline-offset:-2px}
 #chips .chip:has(img) :is(.cname,.csize){display:none}
-#chips .chip .cname {max-width:102px}
-#chips .chip .csize {display:none}
+#chips .file-chip {
+  --file-icon:30px;--file-gap:6px;gap:var(--file-gap);width:clamp(200px,55vw,234px);min-height:52px;
+  padding-left:var(--file-gap);color:var(--file-text)
+}
+#chips .file-chip .file-name {font:550 14px/18px system-ui;max-width:none}
+#chips .file-chip .file-meta {font-size:12px;line-height:16px}
+#chips .file-chip .file-size {color:inherit}
+#chips .file-chip button {display:grid;place-items:center;padding:0;color:var(--secondary-label)}
 #speechNotice:not([hidden]) {position:absolute;bottom:calc(var(--comp-h) + 9px);left:50%;transform:translateX(-50%);z-index:5;background:var(--bg2);border:1px solid var(--separator);border-radius:20px;padding-left:15px;display:flex;align-items:center;font-size:14px;width:max-content;max-width:95%}
 #speechNotice button {font:inherit;color:var(--label);background:none;border:0;min-height:44px;min-width:44px;cursor:pointer}

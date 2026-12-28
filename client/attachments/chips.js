@@ -50,8 +50,11 @@ function renderChips(){
         }
       }
     }else{
-      chip.innerHTML='<span class="cname">'+esc(f.name)+'</span><span class="csize">'+Math.ceil(f.size/1024)+' KB</span>';
-      btn.textContent='✕';
+      chip.classList.add('file-chip');
+      chip.title=fileLabel(f.name);
+      chip.innerHTML=fileDetails(chip.title,f.size);
+      btn.setAttribute('aria-label','Remove attachment '+chip.title);
+      btn.innerHTML=SVG_('<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6m0-6-6 6"/>');
     }
     btn.disabled=checking;
     btn.onclick=()=>{

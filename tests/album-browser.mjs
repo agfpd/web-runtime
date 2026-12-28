@@ -44,6 +44,7 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
           const preview=url.search==='?preview=1',headers=req.headers()
           if(kind!=='owner-file'||peer!=='blue'||messages[id-1]?.files[index]?.token!==token||
              (gate?headers['x-session-family']!==family||headers['x-owner']!=='1':headers['x-iapeer-peer']!==peer))errors.push('invalid grant')
+          if(url.search==='?size=1')return route.fulfill({body:'',headers:{'Content-Length':'0','X-File-Size':'42'}})
           ;(preview?previews:originals).push([id,index])
           if(preview&&id==='1')return route.fulfill({status:404})
           if(!preview&&slow)await new Promise(resolve=>setTimeout(resolve,750))
