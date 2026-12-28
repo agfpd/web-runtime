@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 
 function fixture({gate,family,endpoint,endpointHash}){
+  Object.defineProperty(navigator,'standalone',{value:true})
   if(gate){
     window.gateReady=true
     window.gateVerifiedFamily=family
@@ -69,9 +70,11 @@ function fixture({gate,family,endpoint,endpointHash}){
   }
   window.notify=route=>{
     const event=new Event('message')
-    Object.assign(event,{origin:location.origin,source:reg.active,ports:[{postMessage(){}}],
+    let ack=false
+    Object.assign(event,{origin:location.origin,source:reg.active,ports:[{postMessage(m){ack=m.ok}}],
       data:{type:gate?'gate-reply':'web-reply',route:route.repeat(32)}})
     sw.dispatchEvent(event)
+    return ack
   }
   window.fetch=async(input,opts={})=>{
     const url=new URL(input,location.href),path=url.pathname
@@ -112,7 +115,7 @@ function fixture({gate,family,endpoint,endpointHash}){
       settings.subscriptionId=crypto.randomUUID().replaceAll('-','')
       return json({ok:true})
     }
-    if(path===api+'resolve')return json({peer:'boris',id:({a:30,b:42,c:1,d:4})[body.route[0]]})
+    if(path===api+'resolve')return json({peer:'boris',id:({a:30,b:42,c:1,d:4,e:38,f:42})[body.route[0]]})
     return json(rows[path]||{})
   }
 }
@@ -137,7 +140,13 @@ try{
     await p.goto(url+(phone?'#reply='+'b'.repeat(32):''))
     if(!phone)await p.click('.peer[data-peer=boris]')
     await p.waitForFunction(()=>views.at(-1)?.body.peer==='boris'&&state.previews.size===7)
-    if(phone)await p.waitForSelector('.msg.push-target[data-row="42"]')
+    if(phone){
+      await p.waitForSelector('.msg.push-target[data-row="42"]')
+      // openWindow may also deliver the click after the fragment was consumed.
+      assert(await p.evaluate(()=>notify('b')))
+      await p.waitForFunction(()=>!gatePendingReply())
+      assert.equal(await p.evaluate(()=>calls.filter(c=>c.path.endsWith('/resolve')).length),1)
+    }
     assert(await p.evaluate(()=>!!window.finishTurns&&state.historyLoading.boris&&chatLog.querySelectorAll('.msg').length===40))
     assert.equal(await p.evaluate(()=>location.hash),'')
     await p.evaluate(()=>window.finishTurns())
@@ -216,7 +225,7 @@ try{
     }
     await target('a',30)
     await shot('target')
-    await target('b',42)
+    await target('f',42)
     const olderBefore=await p.evaluate(()=>state.olderBefore.boris)
     assert.equal(await p.locator('.msg[data-row="4"]').count(),0)
     await target('d',4)
@@ -248,6 +257,25 @@ try{
     await p.evaluate(()=>selectPeer('linus'))
     await p.waitForFunction(()=>views.at(-1)?.body.peer==='linus')
     assert.equal(await p.evaluate(()=>views.at(-2)?.body.peer),'')
+    await p.fill('#input','Other draft')
+    const n=await p.evaluate(gate=>{
+      if(gate){document.body.inert=true;dispatchEvent(new Event('gate-suspend'))}
+      return calls.filter(c=>c.path.endsWith('/resolve')).length
+    },gate)
+    assert(await p.evaluate(()=>notify('e')))
+    if(gate){
+      assert.deepEqual(await p.evaluate(()=>[state.selected,calls.filter(c=>c.path.endsWith('/resolve')).length]),['linus',n])
+      await p.evaluate(()=>{document.body.inert=false;dispatchEvent(new Event('gate-resume'))})
+    }
+    await p.waitForSelector('.msg.push-target[data-row="38"]')
+    assert.deepEqual(await cursor(),['Черновик',2,5])
+    await p.evaluate(()=>selectPeer('linus'))
+    await p.waitForFunction(()=>views.at(-1)?.body.peer==='linus')
+    // Losing the ACK must not undo a subsequent manual choice or consume again.
+    assert(await p.evaluate(()=>notify('e')))
+    await p.waitForFunction(()=>!gatePendingReply())
+    assert.deepEqual(await p.evaluate(()=>[state.selected,$('input').value,calls.filter(c=>c.path.endsWith('/resolve')).length]),
+      ['linus','Other draft',n+1])
     await p.evaluate(()=>{window.fakeEndpoint='https://device.invalid/other';beat()})
     await p.waitForFunction(()=>views.at(-1)?.body.peer==='')
     await p.click('#chatPeer')

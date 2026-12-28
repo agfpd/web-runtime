@@ -9799,9 +9799,14 @@ async function changePush(e,enable){
 // A locator cannot select a peer by itself. Only the current authenticated
 // family can resolve it, once, against the live subscription and directory.
 let pendingReply=null;
+// A cold fragment and worker retries may arrive on either side of a
+// completed resolve. ACK duplicates without superseding a newer choice.
+const receivedReplies=new Set();
 window.gatePendingReply=()=>pendingReply?.route||null;
 function acceptReply(route){
-  if(typeof route!=='string'||!/^([0-9a-f]{32})$/.test(route))return false;
+  if(!isPushId(route))return false;
+  receivedReplies.add(route);
+  if(receivedReplies.size>8)receivedReplies.delete(receivedReplies.values().next().value);
   cancelEdge();
   replyJump?.abort();
   chatLog.querySelector('.push-target')?.classList.remove('push-target');
@@ -9940,7 +9945,8 @@ takeReplyFragment();
 window.addEventListener('hashchange',takeReplyFragment);
 navigator.serviceWorker?.addEventListener?.('message',e=>{
   if(e.origin!==location.origin||e.source?.scriptURL!==new URL(full?'/sw.js':'/gate-sw.js',location.origin).href||
-     e.data?.type!==(full?'web-reply':'gate-reply')||!acceptReply(e.data.route))return;
+     e.data?.type!==(full?'web-reply':'gate-reply'))return;
+  if(!receivedReplies.has(e.data.route)&&!acceptReply(e.data.route))return;
   e.ports[0]?.postMessage({ok:true});
 });
 for(const type of ['gate-resume','focus','pageshow','online','popstate'])

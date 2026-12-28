@@ -57,37 +57,69 @@ async function notify(event) {
   }
 }
 
+// A locator can be spent by exactly one window. Finish choosing that
+// window *before* posting, even if focus rejects. A lost ACK is not
+// permission to launch a competing document or reload someone's draft.
+let clickEpoch = 0
 async function openReply(route) {
+  const epoch = ++clickEpoch
   const target = new URL('/', self.location.origin)
-  if (locator(route)) {
-    target.hash = 'reply=' + route
-    try {
-      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-      const client = windows.find(c => {
-        const url = new URL(c.url)
-        return url.origin === target.origin && ['/', '/auth/'].includes(url.pathname) && c.frameType !== 'nested'
-      })
-      if (client) {
-        const channel = new MessageChannel()
-        let timer
-        try {
-          const ack = new Promise(resolve => {
-            channel.port1.onmessage = e => resolve(e.data?.ok === true)
-            timer = setTimeout(() => resolve(false), 900)
-          })
-          const focused = client.focus()
-          client.postMessage({ type: 'gate-reply', route }, [channel.port2])
-          if (await focused && await ack) return
-        } finally { clearTimeout(timer); channel.port1.close() }
-      }
-    } catch { /* cold start for an unavailable or old client */ }
+  if (!locator(route)) return self.clients.openWindow(target.href)
+  target.hash = 'reply=' + route
+  const eligible = c => {
+    if (!c?.url || c.frameType === 'nested') return false
+    const url = new URL(c.url)
+    return url.origin === target.origin && ['/', '/auth/'].includes(url.pathname)
   }
-  await self.clients.openWindow(target.href)
+  const windows = async () => {
+    try {
+      return (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter(eligible)
+    } catch { return [] }
+  }
+  const foreground = list => list.find(c => c.focused) || list.find(c => c.visibilityState === 'visible')
+  const list = await windows()
+  if (epoch !== clickEpoch) return
+  let client = foreground(list) || list[0]
+  if (client) {
+    try { await client.focus() }
+    catch { client = foreground(await windows()) }
+  }
+  if (epoch !== clickEpoch) return
+  if (!client) {
+    try { client = await self.clients.openWindow(target.href) }
+    catch { client = null } // the OS may already have started the app
+    if (client?.url === 'about:blank') client = null
+    if (client && !eligible(client)) return
+  }
+
+  // A standalone app may start at its root without the fragment or
+  // expose its WindowClient before the message listener is installed.
+  // Retry only the local handoff, never the authenticated resolve.
+  for (const delay of [250, 750, 2000, 500]) {
+    if (!client) {
+      const visible = (await windows()).filter(c => c.visibilityState === 'visible')
+      if (visible.length === 1) client = visible[0]
+    }
+    if (epoch !== clickEpoch) return
+    const channel = new MessageChannel()
+    let timer
+    try {
+      const ack = new Promise(resolve => {
+        channel.port1.onmessage = e => resolve(e.data?.ok === true)
+        timer = setTimeout(() => resolve(false), delay)
+      })
+      try { client?.postMessage({ type: 'gate-reply', route }, [channel.port2]) }
+      catch { /* wait for the window to be ready */ }
+      if (await ack) return
+    } finally { clearTimeout(timer); channel.port1.close() }
+  }
 }
 
 self.addEventListener('push', event => event.waitUntil(notify(event)))
 self.addEventListener('notificationclick', event => {
-  const route = event.notification.data?.route
+  const { data, tag } = event.notification
+  // The tag is a second copy of this notification's random locator.
+  const route = data?.route ?? (typeof tag === 'string' && tag.startsWith('reply-') ? tag.slice(6) : null)
   event.notification.close()
   event.waitUntil(openReply(route))
 })
