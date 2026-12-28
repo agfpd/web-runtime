@@ -67,12 +67,14 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   const metaBits = [];
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
   const confirmed=attempt?attempt.status==='delivered':m.dir==='out' && m.peer===recipient && m.chatId && Number.isSafeInteger(m.id);
-  const media=attempt?.files||m.files?.length||m.photos?.length||m.attachments?.length;
+  const unavailable=m.dir==='in'&&Array.isArray(m.unavailableFiles)
+    ?m.unavailableFiles.filter(name=>typeof name==='string'&&name.trim()):[];
+  const media=attempt?.files||m.files?.length||m.photos?.length||m.attachments?.length||unavailable.length;
   const compact=!media&&!m.topic;
   const files=grantedFiles(m);
-  const prose=m.dir==='in'&&(!media||files.some(documentAttachment));
+  const prose=m.dir==='in'&&(!media||unavailable.length||files.some(documentAttachment));
   const source=m.dir==='in'&&m.runtime&&m.runtime!=='web';
-  const speak=feature('tts') && m.dir==='in' && !!m.text;
+  const speak=feature('tts') && m.dir==='in' && !!m.text?.trim();
   const d=new Date(m.ts);
   const time=Number.isFinite(d.getTime())?String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
   const checks=confirmed?'<svg class="confirmed" role="img" aria-label="Confirmed by server, not a read receipt" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><title>Confirmed by server, not a read receipt</title><path d="M1 5l3 3 6-7M7 7l1 1 6-7"/></svg>':attempt?'<svg class="sending-check" role="img" aria-label="Sending, not confirmed" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5l3 3 6-7"/></svg>':'';
@@ -82,7 +84,7 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
   const images=full?[]:photos(m);
-  const atts=attempt?pendingMedia(attempt,images):boundFiles(m,files,images);
+  const atts=attempt?pendingMedia(attempt,images):boundFiles(m,files,images)+unavailable.map(name=>unavailableFile(name,m.outputPending)).join('');
   const stamp=images.length&&(!atts||images.length===files.length)&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
   const incoming=files.length&&m.peer===recipient;
   return '<div class="msg ' + esc(m.dir) + (prose?' prose':'') + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +

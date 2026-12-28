@@ -7,6 +7,9 @@ function plain(x:string){
   return x.replace(/\\+(?:u00([\da-f]{2})|x([\da-f]{2})|(["'/\\]))|%([\da-f]{2})/ig,(_,a,b,c,d)=>c??String.fromCharCode(parseInt(a||b||d,16)))
     .replace(/&lt;/ig,'<').replace(/&quot;/ig,'"').replace(/[\u200b-\u200f\ufeff]/g,'')
 }
+// Raw UTF-8 documents may be large and already decoded; avoid the chat
+// envelope and escaped-log transformations when inspecting their bytes.
+export function containsCredential(value:string){return credential.test(value)}
 export function restricted(value:string){
   if(typeof value!=='string')return true
   const x=plain(value)

@@ -243,7 +243,7 @@ export class PushDispatcher {
       if (status) await this.broadcast(status)
       return
     }
-    const body = m.text?.trim()
+    const body = m.text?.trim()&&!m.text.includes(':codex-file-citation{')
       ? previewText(m.text)
       : m.attachments?.length
         ? `attachment (${m.attachments.length})`

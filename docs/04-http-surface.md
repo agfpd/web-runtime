@@ -458,6 +458,20 @@ For single-photo geometry and viewport changes, run
   `WEB_RUNTIME_MAX_UPLOAD_MB`, default 50 MB).
 - **Peer → browser**: envelope `<attachments>` paths are recorded on the message;
   direct clients also support legacy `/api/file/<msgId>/<idx>` attachments.
+- **Native Codex outputs**: a standalone `:codex-file-citation` paragraph with
+  `purpose="output"` can produce a normal `files` grant on a proved final answer.
+  The server matches the supervisor thread to the author's registered working
+  directory. Only publishable documents and images under its dedicated `output/`
+  tree qualify. Keep secrets, scratch data and shared directories outside it.
+  Links, unsafe names, later changes and unrecognized formats are not imported.
+  At most 20 files and 50 MiB total are captured per answer. Original bytes are
+  snapshotted under the private history directory and checked by digest on read.
+  There is no path parameter or legacy attachment slot for this feature.
+  Missing or rejected items project as basename-only `unavailableFiles`.
+  On upgrade, `outputPending` can temporarily mark a row awaiting independent
+  replay of its original speech event. Re-read that same row via the ordinary
+  history cursor; there is no repeat delivery or notification. User text, IAP
+  text, commentary, code examples and source citations never authorize a file.
 - **Allowlist invariant**: `/api/file` serves ONLY paths recorded inside console
   messages — there is deliberately no free-form path parameter; the console must never
   become an arbitrary file-read oracle. Inline `content-type` is limited to a media

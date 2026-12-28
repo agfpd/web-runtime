@@ -1,4 +1,39 @@
 // ── chat history ─────────────────────────────────────────────────────────────
+// Only during migration. Re-read an already visible row, never consume the
+// delivery cursor or replay the other messages returned on the same page.
+let outputRead=false;
+function scheduleOutputRefresh(delay=1200){
+  if(outputRead)return;
+  outputRead=true;
+  setTimeout(async()=>{
+    const peer=state.selected,scope=receiptScope,generation=readGeneration;
+    const valid=()=>peer&&state.selected===peer&&snapshotAllowed(scope)&&generation===readGeneration&&allowed(peer);
+    let repaint=false;
+    try{
+      if(!valid()||pausedTab())return;
+      const pending=ledgerMessages(peer).filter(m=>m.outputPending===true);
+      if(!pending.length)return;
+      const after=pending[0].id-1;
+      const {status,body}=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&after='+after+'&limit=40',{cache:'no-store'});
+      if(!valid()||status!==200||!Array.isArray(body?.messages)||body.messages.length>40)return;
+      const through=body.hasMore?(body.nextAfter??body.messages.at(-1)?.id):Infinity;
+      for(const m of pending){
+        const next=body.messages.find(n=>n?.id===m.id&&n.peer===peer&&n.dir==='in'&&
+          n.runtime==='codex'&&n.ts===m.ts);
+        const i=state.messages.indexOf(m);
+        if(i<0||next?.outputPending||(!next&&!(m.id<=through)))continue;
+        state.messages[i]=next||{...m,outputPending:false};
+        repaint=true;
+      }
+    }catch{}finally{
+      outputRead=false;
+      if(repaint&&valid())renderLog(true);
+      if(state.selected&&ledgerMessages(state.selected).some(m=>m.outputPending))
+        scheduleOutputRefresh(Math.min(delay*2,15000));
+    }
+  },delay);
+}
+
 function mergeMessages(list) {
   let added = 0;
   for (const m of list) {

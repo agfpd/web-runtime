@@ -22,6 +22,7 @@ function excerpt(m: ConsoleMessage): { preview: string } | { reason: string } {
   // The caption is the ordinary message body. Only the fact of attachment
   // is needed, and even the fixed fallback goes through the preview grant.
   const neutral = { preview: m.attachments?.length ? 'Вложение' : 'Новое сообщение' }
+  if(m.text.includes(':codex-file-citation{'))return neutral
   const raw = m.text.slice(0, 1024).replace(/\r\n?|[\u2028\u2029]/g, '\n')
   // Never turn an envelope into an excerpt. Strip URL tokens before shortening,
   // including markup, query and fragment; reject ambiguous control characters.

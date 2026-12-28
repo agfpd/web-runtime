@@ -395,7 +395,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
 
   const findMessage = (id: number): ConsoleMessage | undefined => opts.store?.get(id) ?? opts.hub.find(id)
 
-  const bound = ownerFiles(opts.owner,env,findMessage)
+  const bound = ownerFiles(opts.owner,env,findMessage,opts.dialog)
   const recordSystem = (peer: string, text: string): ConsoleMessage =>
     opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text })
 
@@ -1070,7 +1070,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
             !NAME_RE.test(body.peer) || body.peer === 'iapeer-system' || h.get('x-iapeer-peer') !== body.peer ||
             typeof body.id !== 'number' || !Number.isSafeInteger(body.id) || body.id < 1 ||
             typeof body.digest !== 'string' || !/^[a-f0-9]{64}$/.test(body.digest)) return json(400, { ok: false })
-        const m = findMessage(body.id)
+        const raw = findMessage(body.id)
+        const m = raw && bound.project(raw)
         if (!m || m.peer !== body.peer || m.dir !== 'in' || m.kind || m.runtime === 'core' ||
             m.topic === 'delivery-acceptance' || m.intelligence !== 'artificial' || !m.text.trim() ||
             createHash('sha256').update(m.text).digest('hex') !== body.digest) return json(409, { ok: false })

@@ -60,7 +60,7 @@ $('peers').addEventListener('pointerover',e=>{
   hoverPeer=peer;
   clearTimeout(warmTimer);warmTimer=0;scheduleWarm(100);
 });
-function plainRow(m){return !m.files?.length&&!m.photos?.length&&!m.attachments?.length}
+function plainRow(m){return !m.files?.length&&!m.unavailableFiles?.length&&!m.photos?.length&&!m.attachments?.length}
 function scopedMessages(peer,body,limit){
   const {messages:rows,sessionStarts:starts,cutoff}=body;
   return Array.isArray(rows)&&rows.length<=limit&&Array.isArray(starts)&&starts.every(Number.isFinite)&&

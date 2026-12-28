@@ -13,8 +13,10 @@
   background:none;color:inherit;border:0;border-radius:12px;text-align:start;cursor:pointer
 }
 .file-card,.msg>.bound-file {display:flex;width:330px;max-width:100%;border-radius:14px;margin-top:6px}
-.bound-file {flex:auto;gap:var(--file-gap);padding:9px 0 9px var(--file-gap)}
-.bound-file:disabled {padding-right:var(--file-gap)}
+#log .prose>.mtext:empty {display:none}
+.bound-file,.file-unavailable {flex:auto;align-items:center;gap:var(--file-gap);padding:9px 0 9px var(--file-gap)}
+.bound-file:disabled,.file-unavailable {padding-right:var(--file-gap)}
+.file-unavailable {--file-accent:var(--secondary-label)}
 .file-icon {
   display:grid;place-items:center;flex:none;width:var(--file-icon);height:var(--file-icon);border-radius:50%;
   color:var(--file-accent);background:color-mix(in srgb,currentColor 12%,transparent)

@@ -23,6 +23,7 @@ function renderLog(keepScroll,reuse) {
   const all = state.messages.filter(m => m.peer === sel);
   const cutoff = state.showAll[sel] ? null : state.cutoff[sel];
   const rows = ledgerMessages(sel); // тот же источник, что у точечного патча
+  if(rows.some(m=>m.outputPending))scheduleOutputRefresh();
   const hiddenByCutoff = all.length - rows.length;
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.

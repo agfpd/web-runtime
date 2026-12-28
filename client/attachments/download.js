@@ -43,15 +43,22 @@ function fileLabel(name){
 }
 // Keep the extension and, where space allows, the distinguishing date or
 // revision. The text and accessible name always contain the full basename.
-function fileDetails(name,bytes){
+function fileDetails(name,bytes,status=''){
   const ext=extOf(name),suffix=ext?name.slice(name.lastIndexOf('.')):'';
   const stem=name.slice(0,name.length-suffix.length);
   const tail=stem.length>15&&ext.length<=5&&stem.match(/(?:\d{2,4}[-_.]\d{2}[-_.]\d{2,4}|\d{1,8}|[\p{L}\p{N}]{4})$/u)?.[0]||'';
   const type=/^[a-z0-9]{1,5}$/.test(ext)?ext.toUpperCase():ext==='markdown'?'MD':'File';
+  const meta=status||type+'<span class="file-size csize">'+fileSizeText(bytes)+'</span>';
   return '<span class="file-icon" aria-hidden="true">'+ICON_FILE+'</span>'+
     '<span class="file-details"><span class="file-name cname"><bdi><span>'+esc(stem.slice(0,stem.length-tail.length))+
     '</span>'+esc(tail)+'</bdi><span>'+esc(suffix)+'</span></span>'+
-    '<span class="file-meta">'+type+'<span class="file-size csize">'+fileSizeText(bytes)+'</span></span></span>';
+    '<span class="file-meta">'+meta+'</span></span>';
+}
+// A historical reference without a grant is information, not a button.
+function unavailableFile(filename,pending){
+  const name=fileLabel(filename);
+  const status=pending?'Проверяем файл…':'Файл недоступен';
+  return '<span class="file-card file-unavailable" title="'+esc(name)+'">'+fileDetails(name,null,status)+'</span>';
 }
 const FILE_SHARE=SVG_('<path d="M8 9H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2M12 15V2m-4 4 4-4 4 4"/>');
 const FILE_DOWNLOAD=SVG_('<path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12m-5-5 5 5 5-5"/>');
@@ -70,8 +77,10 @@ function boundFiles(m,files,images){
       return renderAttachment(m,i,images,false,media);
     return f?fileCard(f.name,(media?' hidden':'')+' data-mid="'+m.id+'" data-index="'+i+'"'):'';
   }
-  if(full&&m.attachments?.length)return m.attachments.map((_,i)=>render(files.find(f=>f.index===i),i)).join('');
-  return files.map(f=>render(f,f.index)).join('');
+  // Some grants have no legacy attachment slot, including in full mode.
+  const legacy=full&&m.attachments?.length?m.attachments:[];
+  return legacy.map((_,i)=>render(files.find(f=>f.index===i),i)).join('')+
+    files.filter(f=>f.index>=legacy.length).map(f=>render(f,f.index)).join('');
 }
 function fileCard(filename,attrs,bytes){
   const name=fileLabel(filename),details=fileDetails(name,bytes),title=' title="'+esc(name)+'"';
@@ -90,6 +99,13 @@ function fileHeaders(peer){
 }
 function cleanFilename(name){
   return name.replace(/[\p{Cc}\p{Cf}\/\\":]/gu,'_').replace(/^\.+/,'').trim()||'attachment';
+}
+// Preserve common document suffixes, not macro-enabled or executable formats.
+const DOWNLOAD_EXT=new Set(['txt','md','markdown','pdf','docx','xlsx','pptx','csv','tsv','rtf','odt','ods','odp',
+  'log','json','jsonl','png','jpg','jpeg','webp','gif','mp3','mp4','mov','m4v','wav','ogg','m4a','webm','zip','bin']);
+function downloadName(filename){
+  const name=cleanFilename(fileLabel(filename));
+  return DOWNLOAD_EXT.has(extOf(name))?name:name+'.bin';
 }
 async function readOriginal(peer,mid,f,signal){
   const r=await fetch(originalPath(peer,mid,f),{
@@ -142,8 +158,7 @@ async function downloadOriginal(e,button,mid,index){
   try{
     const blob=saveMovie?movie.blob:await readOriginal(peer,mid,f,ctl.signal);
     if(!valid())return;
-    const name=cleanFilename(f.name);
-    const safe=/\.(txt|md|markdown|png|jpe?g|webp|gif|mp3|mp4|mov|m4v|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
+    const safe=downloadName(f.name);
     const type=video&&await movieType(blob,ext);
     if(!valid()||ctl.signal.aborted)return;
     if(play){

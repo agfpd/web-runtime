@@ -1,6 +1,6 @@
 import { test,expect } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join,dirname } from 'node:path'
 import { HistoryStore,historyFilePath } from '../src/history.ts'
@@ -178,4 +178,137 @@ test('literal endpoint rejects mixtures before dispatch; files-only and captions
     expect(sends).toEqual(['  /stop\n\t','','/stop','// a\n\tb\n'])
     expect(effects).toBe(0)
   }finally{server.stop(true);cleanup()}
+})
+
+function outputLab(){
+  const f=fixture()
+  const root=realpathSync.native(f.root),env={...f.env,HOME:root,IAPEER_ROOT:root}
+  const index=join(root,'state/supervisor/dialog/codex-echo/bindings.json')
+  const identity='codex-echo',b={identity,peer:'echo',threadId:'root',cwd:root,epoch:'first',generation:'old'}
+  writeFileSync(index,JSON.stringify({version:1,identity,generation:'current',intervals:[
+    b,{...b,epoch:'resume'},{...b,epoch:'x',threadId:'conflict'},
+    {...b,epoch:'y',threadId:'conflict',cwd:join(root,'other')},
+    {...b,epoch:'z',threadId:'latest',cwd:join(root,'other'),generation:'current'},
+  ]}))
+  writeFileSync(join(root,'peers-profiles.json'),JSON.stringify({peers:[{personality:'echo',cwd:root}]}))
+  const path=join(root,'output','sample.txt')
+  mkdirSync(dirname(path),{mode:0o700})
+  writeFileSync(path,'synthetic',{mode:0o600})
+  const at=Date.now()+1000
+  const answer=(id:string)=>({...speech(id,at),phase:'final_answer' as const,
+    text:'Ready\n\n:codex-file-citation{path="'+path+'" purpose="output"}'})
+  const file=historyFilePath(env)
+  let active:DialogBridge|undefined
+  const boot=(events:DialogCli['events'])=>{
+    active?.stop()
+    const store=new HistoryStore(file);store.load()
+    const hub=new MessageHub(500,store);hub.adopt(store.lastId,store.query({limit:500}))
+    const refuse=async()=>{throw Error('unexpected submission')}
+    const dialog=new DialogBridge({env,hub,store,cli:{events,send:refuse,status:refuse},
+      peers:()=>['echo'],log:()=>{},delivered:()=>{throw Error('unexpected delivery')}})
+    active=dialog
+    return {dialog,store,hub}
+  }
+  return {answer,boot,file,index,cleanup:()=>{active?.stop();f.cleanup()}}
+}
+
+test('output capture precedes live fan-out; only final speech and the exact unambiguous historical thread grant files',async()=>{
+  const s=outputLab(),answer=s.answer('a')
+  try{
+    const {dialog,hub,store}=s.boot(async()=>({cursor:'saved',more:false,events:[
+      {...answer,kind:'input',requestId:crypto.randomUUID()},
+      {...s.answer('b'),phase:'commentary'},answer,answer,
+      {...answer,threadId:'conflict'},{...answer,threadId:'unbound'},
+      {...s.answer('c'),text:'plain text'},
+    ]}))
+    const seen:(number|undefined)[]=[]
+    hub.subscribe(m=>seen.push(dialog.outputs.view(m)?.files.length))
+    await dialog.scan()
+    expect(seen).toEqual([undefined,1,0,0,undefined])
+    const captured=dialog.outputs.view(store.get(2)!)!
+    expect(captured.text).toBe('Ready')
+    expect(readFileSync(captured.files[0].path,'utf8')).toBe('synthetic')
+    expect(store.get(2)?.text).toBe(answer.text)
+    expect(store.get(2)?.attachments).toBeUndefined()
+    expect(dialog.pendingOutput(store.get(1)!)).toBe(false)
+  }finally{s.cleanup()}
+})
+
+test('old projections: independent read-only replay, exact identity and immutable body, no input, delivery or cursor side effects',async()=>{
+  const s=outputLab(),answer=s.answer
+  const original=[answer('a'),answer('changed'),answer('time'),answer('missing'),
+    {...answer('comment'),phase:'commentary' as const}]
+  let unblock!:()=>void,start!:()=>void
+  const blocked=new Promise<void>(resolve=>unblock=resolve)
+  const started=new Promise<void>(resolve=>start=resolve)
+  try{
+    const before=s.boot(async()=>({cursor:'saved',more:false,events:original}))
+    before.dialog.outputs.capture=()=>{} // .72 recorded only the ordinary message and its native key.
+    await before.dialog.scan()
+    before.hub.recordInbound({fromPersonality:'echo',fromRuntime:'codex',fromIntelligence:'artificial',
+      message:original[0].text,attachments:[]})
+    const cursors:(string|undefined)[]=[]
+    const {dialog,hub,store}=s.boot(async(_peer,cursor)=>{
+      cursors.push(cursor)
+      if(cursor==='saved')return {cursor:'live',more:false,events:[answer('new')]}
+      if(cursor==='live')return {cursor:'latest',more:false,events:[answer('newer')]}
+      if(!cursor){
+        start();await blocked
+        return {cursor:'archive',more:true,events:[
+          {...answer('a'),kind:'input',requestId:crypto.randomUUID()},
+          {...answer('changed'),text:'Other '+original[1].text},
+          {...answer('time'),at:original[2].at+1},original[4],
+        ]}
+      }
+      return {cursor:'end',more:false,events:[original[0],{...original[3],turnId:'other'},answer('unrelated')]}
+    })
+    const seen:number[]=[]
+    hub.subscribe(m=>seen.push(m.id))
+    expect(dialog.pendingOutput(store.get(1)!)).toBe(true)
+    expect(dialog.pendingOutput(store.get(6)!)).toBe(false)
+    const reading=dialog.scan()
+    await started
+    appendFileSync(s.index,'\n')
+    await dialog.scan()
+    expect(seen).toEqual([7,8])
+    unblock();await reading
+    await dialog.scan()
+    await dialog.scan()
+    expect(cursors).toEqual(['saved',undefined,'live','archive'])
+    expect(seen).toEqual([7,8])
+    expect(store.size()).toBe(8)
+    for(const m of store.query({limit:10})){
+      expect(dialog.pendingOutput(m)).toBe(false)
+      expect(dialog.outputs.known(m)).toBe([1,7,8].includes(m.id))
+    }
+    const db=new Database(join(dirname(s.file),'dialog.sqlite'),{readonly:true})
+    try{
+      expect(db.query('SELECT cursor FROM cursors').all()).toEqual([{cursor:'latest'}])
+      expect(db.query('SELECT msg FROM projection').all()).toHaveLength(7)
+    }finally{db.close()}
+  }finally{unblock();s.cleanup()}
+})
+
+test('a fresh dialog scan already restores old output proof; no second pass and no replay once captured',async()=>{
+  const s=outputLab(),answer=s.answer('old'),cursors:(string|undefined)[]=[]
+  const events:DialogCli['events']=async(_,cursor)=>{
+    cursors.push(cursor)
+    return {cursor:'end',more:false,events:cursor?[]:[answer]}
+  }
+  try{
+    const before=s.boot(events)
+    before.dialog.outputs.capture=()=>{}
+    await before.dialog.scan()
+    before.dialog.stop()
+    const db=new Database(join(dirname(s.file),'dialog.sqlite'))
+    try{db.run('DELETE FROM cursors')}finally{db.close()}
+    const {dialog,store}=s.boot(events)
+    await dialog.scan()
+    expect(dialog.outputs.view(store.get(1)!)?.files.length).toBe(1)
+    expect(store.size()).toBe(1)
+    const again=s.boot(events)
+    expect(again.dialog.pendingOutput(again.store.get(1)!)).toBe(false)
+    await again.dialog.scan()
+    expect(cursors).toEqual([undefined,undefined,'end'])
+  }finally{s.cleanup()}
 })

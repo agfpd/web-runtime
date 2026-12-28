@@ -6,6 +6,7 @@ import { ATTACHMENT_LIMIT, NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { inboxDir, sanitizeFilename } from './uploads.ts'
 import type { ConsoleMessage } from './server.ts'
+import type { DialogBridge } from './dialogBridge.ts'
 import { rasterHeader, rasterPreview } from './rasterPreview.ts'
 import { movieDecoder, movieFormat, moviePreview } from './moviePreview.ts'
 import { pdfPreview } from './pdfPreview.ts'
@@ -16,17 +17,31 @@ const miss = () => new Response(null,{status:404,headers:{'cache-control':'no-st
 
 // Bind a reference exclusively to a message already in the journal. No path
 // lookup from user input, no disk I/O while listing history, no legacy TOFU.
-export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:number)=>ConsoleMessage|undefined) {
+export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:number)=>ConsoleMessage|undefined,
+    dialog?:Pick<DialogBridge,'outputs'|'pendingOutput'>) {
   const key = randomBytes(32)
   const spool = join(resolveIapeerRoot(env),'state','iapeer','attachments',owner)
   const inbox = inboxDir(env)
   let active = 0
   let previewing = false
-  function resolve(m:ConsoleMessage,index:number) {
-    const path = m.attachments?.[index]
-    if (!path || typeof path !== 'string' || index >= ATTACHMENT_LIMIT || m.kind ||
+  function grant(m:ConsoleMessage,index:number,path:string,hash:string,name:string) {
+    const token=createHmac('sha256',key).update(JSON.stringify([
+      owner,m.peer,m.id,m.dir,m.ts,m.chatId,index,path,hash,name,
+    ])).digest('hex')
+    return {path,hash,handle:{index,name,token}}
+  }
+  function resolve(m:ConsoleMessage,index:number,output=dialog?.outputs.view(m)) {
+    if (index >= ATTACHMENT_LIMIT || m.kind ||
         !NAME_RE.test(m.peer) || m.peer === 'iapeer-system' || m.runtime === 'core' ||
         m.topic === 'delivery-acceptance' || !NAME_RE.test(owner)) return
+    const count=m.attachments?.length??0
+    if(index>=count){
+      const file=output?.files[index-count]
+      if(file)return grant(m,index,file.path,file.hash,file.name)
+      return
+    }
+    const path = m.attachments?.[index]
+    if (!path || typeof path !== 'string')return
     const base = basename(path), bucket = basename(dirname(path))
     if (!base || base==='.' || base==='..') return
     let hash:string|undefined
@@ -37,21 +52,26 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
     }
     if (!hash || !sha.test(hash)) return
     const name=sanitizeFilename(m.attachmentNames?.[index] || base).replace(/[\p{Cc}\p{Cf}":]/gu,'_').replace(/[\uD800-\uDFFF]/gu,'_')
-    const token=createHmac('sha256',key).update(JSON.stringify([
-      owner,m.peer,m.id,m.dir,m.ts,m.chatId,index,path,hash,name,
-    ])).digest('hex')
-    return {path,hash,handle:{index,name,token}}
+    return grant(m,index,path,hash,name)
   }
   function project(m:ConsoleMessage) {
     // A handle is never a stored field. Recompute on every projection,
     // including records imported from older or differently shaped journals.
-    if ('files' in m) {
-      const { files: ignored, ...record } = m
-      m = record
+    const pending=dialog?.pendingOutput(m)
+    const output=dialog?.outputs.view(m,pending)
+    const count=(Array.isArray(m.attachments)?m.attachments.length:0)+(output?.files.length??0)
+    if(!count&&!output&&!('files' in m||'unavailableFiles' in m||'outputPending' in m))return m
+    const {files:_f,unavailableFiles:_u,outputPending:_p,...record}=m as ConsoleMessage&
+      {files?:unknown;unavailableFiles?:unknown;outputPending?:unknown}
+    const files=[]
+    for(let i=0;i<Math.min(count,ATTACHMENT_LIMIT);i++){
+      const file=resolve(m,i,output)
+      if(file)files.push(file.handle)
     }
-    if (!Array.isArray(m.attachments) || !m.attachments.length) return m
-    const files=m.attachments.slice(0,ATTACHMENT_LIMIT).flatMap((_,i)=>resolve(m,i)?.handle ?? [])
-    return files.length ? {...m,files} : m
+    const projected=output?{...record,text:output.text,
+      ...(output.unavailable.length?{unavailableFiles:output.unavailable}:{}),
+      ...(pending?{outputPending:true}:{})}:record
+    return files.length ? {...projected,files} : projected
   }
   async function download(req:Request,url:URL) {
     const match=/^\/api\/owner-file\/([a-z][a-z0-9-]{0,31})\/([1-9]\d{0,15})\/(0|[1-9]\d?)\/([a-f0-9]{64})$/.exec(url.pathname)
@@ -107,7 +127,7 @@ export function ownerFiles(owner:string, env:NodeJS.ProcessEnv, lookup:(id:numbe
         }
         if(createHash('sha256').update(bytes).digest('hex')!==file.hash || lookup(m.id)!==m)return miss()
         if(preview){
-          const count=m.attachments!.length
+          const count=(m.attachments?.length??0)+(dialog?.outputs.view(m)?.files.length??0)
           const pdf=page?await pdfPreview(Buffer.from(bytes.buffer),req.signal,page):undefined
           const image=page?pdf?.image:movie
             ?await moviePreview(movie.bin,movie.format,Buffer.from(bytes.buffer),req.signal,count,thumb)

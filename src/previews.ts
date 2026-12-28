@@ -5,7 +5,8 @@ import {restricted} from './visibility.ts'
 
 function ordinary(r:ConsoleMessage){
   return !r.kind&&!r.attachments?.length&&!r.attachmentNames?.length&&!r.attachmentHashes?.length&&
-          r.runtime!=='core'&&r.topic!=='delivery-acceptance'&&['in','out'].includes(r.dir)&&typeof r.text==='string'&&r.text.trim()&&!r.text.trimStart().startsWith('/')
+          r.runtime!=='core'&&r.topic!=='delivery-acceptance'&&['in','out'].includes(r.dir)&&typeof r.text==='string'&&
+          !r.text.includes(':codex-file-citation{')&&r.text.trim()&&!r.text.trimStart().startsWith('/')
 }
 type Starts=Map<string,number[]>
 export function discover(peers:string[],env:NodeJS.ProcessEnv):Promise<Starts>{

@@ -847,8 +847,10 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   background:none;color:inherit;border:0;border-radius:12px;text-align:start;cursor:pointer
 }
 .file-card,.msg>.bound-file {display:flex;width:330px;max-width:100%;border-radius:14px;margin-top:6px}
-.bound-file {flex:auto;gap:var(--file-gap);padding:9px 0 9px var(--file-gap)}
-.bound-file:disabled {padding-right:var(--file-gap)}
+#log .prose>.mtext:empty {display:none}
+.bound-file,.file-unavailable {flex:auto;align-items:center;gap:var(--file-gap);padding:9px 0 9px var(--file-gap)}
+.bound-file:disabled,.file-unavailable {padding-right:var(--file-gap)}
+.file-unavailable {--file-accent:var(--secondary-label)}
 .file-icon {
   display:grid;place-items:center;flex:none;width:var(--file-icon);height:var(--file-icon);border-radius:50%;
   color:var(--file-accent);background:color-mix(in srgb,currentColor 12%,transparent)
@@ -2824,6 +2826,41 @@ function scheduleSnapshotRefetch() {
 }
 
 // ── chat history ─────────────────────────────────────────────────────────────
+// Only during migration. Re-read an already visible row, never consume the
+// delivery cursor or replay the other messages returned on the same page.
+let outputRead=false;
+function scheduleOutputRefresh(delay=1200){
+  if(outputRead)return;
+  outputRead=true;
+  setTimeout(async()=>{
+    const peer=state.selected,scope=receiptScope,generation=readGeneration;
+    const valid=()=>peer&&state.selected===peer&&snapshotAllowed(scope)&&generation===readGeneration&&allowed(peer);
+    let repaint=false;
+    try{
+      if(!valid()||pausedTab())return;
+      const pending=ledgerMessages(peer).filter(m=>m.outputPending===true);
+      if(!pending.length)return;
+      const after=pending[0].id-1;
+      const {status,body}=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&after='+after+'&limit=40',{cache:'no-store'});
+      if(!valid()||status!==200||!Array.isArray(body?.messages)||body.messages.length>40)return;
+      const through=body.hasMore?(body.nextAfter??body.messages.at(-1)?.id):Infinity;
+      for(const m of pending){
+        const next=body.messages.find(n=>n?.id===m.id&&n.peer===peer&&n.dir==='in'&&
+          n.runtime==='codex'&&n.ts===m.ts);
+        const i=state.messages.indexOf(m);
+        if(i<0||next?.outputPending||(!next&&!(m.id<=through)))continue;
+        state.messages[i]=next||{...m,outputPending:false};
+        repaint=true;
+      }
+    }catch{}finally{
+      outputRead=false;
+      if(repaint&&valid())renderLog(true);
+      if(state.selected&&ledgerMessages(state.selected).some(m=>m.outputPending))
+        scheduleOutputRefresh(Math.min(delay*2,15000));
+    }
+  },delay);
+}
+
 function mergeMessages(list) {
   let added = 0;
   for (const m of list) {
@@ -3182,12 +3219,14 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   const metaBits = [];
   if (m.topic) metaBits.push('<span class="mtopic">#' + esc(m.topic) + '</span>');
   const confirmed=attempt?attempt.status==='delivered':m.dir==='out' && m.peer===recipient && m.chatId && Number.isSafeInteger(m.id);
-  const media=attempt?.files||m.files?.length||m.photos?.length||m.attachments?.length;
+  const unavailable=m.dir==='in'&&Array.isArray(m.unavailableFiles)
+    ?m.unavailableFiles.filter(name=>typeof name==='string'&&name.trim()):[];
+  const media=attempt?.files||m.files?.length||m.photos?.length||m.attachments?.length||unavailable.length;
   const compact=!media&&!m.topic;
   const files=grantedFiles(m);
-  const prose=m.dir==='in'&&(!media||files.some(documentAttachment));
+  const prose=m.dir==='in'&&(!media||unavailable.length||files.some(documentAttachment));
   const source=m.dir==='in'&&m.runtime&&m.runtime!=='web';
-  const speak=feature('tts') && m.dir==='in' && !!m.text;
+  const speak=feature('tts') && m.dir==='in' && !!m.text?.trim();
   const d=new Date(m.ts);
   const time=Number.isFinite(d.getTime())?String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
   const checks=confirmed?'<svg class="confirmed" role="img" aria-label="Confirmed by server, not a read receipt" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><title>Confirmed by server, not a read receipt</title><path d="M1 5l3 3 6-7M7 7l1 1 6-7"/></svg>':attempt?'<svg class="sending-check" role="img" aria-label="Sending, not confirmed" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5l3 3 6-7"/></svg>':'';
@@ -3197,7 +3236,7 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   if (speak) metaBits[metaBits.length-1]+='<span class="speechDivider"> · </span><button class="spk" data-mid="' + m.id + '" title="Read aloud · first 2,000 characters" aria-label="Read aloud · first 2,000 characters">' + ICON_SPEAK + '</button>';
 
   const images=full?[]:photos(m);
-  const atts=attempt?pendingMedia(attempt,images):boundFiles(m,files,images);
+  const atts=attempt?pendingMedia(attempt,images):boundFiles(m,files,images)+unavailable.map(name=>unavailableFile(name,m.outputPending)).join('');
   const stamp=images.length&&(!atts||images.length===files.length)&&!m.topic&&m.dir==='out'?(m.text?.trim()?' caption-time':' photo-time'):'';
   const incoming=files.length&&m.peer===recipient;
   return '<div class="msg ' + esc(m.dir) + (prose?' prose':'') + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
@@ -3889,7 +3928,7 @@ $('peers').addEventListener('pointerover',e=>{
   hoverPeer=peer;
   clearTimeout(warmTimer);warmTimer=0;scheduleWarm(100);
 });
-function plainRow(m){return !m.files?.length&&!m.photos?.length&&!m.attachments?.length}
+function plainRow(m){return !m.files?.length&&!m.unavailableFiles?.length&&!m.photos?.length&&!m.attachments?.length}
 function scopedMessages(peer,body,limit){
   const {messages:rows,sessionStarts:starts,cutoff}=body;
   return Array.isArray(rows)&&rows.length<=limit&&Array.isArray(starts)&&starts.every(Number.isFinite)&&
@@ -4017,6 +4056,7 @@ function renderLog(keepScroll,reuse) {
   const all = state.messages.filter(m => m.peer === sel);
   const cutoff = state.showAll[sel] ? null : state.cutoff[sel];
   const rows = ledgerMessages(sel); // тот же источник, что у точечного патча
+  if(rows.some(m=>m.outputPending))scheduleOutputRefresh();
   const hiddenByCutoff = all.length - rows.length;
   const pend = state.pending.filter(p => p.peer === sel);
   // Кнопка нужна, если раннее есть где угодно: скрыто границей ИЛИ лежит на диске.
@@ -6940,15 +6980,22 @@ function fileLabel(name){
 }
 // Keep the extension and, where space allows, the distinguishing date or
 // revision. The text and accessible name always contain the full basename.
-function fileDetails(name,bytes){
+function fileDetails(name,bytes,status=''){
   const ext=extOf(name),suffix=ext?name.slice(name.lastIndexOf('.')):'';
   const stem=name.slice(0,name.length-suffix.length);
   const tail=stem.length>15&&ext.length<=5&&stem.match(/(?:\d{2,4}[-_.]\d{2}[-_.]\d{2,4}|\d{1,8}|[\p{L}\p{N}]{4})$/u)?.[0]||'';
   const type=/^[a-z0-9]{1,5}$/.test(ext)?ext.toUpperCase():ext==='markdown'?'MD':'File';
+  const meta=status||type+'<span class="file-size csize">'+fileSizeText(bytes)+'</span>';
   return '<span class="file-icon" aria-hidden="true">'+ICON_FILE+'</span>'+
     '<span class="file-details"><span class="file-name cname"><bdi><span>'+esc(stem.slice(0,stem.length-tail.length))+
     '</span>'+esc(tail)+'</bdi><span>'+esc(suffix)+'</span></span>'+
-    '<span class="file-meta">'+type+'<span class="file-size csize">'+fileSizeText(bytes)+'</span></span></span>';
+    '<span class="file-meta">'+meta+'</span></span>';
+}
+// A historical reference without a grant is information, not a button.
+function unavailableFile(filename,pending){
+  const name=fileLabel(filename);
+  const status=pending?'Проверяем файл…':'Файл недоступен';
+  return '<span class="file-card file-unavailable" title="'+esc(name)+'">'+fileDetails(name,null,status)+'</span>';
 }
 const FILE_SHARE=SVG_('<path d="M8 9H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2M12 15V2m-4 4 4-4 4 4"/>');
 const FILE_DOWNLOAD=SVG_('<path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v12m-5-5 5 5 5-5"/>');
@@ -6967,8 +7014,10 @@ function boundFiles(m,files,images){
       return renderAttachment(m,i,images,false,media);
     return f?fileCard(f.name,(media?' hidden':'')+' data-mid="'+m.id+'" data-index="'+i+'"'):'';
   }
-  if(full&&m.attachments?.length)return m.attachments.map((_,i)=>render(files.find(f=>f.index===i),i)).join('');
-  return files.map(f=>render(f,f.index)).join('');
+  // Some grants have no legacy attachment slot, including in full mode.
+  const legacy=full&&m.attachments?.length?m.attachments:[];
+  return legacy.map((_,i)=>render(files.find(f=>f.index===i),i)).join('')+
+    files.filter(f=>f.index>=legacy.length).map(f=>render(f,f.index)).join('');
 }
 function fileCard(filename,attrs,bytes){
   const name=fileLabel(filename),details=fileDetails(name,bytes),title=' title="'+esc(name)+'"';
@@ -6987,6 +7036,13 @@ function fileHeaders(peer){
 }
 function cleanFilename(name){
   return name.replace(/[\p{Cc}\p{Cf}\/\\":]/gu,'_').replace(/^\.+/,'').trim()||'attachment';
+}
+// Preserve common document suffixes, not macro-enabled or executable formats.
+const DOWNLOAD_EXT=new Set(['txt','md','markdown','pdf','docx','xlsx','pptx','csv','tsv','rtf','odt','ods','odp',
+  'log','json','jsonl','png','jpg','jpeg','webp','gif','mp3','mp4','mov','m4v','wav','ogg','m4a','webm','zip','bin']);
+function downloadName(filename){
+  const name=cleanFilename(fileLabel(filename));
+  return DOWNLOAD_EXT.has(extOf(name))?name:name+'.bin';
 }
 async function readOriginal(peer,mid,f,signal){
   const r=await fetch(originalPath(peer,mid,f),{
@@ -7039,8 +7095,7 @@ async function downloadOriginal(e,button,mid,index){
   try{
     const blob=saveMovie?movie.blob:await readOriginal(peer,mid,f,ctl.signal);
     if(!valid())return;
-    const name=cleanFilename(f.name);
-    const safe=/\.(txt|md|markdown|png|jpe?g|webp|gif|mp3|mp4|mov|m4v|wav|ogg|m4a|webm|pdf|zip|bin)$/i.test(name)?name:name+'.bin';
+    const safe=downloadName(f.name);
     const type=video&&await movieType(blob,ext);
     if(!valid()||ctl.signal.aborted)return;
     if(play){
