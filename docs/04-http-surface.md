@@ -226,18 +226,23 @@ forced layout and the following frame separately. The folded-history test
 starts with an empty DOM. These are synthetic, direct-Web checks, not a
 measurement of physical phone frame rate or gateway/network latency.
 
-On iOS and iPadOS the client never translates the chat during Back.
-Manual chats and browser tabs use only native history. One exception in
-the installed app: opening a notification from the directory can create
-a chat without page interaction. With a predecessor before the directory
-WebKit can skip both entries and leave the document. Only on this route
-does the app claim a cancelable single-touch start at the left edge
-(16 CSS pixels), then request one real Back for a horizontal swipe.
-If the OS takes the gesture first or never delivers a cancelable start,
-the app cannot guarantee the destination. The Swift test separately
-reports that native-only control; it does not emulate a physical iPhone.
-Warm notification fragments can already occupy a browser history slot;
-the client reuses a verified slot instead of pushing another.
+On iOS and iPadOS the system owns Back. The client neither translates
+the chat nor tries to cancel the edge gesture. In an installed app a
+notification can open a chat without page interaction. With an older
+entry before the directory, WebKit's UI Back can then skip both the
+scripted chat entry and the directory, even when history.back() works.
+For this path the app instead makes one joint session history step
+between two static documents in a hidden, fully sandboxed iframe.
+Neither document contains scripts, links, locators or chat data.
+Traversing the frame restores the corresponding view in the original
+page, keeping drafts and reading positions in memory. A new manual
+route from the directory discards the frame. A new same-page reply
+fragment can be handled before it adds its own entry. Manual chats
+and browser tabs keep their normal history.
+
+The Swift check uses WKWebView.goBack() with no preceding touch and
+requires a usable list, re-entry and another Back. Use `--before` only
+to diagnose skipping in an older build. This is not a physical iPhone.
 Other installed clients retain the edge fallback. If history changes while the gateway
 protects the page, the client reconciles only the current same-document
 position when that session regains access (including authorized local

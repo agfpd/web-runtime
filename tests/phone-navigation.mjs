@@ -33,7 +33,7 @@ function fixture(mode){
   window.EventSource=class extends EventTarget {close(){}}
   window.fetch=async (url,init)=>{
     const path=new URL(url,location.href).pathname
-    if(path==='/api/gate-push/resolve'&&JSON.parse(init.body).route[0]==='d')return new Response('{"peer":"agent1"}')
+    if(path==='/api/gate-push/resolve'&&['d','e'].includes(JSON.parse(init.body).route[0]))return new Response('{"peer":"agent1"}')
     return new Response(JSON.stringify(rows[path]||{}))
   }
   window.touch=(type,x,y=330,selector='#log',two=false,cancelable=true)=>{
@@ -47,59 +47,62 @@ function fixture(mode){
 }
 
 async function pushedEdge(p,list,installed){
-  const down=()=>p.evaluate(()=>touch('touchstart',6))
-  const end=()=>p.evaluate(()=>{touch('touchmove',135);touch('touchend',215)})
-  assert.equal(await down(),installed)
-  await p.evaluate(()=>touch('touchcancel',6))
+  const initial=await p.evaluate(()=>history.length)
+  const stack=()=>p.evaluate(()=>[history.length,history.state.level,location.hash])
+  const chat=async peer=>{
+    await p.waitForFunction(peer=>state.selected===peer&&!location.hash&&history.state?.level===1,peer)
+    assert.deepEqual(await stack(),[initial,1,''])
+  }
+  const gesture=async()=>{
+    // Even a cancelable edge start belongs to the system. Only a
+    // traversal, not touchend or a synthetic preview, changes screens.
+    assert.deepEqual(await p.evaluate(()=>[
+      touch('touchstart',6),touch('touchmove',166),touch('touchend',214),
+      $('chat').style.transform,goingBack,level
+    ]),[false,false,false,'',false,1])
+  }
+  await gesture()
   if(!installed)return
-  for(const target of ['#input','#back','#sendBtn']){
-    assert.equal(await p.evaluate(selector=>touch('touchstart',6,330,selector),target),false)
+  assert(await p.evaluate(()=>{
+    const frames=document.querySelectorAll('iframe')
+    return frames.length===1&&frames[0].hidden&&frames[0].getAttribute('sandbox')===''&&
+      frames[0].contentDocument===null&&!frames[0].hasAttribute('src')
+  }))
+  await p.fill('#input','push draft')
+  await p.evaluate(()=>{
+    $('input').setSelectionRange(2,6)
+    $('log').scrollTop=171
+    $('input').blur()
+  })
+  const draft=async()=>{
+    assert.deepEqual(await p.evaluate(()=>[$('input').value,$('input').selectionStart,$('input').selectionEnd,
+      $('log').scrollTop]),['push draft',2,6,171])
   }
-  assert.equal(await p.evaluate(()=>touch('touchstart',17)),false)
-  assert.equal(await p.evaluate(()=>touch('touchstart',6,330,'#log',false,false)),false)
-  for(const stop of ['vertical','more','short','cancel','lock','page']){
-    assert.equal(await down(),true)
-    await p.evaluate(stop=>{
-      if(stop==='vertical')touch('touchmove',12,380)
-      if(stop==='more')touch('touchstart',10,330,'#log',true)
-      if(stop==='cancel')touch('touchcancel',6)
-      if(stop==='lock')dispatchEvent(new Event('gate-suspend'))
-      if(stop==='page')dispatchEvent(new Event('pagehide'))
-      touch('touchmove',125)
-      touch('touchend',stop==='short'?40:215)
-      if(stop==='lock')dispatchEvent(new Event('gate-resume'))
-      if(stop==='page')dispatchEvent(new Event('pageshow'))
-    },stop)
-    assert.deepEqual(await p.evaluate(()=>[level,goingBack,state.selected,pops]),[1,false,'agent2',[]])
-  }
-  assert.equal(await down(),true)
-  await p.evaluate(()=>acceptReply('d'.repeat(32)))
-  await p.waitForFunction(()=>state.selected==='agent1')
-  await end() // a replacement cannot inherit the old drag
-  assert.equal(await down(),true)
-  await p.evaluate(()=>touch('touchmove',160))
-  assert.deepEqual(await p.evaluate(()=>[$('chat').style.transform,$('peers').clientHeight]),['',0])
-  await p.goBack()
-  await end() // the OS already committed
+  await p.evaluate(()=>acceptReply('e'.repeat(32)))
+  await chat('agent1')
+  await gesture()
+  await p.tap('#back')
   await list()
-  assert.deepEqual(await p.evaluate(()=>pops),[0])
-  // A real fragment creates its own slot, including after a previous
-  // Back left a forward entry. No second push above that slot.
-  const n=await p.evaluate(()=>history.length)
-  for(const route of ['a','b']){
+  await p.evaluate(()=>history.forward())
+  await chat('agent1')
+  await p.evaluate(()=>history.back())
+  await list()
+  // A new push must prune Forward. A warm fragment may already have
+  // made its own slot. Neither case may leave another list or chat.
+  for(const route of ['a','f']){
     await p.evaluate(c=>{location.hash='reply='+c.repeat(32)},route)
-    await p.waitForFunction(()=>!location.hash&&history.state?.level===1&&state.selected==='agent2')
-    assert.equal(await p.evaluate(()=>history.length),n)
-    if(route==='b'){
+    await chat('agent2')
+    await draft()
+    if(route==='f'){
       await p.evaluate(()=>{location.hash='reply='+'d'.repeat(32)})
-      await p.waitForFunction(()=>!location.hash&&history.state?.level===1&&state.selected==='agent1')
+      await chat('agent1')
     }
-    assert.equal(await down(),true)
-    await end()
+    await p.evaluate(()=>history.back())
     await list()
   }
-  await p.evaluate(()=>{pops.length=0;acceptReply('b'.repeat(32))})
-  await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
+  await p.evaluate(()=>{pops.length=0;acceptReply('1'.repeat(32))})
+  await chat('agent2')
+  await draft()
 }
 
 async function gatedHistory(p,chat,list,draft){
@@ -309,7 +312,7 @@ try{
       await p.goto(url+'#reply='+'b'.repeat(32))
       await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
       await pushedEdge(p,list,mode!=='tab')
-      await p.goBack()
+      await p.evaluate(()=>history.back())
       await list()
       await p.tap('.peer[data-peer="agent1"]')
       await p.evaluate(()=>acceptReply('c'.repeat(32)))
@@ -317,7 +320,8 @@ try{
       assert.equal(await p.evaluate(()=>touch('touchstart',6)),false,'Push into a manual chat stays native')
       await p.goBack()
       await list()
-      assert.deepEqual(await p.evaluate(()=>pops),[0,0])
+      assert.deepEqual(await p.evaluate(()=>pops),mode==='tab'?[0,0]:[0])
+      assert.equal(await p.locator('iframe').count(),0)
       assert.deepEqual(errors,[])
       await p.close()
       continue

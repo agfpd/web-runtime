@@ -1,7 +1,7 @@
 // macOS: swift tests/push-navigation.swift [package-root] [--before]
 // System WKWebView's UI-process Back may skip entries that history.back()
-// visits. A synthetic touch checks the page's half of the contract, NOT
-// whether an actual iPhone delivers the event or honors preventDefault.
+// visits. Require the native destination without injecting a touch event.
+// This tests the system history policy, not the iPhone compositor.
 import AppKit
 import Foundation
 import WebKit
@@ -46,54 +46,42 @@ func trial(_ mode: String) -> Bool {
     // user activation and make the negative control incorrectly pass.
     let script = """
     if (location.protocol==='webtest:') {
-      const mode='\(mode)', before=\(before)
+      const mode='\(mode)'
       const say=s=>webkit.messageHandlers.note.postMessage(s)
       const check=(ok,why)=>{if(!ok){say('FAIL '+why);throw Error(why)}}
       addEventListener('error',e=>say('FAIL '+e.message))
       addEventListener('unhandledrejection',e=>say('FAIL '+e.reason))
       Object.defineProperty(document,'hidden',{value:false})
+      // A headless view can suspend animation frames even while timers run.
+      window.requestAnimationFrame=fn=>setTimeout(()=>fn(performance.now()),16)
+      window.cancelAnimationFrame=clearTimeout
       Object.defineProperty(navigator,'standalone',{value:true})
       Object.defineProperty(navigator,'maxTouchPoints',{value:5})
       Object.defineProperty(navigator,'serviceWorker',{value:new EventTarget()})
       window.EventSource=class extends EventTarget{close(){}}
       window.gateReady=window.gateContinuity=true
       const sessionFamily=window.gateVerifiedFamily='a'.repeat(32)
-      let resolves=0, pushes=0, backs=0, pops=0, owner
-      const push=history.pushState, back=history.back
-      history.pushState=function(...args){
-        check(!navigator.userActivation?.hasBeenActive,'unexpected activation')
-        const result=push.apply(this,args)
-        pushes++
-        say('push:'+history.state.level+' length:'+history.length)
-        return result
-      }
-      history.back=function(){
-        backs++
-        return back.call(this)
-      }
-      addEventListener('popstate',e=>{
-        pops++
-        say('pop:'+e.state?.level)
-        check(e.state?.level===0&&e.state.consolePage===owner,'foreign destination')
-        if(mode==='lock'&&document.body.inert){
-          setTimeout(()=>{
-            document.body.inert=false
-            dispatchEvent(new Event('gate-resume'))
-          },20)
-        }
-      })
+      let resolves=0, backs=0
+      const back=history.back
+      history.back=function(){backs++;return back.call(this)}
+      addEventListener('pagehide',()=>say('LEFT DOCUMENT'))
       window.fetch=async(path,init)=>{
         const route=new URL(path,location.href).pathname
         if(route==='/api/gate-push/resolve'){
           resolves++
           const second=JSON.parse(init.body).route==='b'.repeat(32)
           say(second?'resolve:B':'resolve:A')
-          return Response.json({peer:second?'gamma':'beta'})
+          return Response.json({peer:second?'gamma':'beta',id:second?112:12})
         }
+        const peer=new URL(path,location.href).searchParams.get('peer')
+        const messages=Array.from({length:peer?42:0},(_,i)=>({
+          peer,dir:'in',id:(peer==='gamma'?101:1)+i,ts:new Date((i+1)*60000).toISOString(),text:'Message '+i
+        }))
         const rows={
           '/api/meta':{owner:'demo',sessionFamily,accessProfile:'gate-v1',gatePush:true},
-          '/api/fleet/snapshot':{peers:['beta','gamma'].map(personality=>({personality,intelligence:'artificial',runtimes:[]}))},
-          '/api/messages':{messages:[],sessionStarts:[],hasOlder:false},
+          '/api/fleet/snapshot':{peers:['beta','gamma',
+            ...Array.from({length:30},(_,i)=>'bot'+i)].map(personality=>({personality,intelligence:'artificial',runtimes:[]}))},
+          '/api/messages':{messages,sessionStarts:[],hasOlder:false},
           '/api/turns':{turns:[],hasOlder:false}
         }
         return Response.json(rows[route]||{})
@@ -105,54 +93,80 @@ func trial(_ mode: String) -> Bool {
         navigator.serviceWorker.dispatchEvent(event)
         dispatchEvent(new Event('focus'))
       }
-      function touch(type,x,cancelable=true){
-        const t={identifier:7,clientX:x,clientY:300}
-        const e=new Event(type,{bubbles:true,cancelable})
-        Object.assign(e,{touches:type==='touchend'?[]:[t],changedTouches:[t]})
-        document.querySelector('#log').dispatchEvent(e)
-        check(!document.querySelector('main.edge-back')&&!document.querySelector('#chat').style.transform,'JS preview')
-        return e.defaultPrevented
+      async function waitFor(ready){
+        while(!ready())await new Promise(resolve=>setTimeout(resolve,25))
       }
-      addEventListener('load',()=>{
-        let phase=0
-        const again=mode==='again', second=again||mode==='repeat'
-        const timer=setInterval(()=>{
-          if(phase===0&&state.selected==='beta'&&state.historyLoaded.beta){
-            owner=history.state.consolePage
-            check(owner&&history.state.level===1&&history.length===(mode==='first'?2:3),'initial stack')
-            if(again){phase=1;history.back();return}
-            if(second)notify()
-            phase=2
-          }
-          if(phase===1&&pops===1&&state.selected===null){
-            phase=2;notify();return
-          }
-          if(phase===2&&(!second||state.selected==='gamma'&&state.historyLoaded.gamma)){
-            clearInterval(timer)
-            check(resolves===(second?2:1)&&pushes===(again?2:1),'duplicate or missing navigation')
-            check(history.state.level===1&&history.state.consolePage===owner,'lost chat')
-            if(mode==='native'){say('NATIVE');return}
-            const claim=mode!=='first'&&!before
-            // Uncancellable touch must leave even the vulnerable path alone.
-            touch('touchstart',6,false);touch('touchmove',145);touch('touchend',240)
-            check(backs===pops&&!goingBack,'uncancellable touch navigated')
-            const prevented=touch('touchstart',6)
-            say('prevented:'+prevented)
-            check(prevented===claim,'touch ownership')
-            touch('touchmove',145);touch('touchend',240)
-            if(!claim){check(backs===pops&&!goingBack,'unexpected fallback');say('NATIVE');return}
-            if(mode==='lock'){document.body.inert=true;dispatchEvent(new Event('gate-suspend'))}
-          }
-        },50)
-        const done=setInterval(()=>{
-          if(!owner||pops!==(again?2:1)||state.selected!==null||document.body.inert)return
-          clearInterval(done)
-          check(history.state.consolePage===owner&&history.state.level===0&&level===0&&!goingBack,'wrong list')
-          const scripted=!before&&mode!=='first'&&mode!=='native'
-          check(backs===Number(again)+Number(scripted),'unexpected history.back count')
-          check(!document.body.classList.contains('chatting')&&document.querySelector('#peers').clientHeight,'list hidden')
+      addEventListener('load',async()=>{
+        const owner=history.state.consolePage
+        const list=async()=>{
+          await waitFor(()=>!level&&!goingBack&&!state.selected&&!document.body.inert&&$('peers').clientHeight)
+          check(!$('sidebar').inert&&!document.body.classList.contains('chatting'),'list hidden')
+          check(history.state.level===0&&history.state.consolePage===owner,'wrong list')
+          if(mode==='warm')check(Math.abs($('peers').scrollTop-391)<2,'lost directory scroll')
           say('LIST')
-        },40)
+        }
+        const target=async peer=>{
+          const id=peer==='gamma'?112:12
+          await waitFor(()=>state.selected===peer&&chatLog.querySelector('.push-target')?.dataset.row===String(id))
+          const row=chatLog.querySelector('.push-target').getBoundingClientRect()
+          check(row.top>0&&row.bottom<innerHeight,'target offscreen')
+          check(!navigator.userActivation?.hasBeenActive,'unexpected activation')
+          check(owner&&history.state.consolePage===owner&&level===1&&!location.hash,'wrong chat')
+          check(history.length===(mode==='first'?2:3),'extra or missing entry')
+          say('TARGET '+id)
+        }
+        let peer='beta'
+        if(mode==='warm'){
+          await waitFor(()=>$('peers').scrollHeight>1000)
+          $('peers').scrollTop=391
+          peer='gamma'
+          notify()
+        }
+        await target(peer)
+        if(['repeat','again','hash'].includes(mode)){
+          if(mode!=='repeat'){say('BACK');await list()}
+          peer='gamma'
+          if(mode==='hash')location.hash='reply='+'b'.repeat(32)
+          else notify()
+          await target(peer)
+        }
+        $('input').value='unsent'
+        $('input').dispatchEvent(new Event('input',{bubbles:true}))
+        if(mode==='dialog'){
+          say('DIALOG')
+          await waitFor(()=>level===2&&$('settings').open)
+          say('BACK')
+          await waitFor(()=>level===1&&!$('settings').open)
+          check(state.selected===peer,'dialog lost chat')
+        }
+        if(mode==='lock'){
+          document.body.inert=true
+          dispatchEvent(new Event('gate-suspend'))
+        }
+        if(mode==='button')$('back').click()
+        else say('BACK')
+        if(mode==='lock'){
+          await waitFor(()=>level===0)
+          check(state.selected===peer&&document.body.inert,'restored while locked')
+          document.body.inert=false
+          dispatchEvent(new Event('gate-resume'))
+        }
+        await list()
+        if(mode==='forward'){
+          say('FORWARD')
+          await waitFor(()=>state.selected===peer&&level===1)
+          check($('input').value==='unsent','lost draft on Forward')
+          say('BACK')
+          await list()
+        }
+        check(backs===Number(mode==='button'),'unexpected scripted traversal')
+        say('OPEN '+peer)
+        await waitFor(()=>state.selected===peer&&level===1&&$('chat').clientHeight)
+        check($('input').value==='unsent','lost draft on re-entry')
+        say('BACK')
+        await list()
+        check(resolves===(['again','repeat','hash'].includes(mode)?2:1),'extra resolve')
+        say('DONE')
       })
     }
     """
@@ -165,25 +179,36 @@ func trial(_ mode: String) -> Bool {
         guard view.url == prior && !view.isLoading else { print("FAIL blank"); return false }
     }
     let target = URL(string: "webtest://lab/")!
-    view.load(URLRequest(url: URL(string: target.absoluteString + "#reply=" + String(repeating: "a", count: 32))!))
-    spin(5) { lab.failed || lab.trace.contains("NATIVE") || lab.trace.contains("LIST") }
-    if lab.trace.contains("NATIVE") {
-        guard view.goBack() != nil else { print("FAIL no Back",mode,lab.trace); return false }
-        spin(3) { lab.failed || lab.trace.contains("LIST") || view.url == prior }
+    let cold = URL(string: target.absoluteString + "#reply=" + String(repeating: "a", count: 32))!
+    view.load(URLRequest(url: mode == "warm" ? target : cold))
+    var handled = 0
+    while true {
+        spin(5) { lab.trace.count > handled || view.url == prior && lab.trace.contains("BACK") }
+        if lab.failed || lab.trace.count == handled { break }
+        let event = lab.trace[handled]
+        handled += 1
+        if event == "DONE" || event == "LEFT DOCUMENT" { break }
+        if event == "BACK", view.goBack() == nil { break }
+        if event == "FORWARD", view.goForward() == nil { break }
+        // Only intentional manual actions, never the notification itself.
+        if event == "DIALOG" { view.evaluateJavaScript("present($('settings'))") }
+        if event.hasPrefix("OPEN ") {
+            let peer = event.dropFirst(5)
+            view.evaluateJavaScript("document.querySelector('.peer[data-peer=\(peer)]').click()")
+        }
     }
-    spin(0.3)
-    // The native-only control can change as WebKit evolves. Report it
-    // without requiring the OS to continue skipping the directory.
-    let escaped = (mode == "native" || before) && mode != "first" && view.url == prior
-    let count = lab.trace.filter { $0 == "pop:0" }.count
-    print(mode, lab.trace, view.url?.absoluteString ?? "nil", escaped ? "NATIVE SKIP" : "")
-    if lab.failed { return false }
-    if escaped { return count == (mode == "again" ? 1 : 0) }
-    return view.url == target && lab.trace.contains("LIST") && count == (mode == "again" ? 2 : 1)
+    spin(0.2)
+    print(mode, lab.trace, view.url?.absoluteString ?? "nil")
+    if before && view.url == prior && lab.trace.contains("BACK") && !lab.failed {
+        print("Reproduced native skip")
+        return true
+    }
+    return !lab.failed && view.url == target && lab.trace.last == "DONE" && !lab.trace.contains("LEFT DOCUMENT")
 }
 
 var success = true
-for mode in ["native","first","cold","repeat","again","lock"] {
+let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","lock","button","forward"]
+for mode in trials {
     if !trial(mode) { success = false }
 }
 if !success { exit(1) }
