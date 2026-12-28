@@ -5,6 +5,9 @@ Edit here, **not** in `src/client.html`. Run `node client/build.mjs` (or
 catch drift. A checkout, compiled CLI and Gate all use that same file;
 no runtime bundler, additional entry point or client source tree in npm.
 For a page change coordinate the new page hash with the access gateway.
+Ordinary ripgrep searches and Git diffs skip duplicate generated content.
+Inspect it explicitly with `rg PATTERN src/client.html`,
+`git diff --text -- src/client.html` or `git show HEAD:src/client.html`.
 
 `index.html` sets both cascade and initialization order. Each `@include`
 uses one whole source, once. Keep feature styles, markup and listeners

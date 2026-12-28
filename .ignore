@@ -1,0 +1,4 @@
+# Derived page and minified dependencies. Explicit paths still work in rg.
+/src/client.html
+/vendor/pdfjs/*.js
+/vendor/pdfjs/*.mjs

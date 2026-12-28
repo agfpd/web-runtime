@@ -1,2 +1,4 @@
 client/** text eol=lf
-src/client.html text eol=lf linguist-generated=true
+src/client.html text eol=lf -diff linguist-generated=true
+vendor/pdfjs/*.js -text -diff linguist-vendored=true
+vendor/pdfjs/*.mjs -text -diff linguist-vendored=true
