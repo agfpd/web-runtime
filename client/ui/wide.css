@@ -1,0 +1,116 @@
+/* Wide screens: the directory owns the full leading edge. The reading
+   column, header and composer use the same centre in the remaining area. */
+@media (min-width:721px) and (min-height:541px), (min-width:1025px), (min-width:721px) and (pointer:fine) {
+  body[data-access] {--side:clamp(268px,26vw,374px);--lane:clamp(598px,46.75vw,824px)}
+  #sidebar {width:var(--side);background:color-mix(in srgb,var(--label) 8%,var(--bg));border-right:1px solid color-mix(in srgb,var(--label) 11%,transparent)}
+  #directoryRow {display:block}
+  #directoryRow header.bar {height:55px;display:flex;align-items:center;padding:10px 16px 0 20px;background:none;border:none;box-shadow:none;backdrop-filter:none}
+  #directoryRow .title {font:650 20px/1.2 system-ui;letter-spacing:-.55px}
+  #directoryRow header.bar {gap:10px}
+  #statusKey:not([hidden]),#settingsOpen {
+    --header-action:38px;flex:none;margin:0;padding:0;box-sizing:border-box;
+    width:var(--header-action);height:var(--header-action);min-height:var(--header-action);
+    display:grid;place-items:center;position:relative;cursor:pointer;
+    border:1px solid var(--separator);border-radius:50%;color:var(--label);background:var(--chip-bg)
+  }
+  :is(#statusKey,#settingsOpen) svg {width:22px;height:22px;display:block}
+  body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen {box-shadow:none}
+  body:has(#settings .meta .dot:not(.on):not(.conn):not(.idle)) #settingsOpen:after {
+    content:'';position:absolute;top:1px;right:1px;background:var(--stopped);width:8px;height:8px;border-radius:50%
+  }
+  #filterWrap {height:38px;min-height:38px;margin:8px 14px 10px;border-radius:19px;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--label) 6%,transparent)}
+  #filterWrap:has(:placeholder-shown:not(:focus)) .ficon {position:static}
+  #filterWrap #filter {text-align:left;padding:0;font-size:15px}
+  #peers {background:none;padding-inline:8px;scrollbar-width:thin;scrollbar-color:var(--separator) transparent}
+  #peers .peer {border:0;padding:0 10px;gap:11px;border-radius:15px;min-height:68px;cursor:pointer}
+  #peers .peer:hover,#settingsOpen:hover,#composer .iconbtn:hover {background:color-mix(in srgb,var(--label) 9%,transparent)}
+  #peers .peer.sel {background:color-mix(in srgb,var(--tint) 23%,transparent);box-shadow:none}
+  #peers .peer:focus-visible {outline:2px solid var(--tint);outline-offset:-2px}
+  #peers .peer .col {padding:6px 0;border:none}
+  #peers .portrait {width:48px;height:48px;font-size:20px}
+  #peers .headline .name {font-size:15.5px}
+  #peers .headline time,#peers .status {font-size:12px;line-height:16px}
+  #peers .status {min-height:16px}
+  #peers .preview {font-size:13px;line-height:18px}
+  #directoryRow {position:relative;z-index:4}
+  #directoryRow .title {margin-right:auto;flex:1}
+  #statusKey:is(:hover,[aria-expanded="true"]) {color:var(--tint)}
+  #directoryRow #legend[hidden] {display:none}
+  #directoryRow #legend:not([hidden]) {position:absolute;inset:55px 10px auto;padding:14px 9px;background:var(--bg2);border-radius:17px;box-shadow:0 4px 16px #0004,inset 0 0 0 1px var(--separator)}
+  #legend .lrow {justify-content:center}
+  #legend>.lrow+.lrow {margin-top:9px}
+  #chat {background:var(--bg);--gutter:max(18px,calc((100% - var(--lane))/2))}
+  #chatHeader,#composerWrap,#log {padding-inline:var(--gutter)}
+  #chatHeader {padding-block:14px 6px}
+  #peerPill,#island {width:100%;max-width:none;position:relative;isolation:isolate;background:color-mix(in srgb,var(--label) 12%,var(--bg));box-shadow:0 2px 12px #0001,inset 0 0 0 1px color-mix(in srgb,var(--label) 9%,transparent);border:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+  /* Always reserve the trailing spinner slot so connection changes don't move the title. */
+  #peerPill {
+    --leading:8px;--trailing:40px;--column-gap:11px;
+    padding:7px var(--trailing) 7px var(--leading);gap:var(--column-gap);border-radius:29px;
+    container:peer / inline-size
+  }
+  #peerAvatar {width:40px;height:40px;font-size:18px;color:white;background:linear-gradient(155deg,hsl(var(--h) 82% 68%),hsl(calc(var(--h) + 22) 74% 49%))}
+  #chatPeer {text-transform:capitalize;line-height:20px;margin-right:auto;max-height:60px;overflow:auto}
+  #chatPeer::after {display:block;content:attr(data-engine);color:color-mix(in srgb,var(--label) 68%,transparent);font:400 12px/16px system-ui;text-transform:none}
+  #limits:not(:empty) {font-size:12px;max-width:44%}
+  #warnList {top:68px;width:min(var(--lane),95%);max-height:45vh}
+  #log {gap:6px;padding-block:calc(var(--head-h) + 10px) calc(var(--comp-h) + 12px);
+    scroll-padding-block:calc(var(--head-h) + 10px) calc(var(--comp-h) + 12px);scrollbar-width:thin;scrollbar-color:var(--separator) transparent;
+    mask-image:linear-gradient(transparent,#000 6px,#000 calc(100% - 6px),transparent)}
+  #log .msg {max-width:min(100% - 30px,clamp(394px,66%,59ch));font-size:16px}
+  #log .msg.with-album {--album-width:min(85%,410px)}
+  #log .msg.grouped:not(.prose) {margin-bottom:-4px}
+  #log .msg.in {background:color-mix(in srgb,var(--label) 13%,var(--bg))}
+  #log .msg:has(.md pre,.md table) {max-width:100%}
+  #log .turn {max-width:100%}
+  #log .with-album::before {display:none}
+  #composerWrap {padding-block:6px 14px;pointer-events:none}
+  #composerWrap>* {pointer-events:auto}
+  #composerWrap::before {display:none}
+  #island {padding:5px;border-radius:27px}
+  #composer {gap:3px}
+  #composer .iconbtn {border:none;color:var(--label)}
+  #composer #cmdBtn {background:var(--chip-bg);color:var(--tint);font-weight:600}
+  #composer #input {padding:11px 9px}
+  #composer #input:focus-visible {outline:none}
+  #island:has(#input:focus-visible){outline:1px solid color-mix(in srgb,var(--tint) 70%,transparent)}
+  #composer #sendBtn.ready {background:var(--accent)}
+  #latest {right:var(--gutter)}
+  #refreshSpinner {left:calc(var(--side) + (100% - var(--side))/2 - 8px);top:33px}
+  #peerPill>canvas.refraction,#island>canvas.refraction,#latest>canvas.refraction {
+    position:absolute;inset:0;z-index:-1;width:100%;height:100%;border-radius:inherit;pointer-events:none}
+  #limits .limit-row:not(.with-context) {justify-content:flex-end;text-align:right}
+  body[data-access].chatting #refreshSpinner {left:auto;right:calc(14px + max(18px,(100% - var(--side) - var(--lane))/2))}
+  body:not(.chatting) #chatHeader,body:not(.chatting) #composerWrap {display:none}
+  #log #empty {flex:none;margin:auto;color:var(--secondary-label);background:var(--chip-bg);line-height:22px;padding:8px 16px;border-radius:24px}
+  @media (max-width:950px) {
+    #directoryRow .title {font-size:17px}
+    #peers .peer {padding:0 7px;gap:8px}
+    #peers .portrait {width:42px;height:42px}
+    #peers .headline time {font-size:11px}
+    #limits:not(:empty){max-width:52%}
+  }
+  /* Size from the reading lane, not the viewport. Mirror the quota track
+     and the 40px/8px padding difference to centre the meter in the pill. */
+  @container peer (min-width:520px) {
+    #chatPeer,#chatPeer::after {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    #limits:not(:empty) {
+      --quota:max(150px,29cqi);flex:none;max-width:none;padding-inline:0;
+      width:calc(100% - var(--quota) - var(--column-gap) - var(--trailing) + var(--leading))
+    }
+    #limits .limit-row:has(.limit-model) .limit-summary {
+      flex:1;display:grid;grid-template-columns:minmax(0,1fr) var(--quota);column-gap:var(--column-gap);
+      align-items:center;text-align:center
+    }
+    #limits .limit-model {display:flex;min-width:0;justify-content:center;align-items:center}
+    #limits .limit-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #limits .limit-name+span {flex:none;white-space:pre}
+    #limits .limit-context {grid-area:2/1}
+    #limits .limit-windows {
+      grid-area:1/2;justify-self:end;display:grid;justify-items:start;font-variant-numeric:tabular-nums;white-space:nowrap
+    }
+    #limits .with-context .limit-windows {grid-row:1/3}
+    #limits .limit-window span {display:inline-block;width:4ch;text-align:right}
+    #limits .limit-sep {display:none}
+  }
+}

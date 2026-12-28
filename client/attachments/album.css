@@ -1,0 +1,40 @@
+#log .msg.with-album {--album-width:min(82%,410px);position:relative;width:var(--album-width);padding:0;overflow:hidden}
+#log .with-album:before {display:none}
+.album {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;background:var(--bg)}
+.album>:is(.open-photo,.movieSlot) {display:block;position:relative;margin:0;grid-column:span 2;aspect-ratio:3/4;min-width:0;min-height:44px;background:var(--bg3);color:var(--label);line-height:0}
+.album>.pair {grid-column:span 3}
+.album img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:0;max-width:none;max-height:none;min-width:0;min-height:0}
+.album>:only-child:is(.open-photo,.movieSlot) {grid-column:1/-1;aspect-ratio:auto}
+.album>.movieSlot:only-child .videoPlay {display:block;position:relative;height:auto;line-height:0}
+.album>:only-child img {position:static;height:auto;aspect-ratio:auto 3/4}
+.album>.movieSlot:only-child img:not([src]) {aspect-ratio:16/9}
+.album img:not([src]) {visibility:hidden}
+.album .open-photo.missing-thumb img.photo {visibility:hidden;aspect-ratio:3/4}
+.album .open-photo.missing-thumb:not(:has(.local-cover))::before {content:'Открыть фото';position:absolute;inset:0;display:grid;place-items:center;line-height:1.3}
+/* A single still is not an album crop. Keep the caption lane independent
+   of the image and use the stable viewport, not the keyboard's height. */
+#log .msg.with-album:has(> .album > .open-photo:only-child) {
+  width:fit-content;max-width:var(--album-width);border-start-start-radius:0;border-start-end-radius:0
+}
+.album:has(> .open-photo:only-child) {display:flex;--still-height:min(400px,46vh)}
+.out > .album:has(> .open-photo:only-child) {justify-content:flex-end}
+.album > button.open-photo:only-child {
+  width:min(var(--still-width,410px),calc(var(--still-height) * var(--still-ratio,3/4)));
+  aspect-ratio:var(--still-ratio,3/4);min-width:44px;max-height:var(--still-height);
+  border-radius:15px;overflow:hidden
+}
+.album > .open-photo:only-child img {position:absolute;width:100%;height:100%;object-fit:contain}
+.msg:not(.optimistic) .album > .open-photo:only-child img.photo {object-fit:scale-down}
+.album .movieSlot {background:#242936}
+.album button:focus-visible {outline:3px solid var(--tint);outline-offset:-3px}
+#log .with-album>.mtext:not(:empty) {display:block;padding:6px 10px 0}
+#log .with-album>.mmeta {padding:0 10px 5px;margin-top:3px}
+#log .with-album.photo-time>.mmeta {
+  position:absolute;right:6px;bottom:6px;pointer-events:none;margin:0;padding:2px 7px;
+  font:500 11px/15px system-ui;white-space:nowrap;color:white;background:#101018b8;border-radius:12px;opacity:1
+}
+#log .with-album.caption-time:has(.md>p:last-child)>.mtext {padding-bottom:5px}
+#log .with-album.caption-time .md>p:last-child:after {content:'';display:inline-block;width:6.8em;font:500 11px/1 system-ui}
+#log .with-album.caption-time:has(.md>p:last-child)>.mmeta {
+  position:absolute;right:10px;bottom:6px;margin:0;padding:0;font:500 11px/15px system-ui
+}

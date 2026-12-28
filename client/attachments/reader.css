@@ -1,0 +1,16 @@
+#docViewer {background:var(--bg2);color:var(--label)}
+#docViewer .tools {padding-block:4px;width:min(100%,960px);margin-inline:auto}
+#docViewer .tools button {flex:none;white-space:nowrap;background:none;color:var(--tint);padding-inline:6px}
+#docViewer button:disabled {color:var(--secondary-label);cursor:default}
+#docName {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+#docStatus {text-align:center;padding:6px 12px}
+#docStatus:empty,#docViewer [hidden] {display:none}
+#docViewer #docControls {justify-content:center;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+#docPage {text-align:center;min-width:5em}
+#docPrev,#docNext {font-size:24px;line-height:1}
+#docScroll {flex:1;min-height:0;overflow:auto;overscroll-behavior-y:contain;background:var(--bg)}
+#docContent {width:min(100%,76ch);margin:auto;font-size:17px;line-height:1.55;padding:18px;user-select:text;-webkit-user-select:text}
+#docContent.source {white-space:pre-wrap}
+#docContent.pdf {padding:0;width:min(100%,960px)}
+#docContent.pdf.zoom {width:max(220%,960px)}
+#docContent.pdf img {display:block;width:100%;height:auto;background:white}

@@ -1,0 +1,13 @@
+/* Public first paint. Never built from an active document's controls. */
+.publicChrome{position:fixed;inset:0;pointer-events:none;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;
+  padding:calc(env(safe-area-inset-top,0px) + 4px) max(14px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom,0px) + 4px) max(14px,env(safe-area-inset-left));
+  color:var(--label);font:16px system-ui;text-align:left}
+.publicChrome :is(b,span){display:flex;align-items:center;height:44px;border-radius:22px;background:color-mix(in srgb,var(--label) 10%,var(--bg));border:1px solid color-mix(in srgb,var(--label) 14%,transparent)}
+.publicChrome b{font:650 clamp(14px,4vw,17px)/16px system-ui;letter-spacing:-.2px;padding-inline:clamp(9px,3vw,16px)}
+.publicChrome>div{display:flex;width:100%;gap:6px;opacity:.65}
+.publicChrome span:first-child{flex:1;gap:6px;padding-inline:10px}
+.publicChrome span:last-child{width:44px;justify-content:center}
+@media(max-width:389px){.publicChrome b{width:78px;text-align:center;padding-inline:5px}}
+@media(min-width:721px){.publicChrome>div{max-width:320px}}
+body[data-access]>.publicChrome,body:has(#accessStatus:not(:empty))>.publicChrome,#gateRecovery:has(#gateRetry:not([hidden]))>.publicChrome{display:none}
+body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-area-inset-top,0px) + 17px)}

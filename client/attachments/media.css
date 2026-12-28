@@ -1,0 +1,24 @@
+#movieViewer .tools {order:1}
+html.ios:not(.keyboard):not(.short) body:has(#composerWrap.returned-chat) #movieViewer {
+  padding-bottom:max(8px,calc(max(58px,var(--safe-b)) - var(--covered-b,0px)))
+}
+#movieLoading:not([hidden]) {display:grid;position:relative;flex:1;place-items:center}
+#moviePoster {position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:.62}
+#movieStatus {display:grid;position:relative;text-align:center;gap:12px;padding:12px;border-radius:14px;background:#101012bb;margin-inline:12px}
+#movieStatus[aria-busy=true]::before {content:'';margin:auto;width:40px;height:40px;border:3px solid #ffffff50;border-top-color:white;border-radius:50%}
+@media (prefers-reduced-motion:no-preference){
+  #movieStatus[aria-busy=true]::before {animation:video-wait .9s linear infinite}
+  @keyframes video-wait {to{transform:rotate(1turn)}}
+}
+#movieViewer video,#viewerPhoto {display:block;min-height:0;width:100%;flex:1;object-fit:contain}
+#viewer a {color:white;padding:12px 8px;min-height:44px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#closePhoto {flex:none}
+#draftFrame:not([hidden]) {display:flex;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#draftImage:not([hidden]) {display:block;margin:auto;flex:none;max-width:100%;max-height:100%;cursor:zoom-in}
+#draftImage.zoom {max-width:none;max-height:none;cursor:zoom-out}
+#draftVideo:not([hidden]) {flex:1;min-height:0;width:100%;object-fit:contain}
+#draftFallback:not([hidden]) {margin:auto;padding:16px;text-align:center}
+.draft-decoder {position:fixed;bottom:0;left:0;width:1px;height:1px;opacity:.01;pointer-events:none}
+:is(#movieViewer,#draftPhoto,#viewer)::backdrop {background:transparent}
+:is(#movieViewer,#draftPhoto,#viewer).pulling {background:rgba(16,16,18,var(--shade))}
+html:not(.pageZoom) :is(#viewerPhoto,#draftFrame:not(:has(.zoom))) {touch-action:pinch-zoom}

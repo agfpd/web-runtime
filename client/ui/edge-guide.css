@@ -1,0 +1,13 @@
+#edgeGuide {
+  position:fixed;inset:0;margin:0;transform:none;width:100%;height:100%;
+  max-height:none;max-width:none;border:0;border-radius:0;background:#101822;color:white;
+  padding:calc(env(safe-area-inset-top,0px) + 40px) 14px 16px;text-align:center
+}
+#edgeGuide::backdrop {background:#101822}
+#edgeGuide:before {
+  content:'';position:fixed;inset:0 0 auto;height:calc(env(safe-area-inset-top,0px) + 18px);
+  background:repeating-linear-gradient(90deg,#075d76 0 20px,#672c80 20px 40px);border-top:4px solid #fb4
+}
+#edgeGuide #edgeClose {background:#fff;color:#101822;margin-top:10px}
+#edgeMetrics {white-space:pre-line;font:16px/1.5 system-ui}
+#edgeCheck {min-height:44px;color:var(--tint);background:var(--bg2);margin-bottom:12px}

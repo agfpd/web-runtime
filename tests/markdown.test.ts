@@ -1,18 +1,7 @@
-// Круг №3, п.6: rich-рендер тел сообщений + ИНВАРИАНТ БЕЗОПАСНОСТИ (требование
-// boris): тела приходят от агентов и могут нести чужой контент — ничего из тела
-// не должно исполняться. Рендерер живёт в client.html; тест вытаскивает его
-// функции из бандла и гоняет как обычный JS (DOM не нужен — это чистые строки).
-
+// Тела сообщений могут содержать чужую разметку. Проверяем сам рендерер,
+// без DOM: никакая строка из тела не должна становиться исполняемым кодом.
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join } from 'path'
-
-const html = readFileSync(join(import.meta.dir, '..', 'src', 'client.html'), 'utf8')
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
-
-const md = script.slice(script.indexOf('function mdLiteral('), script.indexOf('// END MARKDOWN RENDERER'))
-const escLine = /const esc = [^\n]+/.exec(script)?.[0] ?? ''
-const renderMarkdown = new Function(escLine + '\n' + md + '\nreturn renderMarkdown;')() as (s: string) => string
+import { renderMarkdown } from '../client/dialog/markdown.mjs'
 
 describe('renderMarkdown — sanitization (инвариант безопасности)', () => {
   test('<script> в теле сообщения рендерится ТЕКСТОМ, не исполняется', () => {

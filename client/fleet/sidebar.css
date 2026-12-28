@@ -1,0 +1,61 @@
+  /* ── sidebar ── */
+  #sidebar {
+    width: 300px; flex: none; background: var(--bg2);
+    border-right: 1px solid var(--separator); display: flex; flex-direction: column; min-height: 0;
+  }
+  /* Поиск: лупа вместо словесного placeholder'а (правка владельца). */
+  #filterWrap {
+    display: flex; align-items: center; gap: 6px; margin: 8px;
+    padding: 0 10px; border-radius: 10px; background: var(--chip-bg);
+  }
+  #filterWrap .ficon { flex: none; display: inline-flex; color: var(--tertiary-label); }
+  #filterWrap .ficon svg { width: 15px; height: 15px; display: block; }
+  #filter {
+    flex: 1; min-width: 0; padding: 8px 0; border: none;
+    background: transparent; color: var(--label); outline: none; font-size: 14px;
+  }
+  #peers { flex: 1; overflow-y: auto; }
+  .peer {
+    display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer;
+    min-height: 44px;
+  }
+  @media (hover:hover) and (pointer:fine) { .peer:hover { background: var(--bg3); } }
+  .peer[data-held] { background: var(--bg3); }
+  .peer.sel { background: var(--bg3); box-shadow: inset 3px 0 0 var(--accent); }
+  /* Кружки — часть строки статуса, а не колонка слева: фиксированной ширины больше
+     нет, они прижаты к «last active» и с ним же выровнены по базовой линии текста. */
+  .peer .subrow { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .peer .glyphs { flex: none; display: inline-flex; gap: 4px; align-items: center; }
+  /* ОДИН размер кружка на весь интерфейс. Было три (7px в шапке, 8px в легенде,
+     9px у пира) — глаз владельца поймал рассинхрон, которого в коде «не видно»:
+     каждое место по отдельности выглядит осмысленно. Замер mrbrowser это и показал. */
+  .rdot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--rt); flex: none; }
+  .rdot.r-live { background: var(--rt); }
+  .rdot.r-asleep { background: transparent; }
+  .rdot.r-stopped { position:relative;background:transparent; }
+  .rdot.r-stopped::before,.rdot.r-stopped::after {content:'';position:absolute;left:50%;top:50%;width:6px;height:1.3px;border-radius:1px;background:var(--rt);transform:translate(-50%,-50%) rotate(45deg)}
+  .rdot.r-stopped::after {transform:translate(-50%,-50%) rotate(-45deg); }
+  #legend {
+    padding: 7px 12px; border-top: 1px solid var(--separator); color: var(--tertiary-label);
+    font-size: 10.5px; line-height: 1.5; flex: none;
+  }
+  #legend .lrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #legend .lrow2 { margin-top: 4px; }
+  .rdot.mono { --rt: var(--secondary-label); }
+  /* Системные пиры — индикаторами в шапке, рядом с chat/fleet (правка владельца) */
+  #sysInd { display: inline-flex; gap: 2px; align-items: center; }
+  .sysind {
+    background: none; border: none; cursor: pointer; color: var(--secondary-label);
+    font-size: inherit; padding: 2px 5px; border-radius: 6px;
+    display: inline-flex; align-items: center;
+  }
+  .sysind:hover { background: var(--chip-bg); color: var(--label); }
+  .dot.idle { background: var(--asleep); opacity: .5; }
+  .peer .name { font-weight: 590; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .peer .desc { color: var(--secondary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .peer .last { color: var(--tertiary-label); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
+  .peer .col { min-width: 0; flex: 1; }
+  .badge {
+    flex: none; background: var(--tint); color: #fff; font-size: 12px; font-weight: 600;
+    border-radius: 10px; padding: 1px 7px;
+  }

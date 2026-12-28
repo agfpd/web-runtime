@@ -1,16 +1,7 @@
 import {expect,test} from 'bun:test'
-import {readFileSync} from 'node:fs'
+import {actionIcon,actionView,groupView} from '../client/turns/actions.mjs'
 import {nativeParser} from '../src/activity.ts'
 
-const html=readFileSync(new URL('../src/client.html',import.meta.url),'utf8')
-const fragment=html.match(/\/\/ BEGIN ACTION PHRASES\n([\s\S]+?)\/\/ END ACTION PHRASES/)?.[1]
-if(!fragment)throw Error('Missing activity vocabulary')
-type View={icon:string,label:string,family:string,state:string}
-const {actionIcon,actionView,groupView}=new Function(fragment+'\nreturn {actionIcon,actionView,groupView}')() as {
-  actionIcon:(name:string)=>string
-  actionView:(s:object,live?:boolean)=>View
-  groupView:(steps:object[],live?:boolean)=>Pick<View,'icon'|'label'>
-}
 const shell={tool:'Shell',outcome:'finished'}
 const read={...shell,actionKinds:['read']}
 const image={tool:'Action',actionName:'ImageView',outcome:'finished'}

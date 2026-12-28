@@ -4,34 +4,12 @@
 // занятый — подписан.
 
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join } from 'path'
+import { readFileSync } from 'node:fs'
+import { glyphFor, peerWarnings } from '../client/fleet/runtime.mjs'
 
-const html = readFileSync(join(import.meta.dir, '..', 'src', 'client.html'), 'utf8')
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
-function extract(name: string): string {
-  const start = script.indexOf(`function ${name}(`)
-  if (start < 0) throw new Error(`${name} not found`)
-  let depth = 0
-  for (let i = script.indexOf('{', start); i < script.length; i++) {
-    if (script[i] === '{') depth++
-    else if (script[i] === '}' && --depth === 0) return script.slice(start, i + 1)
-  }
-  throw new Error(`unbalanced ${name}`)
-}
-const constLine = (name: string) => {
-  const m = new RegExp(`const ${name} = [^\\n]*;`).exec(script)
-  if (!m) throw new Error(`${name} not found`)
-  return m[0]
-}
-const { glyphFor } = new Function([
-  "const esc = s => String(s).replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' })[c]);",
-  "const runtimeColor = () => 'red';",
-  constLine('STATUS_WORD'), constLine('ACTIVITY_WORD'),
-  extract('runtimeStateWord'), extract('runtimeWarnings'), extract('glyphFor'),
-  'return { glyphFor }',
-].join('\n'))() as { glyphFor: (rt: any) => string }
-const title = (rt: any) => /title="([^"]*)"/.exec(glyphFor(rt))![1]
+// Legend, system indicators and the warning mark are wired by the assembled page.
+const html = readFileSync(new URL('../src/client.html', import.meta.url), 'utf8')
+const title = (rt: Parameters<typeof glyphFor>[0]) => /title="([^"]*)"/.exec(glyphFor(rt))![1]
 
 describe('runtime dot label — liveness ≠ activity', () => {
   test('live + working → "working"', () => {
@@ -52,44 +30,36 @@ describe('runtime dot label — liveness ≠ activity', () => {
     expect(glyphFor({ runtime: 'claude', status: 'stopped' })).toContain('r-stopped')
   })
   test('legend no longer labels the filled dot "working"', () => {
-    expect(script).toContain("['r-live', 'awake']")
-    expect(script).not.toContain("['r-live', 'working']")
+    expect(html).toContain("['r-live', 'awake']")
+    expect(html).not.toContain("['r-live', 'working']")
   })
 })
 
 test('system-peer indicator: live alone is "awake", not "working"', () => {
-  const fn = extract('renderSysInd')
-  expect(fn).toContain("working ? 'working' : live ? 'awake'")
-  expect(fn).not.toContain("live ? 'working'")
+  expect(html).toContain("working ? 'working' : live ? 'awake'")
+  expect(html).not.toContain("live ? 'working'")
 })
 
 // ── 0.22.2: model of the last turn + session self-check warnings (core 0.4.122) ──
 describe('runtime dot — model and warnings (docs/15 runtimes[].model / .warnings)', () => {
-  const { glyphFor: g2, peerWarnings, warnMark } = new Function([
-    "const esc = s => String(s).replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' })[c]);",
-    "const runtimeColor = () => 'red';",
-    constLine('STATUS_WORD'), constLine('ACTIVITY_WORD'),
-    extract('runtimeStateWord'), extract('runtimeWarnings'), extract('peerWarnings'), extract('glyphFor'), extract('warnMark'),
-    'return { glyphFor, peerWarnings, warnMark }',
-  ].join('\n'))() as { glyphFor: (rt: any) => string; peerWarnings: (p: any) => string[]; warnMark: (p: any) => string }
-  const t2 = (rt: any) => /title="([^"]*)"/.exec(g2(rt))![1]
-
   test('implicit provider is visible: model in the dot title', () => {
-    expect(t2({ runtime: 'opencode', status: 'live', activity: 'working', model: 'opencode/big-pickle' })).toBe('opencode — working · opencode/big-pickle')
+    expect(title({ runtime: 'opencode', status: 'live', activity: 'working', model: 'opencode/big-pickle' })).toBe('opencode — working · opencode/big-pickle')
   })
   test('no model / no warnings → title unchanged (additive fields)', () => {
-    expect(t2({ runtime: 'claude', status: 'live', activity: 'idle' })).toBe('claude — awake · idle')
+    expect(title({ runtime: 'claude', status: 'live', activity: 'idle' })).toBe('claude — awake · idle')
   })
   test('warnings: listed in the dot title and as ⚠ at the peer, prefixed by runtime', () => {
     const rt = { runtime: 'opencode', status: 'live', warnings: ['mcp impact-volvo: failed (connection refused)'] }
-    expect(t2(rt)).toContain('⚠ mcp impact-volvo: failed (connection refused)')
+    expect(title(rt)).toContain('⚠ mcp impact-volvo: failed (connection refused)')
     const p = { personality: 'x', runtimes: [rt, { runtime: 'claude', status: 'asleep' }] }
     expect(peerWarnings(p)).toEqual(['opencode: mcp impact-volvo: failed (connection refused)'])
-    expect(warnMark(p)).toContain('⚠')
-    expect(warnMark({ personality: 'y', runtimes: [{ runtime: 'opencode', status: 'live' }] })).toBe('')
+    expect(peerWarnings({ personality: 'y', runtimes: [{ runtime: 'opencode', status: 'live' }] })).toEqual([])
+    expect(html).toContain('+warnMark(p)+')
+    expect(html).toContain('const w = peerWarnings(p);')
+    expect(html).toContain(`return w.length ? '<span class="pwarn" title="' + esc(w.join('\\n')) + '">⚠</span>' : '';`)
   })
   test('warning text is escaped (it comes from MCP/plugin error strings)', () => {
-    expect(g2({ runtime: 'opencode', status: 'live', warnings: ['<img src=x onerror=1>'] })).not.toContain('<img')
+    expect(glyphFor({ runtime: 'opencode', status: 'live', warnings: ['<img src=x onerror=1>'] })).not.toContain('<img')
   })
 })
 
@@ -105,10 +75,9 @@ describe('runtime dot — booting is pending, never live', () => {
     expect(title({ runtime: 'codex', status: 'booting', activity: 'working' })).toBe('codex — asleep')
   })
   test('three states only in legend and system indicators', () => {
-    expect(script).not.toContain("['r-booting', 'booting']")
-    const fn = extract('renderSysInd')
-    expect(fn).not.toContain("booting ? 'booting'")
-    expect(fn).not.toContain("booting ? ' boot'")
-    expect(fn).not.toContain("!live && rts.some(r => r.status === 'booting')")
+    expect(html).not.toContain("['r-booting', 'booting']")
+    expect(html).not.toContain("booting ? 'booting'")
+    expect(html).not.toContain("booting ? ' boot'")
+    expect(html).not.toContain("!live && rts.some(r => r.status === 'booting')")
   })
 })

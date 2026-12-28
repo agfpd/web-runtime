@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="/icons/icon-192.png">
+<!-- PWA: установка на домашний экран. crossorigin="use-credentials" — НЕ украшение:
+     манифест по умолчанию тянется без cookie, а консоль за Cloudflare Access, и
+     анонимный запрос ушёл бы на страницу логина (иконка/имя подхватились бы
+     дефолтные). Service worker намеренно НЕ ставим: для установки он не нужен, а
+     офлайн-кэш дрался бы с живыми SSE и свежестью SPA. -->
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="iapeer">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
+<title>iapeer console</title>
+<script>/* apply saved theme before first paint (no flash) */try{var _t=localStorage.getItem('console-theme');if(_t==='light'||_t==='dark')document.documentElement.setAttribute('data-theme',_t);}catch(e){}</script>
+<style>
+@include ui/base.css
+@include fleet/sidebar.css
+@include dialog/chat.css
+@include dialog/markdown.css
+@include dialog/bubbles.css
+@include composer/composer.css
+@include notices/notices.css
+
+@include approvals/approvals.css
+@include turns/activity.css
+
+@include ui/mobile.css
+@include attachments/cards.css
+@include fleet/directory.css
+@include ui/glass.css
+@include attachments/dialogs.css
+@include attachments/reader.css
+@include attachments/media.css
+@include ui/controls.css
+@include dialog/transcript.css
+@include ui/compact.css
+@include fleet/limits.css
+@include ui/edge-guide.css
+@include attachments/album.css
+@include turns/duration.css
+
+@include history/warm.css
+@include ui/wide.css
+</style>
+</head>
+<body>
+<div class="publicChrome" inert aria-hidden="true">
+  <b>iapeer console</b>
+  <div><span><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>Поиск</span><span><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4.2l2 3.5-1.9 1.9v4.8l1.9 1.9-2 3.5-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.5 1.9-1.9V9.6L3 7.7l2-3.5 2.4 1.3 2-.9Z"/><circle cx="12" cy="12" r="3.6"/></svg></span></div>
+</div>
+<div id="refreshSpinner" role="status" aria-label="Обновление" hidden></div>
+<div id="accessStatus" role="status"></div>
+<header class="bar">
+  <span class="title">iapeer console</span>
+  <button hidden type="button" id="statusKey" aria-label="Обозначения статусов" aria-controls="legend" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="4.4" r="1.9" fill="currentColor"/><path d="M9 10h3v10M8.5 20h7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button id="settingsOpen" type="button" aria-label="Настройки"><svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4l.6 2.6 2 .9L19 4.2l2 3.5-1.9 1.9v4.8l1.9 1.9-2 3.5-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.5 1.9-1.9V9.6L3 7.7l2-3.5 2.4 1.3 2-.9Z"/><circle cx="12" cy="12" r="3.6"/></svg></button>
+</header>
+@include settings/settings.html
+@include dialog/chat.html
+@include receipts/pending.html
+@include connection/health.html
+@include push/settings.html
+@include turns/details.html
+@include composer/confirm.html
+@include ui/edge-guide.html
+@include attachments/media.html
+@include attachments/reader.html
+<script>
+@include app/state.js
+@include dialog/markdown.mjs
+@include dialog/clipboard.js
+@include ui/icons.js
+@include connection/health.js
+@include connection/transport.js
+
+@include connection/profile.js
+
+@include fleet/snapshot.js
+
+@include fleet/runtime.mjs
+
+@include fleet/directory.js
+
+@include history/pages.js
+
+@include dialog/messages.js
+
+@include receipts/vault.js
+@include receipts/reconcile.js
+@include receipts/probe.js
+@include receipts/submit.js
+@include receipts/pending.js
+
+@include receipts/tail.js
+@include history/warm.js
+
+@include history/reconcile.js
+
+@include dialog/header.js
+
+@include composer/drafts.js
+@include fleet/limits.js
+
+@include navigation/select.js
+
+
+@include history/append.js
+
+@include turns/state.js
+
+@include history/events.mjs
+
+@include history/projection.js
+
+@include history/order.mjs
+
+@include turns/stream.js
+
+@include turns/metrics.js
+@include turns/actions.mjs
+@include turns/comments.js
+
+@include turns/replies.js
+@include turns/rows.js
+@include turns/work-blocks.js
+@include turns/work-label.js
+
+@include turns/patch.js
+
+@include turns/replay.js
+
+@include turns/disclosure.js
+@include turns/iap.js
+
+@include turns/details.js
+
+@include fleet/activity.js
+
+@include composer/commands.js
+@include composer/send.js
+@include attachments/staging.js
+@include attachments/draft-viewer.js
+@include attachments/chips.js
+@include attachments/movie.js
+@include attachments/download.js
+
+@include attachments/reader.js
+@include attachments/picker.js
+@include attachments/incoming.js
+@include attachments/album.js
+@include attachments/viewer.js
+@include voice/record.js
+@include connection/suspend.js
+@include voice/speech.js
+
+@include connection/streams.js
+
+@include ui/glass.js
+@include settings/settings.js
+@include navigation/screens.js
+
+@include navigation/edge.js
+
+$('sendBtn').addEventListener('click', e=>{lastSendTap=performance.now();sendCurrent(e)});
+@include turns/interactions.js
+@include history/older.js
+@include composer/input.js
+@include composer/focus.js
+@include history/position.js
+@include ui/viewport.js
+
+@include notices/notices.js
+
+@include approvals/approvals.js
+
+@include push/subscribe.js
+@include push/presence.js
+@include push/device.js
+@include push/route.js
+@include push/init.js
+
+@include settings/theme.js
+
+@include app/bootstrap.js
+@include connection/gate.js
+</script>
+</body>
+</html>

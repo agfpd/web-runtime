@@ -11,39 +11,17 @@
 // сломанном порядке, — не защита (см. историю с Topic у Apple тем же утром).
 
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join } from 'path'
-
-const html = readFileSync(join(import.meta.dir, '..', 'src', 'client.html'), 'utf8')
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
-
-function extract(name: string): string {
-  const start = script.indexOf(`function ${name}(`)
-  if (start < 0) throw new Error(`${name} not found in client.html`)
-  let depth = 0
-  for (let i = script.indexOf('{', start); i < script.length; i++) {
-    if (script[i] === '{') depth++
-    else if (script[i] === '}') {
-      depth--
-      if (depth === 0) return script.slice(start, i + 1)
-    }
-  }
-  throw new Error(`unbalanced ${name}`)
-}
-
-const harness = [extract('stepTime'), extract('ledgerEvents'), extract('ledgerOrder'), extract('turnAnchorFrom')].join('\n') +
-  '\nreturn { ledgerOrder, turnAnchorFrom }'
-const { ledgerOrder, turnAnchorFrom } = new Function(harness)() as {
-  ledgerOrder: (msgs: any[], turns: any[]) => any[]
-  turnAnchorFrom: (e: { afterId?: number }, fallback: number) => number
-}
+import { readFileSync } from 'node:fs'
+import { turnAnchorFrom, type LedgerMessage, type LedgerStep, type LedgerTurn } from '../client/history/events.mjs'
+import { ledgerOrder } from '../client/history/order.mjs'
+import { actionState } from '../client/turns/actions.mjs'
 
 const T = (iso: string) => Date.parse(iso)
 const msg = (id: number, iso: string) => ({ id, ts: iso })
 /** Лента так, как читает её владелец сверху вниз. */
-const seq = (msgs: any[], turns: any[]): string[] =>
+const seq = (msgs: LedgerMessage[], turns: LedgerTurn[]): string[] =>
   ledgerOrder(msgs, turns).map(i =>
-    i.kind === 'msg' ? `msg${i.ref}` : `[${i.steps.map((x: any) => x.step.tool ?? '«текст»').join(',')}]`,
+    i.kind === 'msg' ? `msg${i.ref}` : `[${i.steps.map(x => x.step.tool ?? '«текст»').join(',')}]`,
   )
 
 describe('лента — хронология событий (инвариант, не список случаев)', () => {
@@ -164,19 +142,19 @@ describe('turnAnchorFrom — якорь старта берётся у серв�
 //
 // Поэтому тест бьёт по ТОМУ ЖЕ источнику событий, которым пользуется живой патч.
 describe('живой рендер — блоки считаются по ТЕМ ЖЕ событиям, что и лента', () => {
-  const live = (() => {
-    const harness = [
-      'const state = { messages: [], showAll: {}, cutoff: {} };',
-      extract('stepTime'), extract('ledgerEvents'), extract('ledgerOrder'),
-      extract('ledgerMessages'), extract('isOwnerIap'), extract('actionState'), extract('workBlocks'), extract('blocksForTurn'),
-      'return { state, blocksForTurn, ledgerMessages }',
-    ].join('\n')
-    return new Function(harness)() as {
-      state: { messages: any[]; showAll: Record<string, boolean>; cutoff: Record<string, number> }
-      blocksForTurn: (t: any) => any[]
-      ledgerMessages: (peer: string) => any[]
-    }
-  })()
+  // Load the complete classic-script units together, just as the page does.
+  // Inject the real ordering and permission rules; only the page state is local.
+  const source = ['history/projection.js', 'turns/replies.js', 'turns/work-blocks.js']
+    .map(path => readFileSync(new URL('../client/' + path, import.meta.url), 'utf8')).join('\n')
+  const project = new Function('state', 'ledgerOrder', 'actionState', source +
+    '\nreturn { state, blocksForTurn, ledgerMessages }')
+  type Message = LedgerMessage & { peer: string; dir: string; text: string }
+  type Block = { ref: string; outside: boolean; steps: { step: LedgerStep }[] }
+  const projection = () => project({ messages: [], showAll: {}, cutoff: {} }, ledgerOrder, actionState) as {
+    state: { messages: Message[]; showAll: Record<string, boolean>; cutoff: Record<string, number> }
+    blocksForTurn: (turn: LedgerTurn & { peer: string }) => Block[]
+    ledgerMessages: (peer: string) => Message[]
+  }
 
   const turn = () => ({
     key: 'k', peer: 'boris', seq: 1, startedAt: T('2026-07-16T12:48:00Z'), afterId: 1, steps: [
@@ -187,7 +165,7 @@ describe('живой рендер — блоки считаются по ТЕМ 
   })
 
   test('late peer cause and permission result preserve only the merged block disclosure',()=>{
-    live.state.messages=[]
+    const live = projection()
     const openBlocks=new Set<string>()
     const empty={...turn(),live:true,openBlocks,steps:[]}
     openBlocks.add(live.blocksForTurn(empty)[0].ref)
@@ -209,18 +187,19 @@ describe('живой рендер — блоки считаются по ТЕМ 
   })
 
   test('СЦЕНА ВЛАДЕЛЬЦА 12:48: шаги после его сообщения — в ОТДЕЛЬНОМ блоке', () => {
+    const live = projection()
     live.state.messages = [{ id: 140, peer: 'boris', ts: '2026-07-16T12:48:04Z', dir: 'in', text: 'вот теперь объективно хорошо' }]
     const blocks = live.blocksForTurn(turn())
     // До пузыря, после него — обычная реплика и отдельная работа.
     expect(blocks.length).toBe(3)
-    expect(blocks[0].steps.map((x: any) => x.step.tool)).toEqual(['send_to_peer'])
+    expect(blocks[0].steps.map(x => x.step.tool)).toEqual(['send_to_peer'])
     expect(blocks.map(b=>b.outside)).toEqual([false,true,false])
-    expect(blocks.slice(1).flatMap(b=>b.steps.map((x: any) => x.step.tool ?? '«текст»'))).toEqual(['«текст»', 'Bash'])
+    expect(blocks.slice(1).flatMap(b=>b.steps.map(x => x.step.tool ?? '«текст»'))).toEqual(['«текст»', 'Bash'])
   })
 
   test('ЛОВИТ регресс: без сообщений разрыв не вычисляется — один блок', () => {
     // Ровно то, что делал живой патч: считать куски, не видя сообщений.
-    live.state.messages = []
+    const live = projection()
     const tools=turn()
     tools.steps.splice(1,1) // без видимой реплики два инструмента образуют один блок
     expect(live.blocksForTurn(tools).length).toBe(1)
@@ -230,12 +209,12 @@ describe('живой рендер — блоки считаются по ТЕМ 
   })
 
   test('источник событий видит сообщения ПИРА и уважает границу вида', () => {
+    const live = projection()
     live.state.messages = [
       { id: 1, peer: 'boris', ts: '2026-07-16T12:48:04Z', dir: 'in', text: 'a' },
       { id: 2, peer: 'doc', ts: '2026-07-16T12:48:05Z', dir: 'in', text: 'чужой чат' },
     ]
-    live.state.showAll = {}; live.state.cutoff = {}
-    expect(live.ledgerMessages('boris').map((m: any) => m.id)).toEqual([1]) // чужие не лезут
+    expect(live.ledgerMessages('boris').map(m => m.id)).toEqual([1]) // чужие не лезут
     // граница вида (сессионный вид) — те же правила, что у полной отрисовки
     live.state.cutoff = { boris: T('2026-07-16T12:49:00Z') }
     expect(live.ledgerMessages('boris')).toEqual([])

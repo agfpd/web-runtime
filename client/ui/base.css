@@ -1,0 +1,140 @@
+  /* ── HIG semantic tokens (docs/internals/hig-2025-checklist.md) ──────────────
+     Apple-semantic roles with LIGHT+DARK pairs; the accent is the 2025 unified
+     systemBlue. color-scheme lets native form controls / scrollbars adapt. */
+  :root {
+    color-scheme: light dark;
+    --label: #000;
+    --secondary-label: rgba(60,60,67,.6);
+    --tertiary-label: rgba(60,60,67,.3);
+    --separator: rgba(60,60,67,.36);
+    --bg: #fff;
+    --bg2: #f2f2f7;
+    --bg3: #e9e9ee;
+    --accent: rgb(0,136,255);
+    /* Interactive TEXT tint: darker than the raw 2025 systemBlue so 12-14px text
+       meets the HIG's own 4.5:1 floor on light backgrounds (checklist п.12). */
+    --tint: rgb(0,102,204);
+    --live: rgb(52,199,89);
+    --asleep: rgb(142,142,147);
+    --stopped: rgb(255,0,59);
+    --in-bubble: #e9e9eb;
+    --in-bubble-text: #000;
+    /* Darkened from raw systemBlue for ≥4.5:1 with the white bubble text (п.12). */
+    --out-bubble: rgb(0,95,204);
+    --out-bubble-text: #fff;
+    /* Прозрачности добавлено (правка владельца: «прозрачности маловато») —
+       материал сильнее пропускает контент; блюр держит легибельность. */
+    --bar-bg: rgba(255,255,255,.55);
+    --chip-bg: rgba(120,120,128,.12);
+  }
+  /* Тёмные токены: применяются АВТО по системе (когда тема не выбрана вручную)
+     и ПРИНУДИТЕЛЬНО при data-theme="dark" (переключатель в шапке). */
+  :root[data-theme="dark"] {
+    --label: #fff;
+    --secondary-label: rgba(235,235,245,.6);
+    --tertiary-label: rgba(235,235,245,.3);
+    --separator: rgba(84,84,88,.6);
+    --bg: #000;
+    --bg2: #1c1c1e;
+    --bg3: #2c2c2e;
+    --accent: rgb(55,155,255);
+    --tint: rgb(64,156,255);
+    --live: rgb(48,209,88);
+    --asleep: rgb(142,142,147);
+    --stopped: rgb(255,69,58);
+    --in-bubble: #26262a;
+    --in-bubble-text: #fff;
+    --out-bubble: rgb(10,110,235);
+    --out-bubble-text: #fff;
+    --bar-bg: rgba(28,28,30,.55);
+    --chip-bg: rgba(120,120,128,.24);
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {
+      --label: #fff;
+      --secondary-label: rgba(235,235,245,.6);
+      --tertiary-label: rgba(235,235,245,.3);
+      --separator: rgba(84,84,88,.6);
+      --bg: #000;
+      --bg2: #1c1c1e;
+      --bg3: #2c2c2e;
+      --accent: rgb(55,155,255);
+      --tint: rgb(64,156,255);
+      --live: rgb(48,209,88);
+      --asleep: rgb(142,142,147);
+      --stopped: rgb(255,69,58);
+      --in-bubble: #26262a;
+      --in-bubble-text: #fff;
+      --out-bubble: rgb(10,110,235);
+      --out-bubble-text: #fff;
+      --bar-bg: rgba(28,28,30,.55);
+      --chip-bg: rgba(120,120,128,.24);
+    }
+  }
+  /* Принудительный light (против тёмной системы). */
+  :root[data-theme="light"] { color-scheme: light; }
+  /* HIG чеклист п.16: усиленные separator/secondary при prefers-contrast: more */
+  @media (prefers-contrast: more) {
+    :root { --separator: rgba(60,60,67,.65); --secondary-label: rgba(60,60,67,.85); }
+  }
+  @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+    :root { --separator: rgba(160,160,170,.7); --secondary-label: rgba(235,235,245,.85); }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  /* 0.13.3: never pin the document or fight native focus with scrollTo.
+     Keep normal flow. During keyboard pan reserve only the obscured edges. */
+  :root { --visible: 100vh; --pan: 0px; }
+  @supports (height: 100dvh) { :root { --visible: 100dvh; } }
+  body {
+    background: var(--bg); color: var(--label);
+    font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    height: calc(var(--visible) + var(--pan));
+    padding: var(--pan) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);
+  }
+  html.keyboard body { --safe-b: 0px; }
+  html.keyboard header { padding-top: calc(3px + env(safe-area-inset-top, 0px)); }
+  #fleetLoad { padding: 10px; text-align: center; color: var(--secondary-label); }
+  #sidebar { padding-bottom: var(--safe-b); }
+  #approvals { max-height: min(32vh, 340px); overflow: auto; }
+  .apv, .inmeta, .inbody, .sysnote, .ntc, #sendError, .turn { overflow-wrap: anywhere; }
+  #input { min-width: 0; }
+  #warnList { max-height: max(44px, calc(100% - var(--comp-h) - 48px)); overflow-y: auto; }
+  #sendError { max-height: clamp(24px, calc(var(--visible) * .13), 96px); overflow-y: auto; }
+  #chips { max-height: 90px; overflow-y: auto; }
+  #log, #peers { overscroll-behavior-y: contain; }
+  header .meta { min-width: 0; overflow-x: auto; white-space: nowrap; }
+  header .meta > * { flex: none; }
+  header .title { flex: none; }
+  .iconbtn[hidden] { display: none; }
+  #filter:focus-visible, #input:focus-visible, .apv-reason:focus-visible { outline: 2px solid var(--tint); outline-offset: -1px; border-radius: 10px; }
+  .peer:focus-visible { outline-offset: -2px; }
+  #log { overflow-anchor: none; }
+  #sidebar { min-width: 0; }
+  @media (pointer: coarse) {
+    #input, #filter, .apv-reason { font-size: 16px; }
+  }
+  #peers, #log { scrollbar-width: thin; overflow-x: hidden; }
+  button { font: inherit; }
+  /* translucent bars (HIG materials: functional layer only) + honest fallbacks */
+  .bar { background: var(--bar-bg); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%); }
+  @supports not (backdrop-filter: blur(1px)) { .bar { background: var(--bg2); } }
+  @media (prefers-reduced-transparency: reduce) { .bar { background: var(--bg2); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+  /* Глобальная шапка — узкая полоса (правка владельца: «ест много места»). */
+  header {
+    display: flex; align-items: center; gap: 10px;
+    padding: calc(5px + env(safe-area-inset-top)) 14px 5px;
+    border-bottom: 1px solid var(--separator);
+    flex: none; z-index: 3;
+  }
+  /* Шрифт как раньше, но в новых (узких) границах — правка владельца. */
+  header .title { font-weight: 600; font-size: 15px; }
+  header .meta { color: var(--secondary-label); font-size: 12px; margin-left: auto; display: flex; gap: 11px; align-items: center; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--stopped); vertical-align: middle; margin-right: 4px; }
+  .dot.on { background: var(--live); }
+  /* Связь ещё устанавливается: доказательства отказа нет — не красный (0.22.3). */
+  .dot.conn { background: var(--asleep); opacity: .6; }
+  main { flex: 1; display: flex; min-height: 0; }

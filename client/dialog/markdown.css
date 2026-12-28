@@ -1,0 +1,48 @@
+  /* rich-рендер тел (markdown), санитизированный — см. renderMarkdown */
+  .md {min-width:0; overflow-wrap:anywhere; --md-line:color-mix(in srgb,currentColor 16%,transparent)}
+  .md > * + *, .md li > * + * {margin-top:9px}
+  .md .mdh {font-size:1.08em;line-height:1.32;font-weight:650}
+  .md .mdh:first-child {padding-top:3px}
+  .md .mdh:is(h1,h2) {font-size:1.18em}
+  .md hr {border:0;border-top:1px solid var(--md-line)}
+  .md ul, .md ol {padding-inline-start:1.45em}
+  .md li + li, .md li > :is(ul,ol) {margin-top:4px}
+  .md li::marker {font-weight:550}
+  .md blockquote {
+    padding:1px 0 1px 10px; border-inline-start:3px solid var(--separator);
+  }
+  .md a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+  .msg.in .md a, .tcomment a, .md-copy {color:color-mix(in srgb,var(--tint) 85%,var(--label))}
+  .msg.out .mtext {white-space:pre-wrap;tab-size:4;overflow-wrap:anywhere;min-width:0}
+  .md-eol {display:inline-block;width:0;height:1px}
+  .md code {
+    font: 13.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+    background: var(--chip-bg); border-radius: 5px; padding: 1px 5px;
+  }
+  .md .md-code, .md .md-grid {
+    border:1px solid var(--md-line);border-radius:11px;max-width:100%;
+    background:color-mix(in srgb,var(--bg) 68%,transparent)
+  }
+  .md .md-grid, .md pre.cb {overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin}
+  .md table {border-collapse:collapse;width:100%;font-size:.91em;line-height:1.36;font-variant-numeric:tabular-nums}
+  .md :is(th,td) {vertical-align:top;text-align:left;padding:7px 10px;min-width:4.5em;overflow-wrap:normal}
+  .md th {background:var(--chip-bg);font-weight:600}
+  .md td {border-top:1px solid var(--md-line)}
+  .md :is(th,td) + :is(th,td) {border-inline-start:1px solid var(--md-line)}
+  .md .md-center {text-align:center}
+  .md .md-right {text-align:right}
+  .md .md-toolbar {
+    display:flex;align-items:center;justify-content:space-between;gap:6px;padding-left:11px;
+    border-radius:10px 10px 0 0;background:var(--chip-bg);font:500 13px/17px system-ui;user-select:none;-webkit-user-select:none
+  }
+  .md .md-copy {display:flex;align-items:center;justify-content:center;gap:7px;min-height:36px;min-width:min(112px,100%);
+    border:0;background:none;padding:0 10px;cursor:pointer}
+  .md .md-copy::before {content:"";width:9px;height:11px;border:1.5px solid currentColor;border-radius:3px;
+    box-shadow:-3px -3px 0 -1.5px var(--bg),-4px -4px 0 -1px currentColor;transform:translate(1px,1px)}
+  .md :is(.md-copy,.md-grid):focus-visible {outline:2px solid var(--tint);outline-offset:-2px;border-radius:8px}
+  .md pre.cb {padding:10px 11px;tab-size:4;user-select:text;-webkit-user-select:text}
+  .md pre.cb code {display:block;background:none;padding:0;white-space:pre}
+  @media (pointer:coarse),(max-width:720px) {
+    .md .md-copy {min-height:var(--tap)}
+  }
+  .md del { opacity: .7; }

@@ -1,0 +1,24 @@
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <section>
+    <button type="button" id="settingsClose">‹ Назад</button>
+    <h2 id="settingsTitle">Настройки</h2>
+    <button id="themeBtn" class="iconbtn themebtn" data-label="Тема" title="theme" aria-label="theme"></button>
+    <button id="pushBtn" class="iconbtn themebtn" data-label="Уведомления" title="notifications" aria-label="notifications" hidden></button>
+    <button id="detailBtn" type="button" data-label="Режим истории" hidden>Standard</button>
+    <button id="healthBtn" type="button">Connection details</button>
+    <button type="button" id="lab-logout">Выйти</button>
+    <details id="fleetDetails">
+      <summary>Состояние флота</summary>
+      <button type="button" id="edgeCheck">Проверить верх экрана</button>
+  <span class="meta">
+    <span id="linkStream" title="chat stream — connecting…"><span class="dot conn" id="dotStream"></span>chat</span>
+    <span id="linkFleet" title="fleet events — connecting…"><span class="dot conn" id="dotFleet"></span>fleet</span>
+    <span id="sysInd"></span>
+  </span>
+
+      <div id="runtimeRows"></div>
+
+    </details>
+    <footer><span id="ownerLabel"></span> <span id="daemonLabel"></span></footer>
+  </section>
+</dialog>

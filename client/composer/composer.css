@@ -1,0 +1,116 @@
+  /* ── composer ── */
+  /* Композер-«остров» (правка владельца): компактная скруглённая полупрозрачная
+     вставка, чат течёт под ней; мягкий градиент-подложка вместо жёсткой линии. */
+  #composerWrap {
+    position: absolute; bottom: 0; left: 0; right: 0; z-index: 2;
+    padding: 8px 12px calc(8px + var(--safe-b, 0px));
+  }
+  #composerWrap::before {
+    content: ''; position: absolute; left: 0; right: 0; bottom: 0; top: -18px;
+    background: linear-gradient(to bottom, transparent, var(--bg) 70%);
+    pointer-events: none; z-index: -1;
+  }
+  #island {
+    border-radius: 22px; border: 1px solid var(--separator); padding: 3px 5px;
+    max-width: 76ch; margin: 0 auto; box-shadow: 0 2px 10px rgba(0,0,0,.05);
+  }
+  #sendError { color: var(--stopped); font-size: 12px; padding: 0 4px 6px; display: none; white-space: pre-wrap; }
+  /* Чип вложения (правка владельца: «торчит над полем, наезжает на колонку
+     иконок»): выровнен по колонке ВВОДА — начинается там же, где текст, а не над
+     иконками; в одну строку, без переносов, чтобы не пухнуть. Отступ = ширина
+     колонки иконок композера: 2 кнопки (34) + 2 зазора (4) = 76px. */
+  #chips { display: none; flex-wrap: wrap; gap: 6px; padding: 6px 6px 2px 76px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; background: var(--chip-bg);
+    border-radius: 12px; padding: 3px 4px 3px 10px; font-size: 12px; max-width: 260px;
+    white-space: nowrap;
+  }
+  .chip .cname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+  .chip .csize { color: var(--secondary-label); flex: none; }
+  .chip button { background: none; border: none; color: var(--secondary-label); cursor: pointer; font-size: 13px; padding: 0 4px; line-height: 1; }
+  /* align-items: center — стрелка и иконки ровно по оси поля (правка владельца). */
+  #composer { display: flex; gap: 4px; align-items: center; }
+  /* Композер в духе ChatGPT-эталона: тонкие монохромные иконки в спокойном тоне,
+     акцент — только на круглой кнопке-стрелке отправки, когда есть что слать. */
+  /* Каждая иконка — отдельный прозрачный круг с контуром (правка владельца:
+     «без границ плохо»); заливка появляется на наведении. */
+  .iconbtn {
+    flex: none; background: none; border: none; color: var(--secondary-label);
+    cursor: pointer; min-width: 34px; min-height: 34px; border-radius: 50%; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  #composer .iconbtn { width: 34px; height: 34px; border: 1px solid var(--separator); }
+  .iconbtn svg { width: 18px; height: 18px; display: block; }
+  .iconbtn:hover { background: var(--chip-bg); color: var(--label); }
+  #cmdBtn { font: 600 17px/1 ui-monospace, "SF Mono", Menlo, monospace; }
+  .themebtn { min-width: 26px; min-height: 26px; color: var(--secondary-label); }
+  .themebtn svg { width: 15px; height: 15px; }
+  .themebtn:hover { color: var(--label); }
+  body.novoice #micBtn, body.novoice .spk { display: none; }
+  #recBar {
+    display: none; align-items: center; gap: 10px; padding: 6px 8px 10px;
+    color: var(--secondary-label); font-size: 13px;
+  }
+  body.recording #recBar { display: flex; }
+  body.recording #composer { display: none; }
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--stopped); flex: none; }
+  @media (prefers-reduced-motion: no-preference) { body.recording .rec-dot { animation: pulse 1s ease-in-out infinite; } }
+  #recTime { font-variant-numeric: tabular-nums; color: var(--label); }
+  .rec-hint { flex: 1; }
+  #recSend, #recCancel {
+    background: var(--chip-bg); border: none; border-radius: 12px; min-width: 44px; min-height: 36px;
+    cursor: pointer; font-size: 15px; color: var(--label);
+  }
+  #recSend { background: var(--accent); color: #fff; }
+  .spk {
+    background: none; border: none; cursor: pointer; padding: 2px 6px;
+    margin: -2px 0; opacity: .7; color: inherit; min-width: 26px; min-height: 22px;
+    display: inline-flex; align-items: center; vertical-align: middle;
+  }
+  .spk svg { width: 14px; height: 14px; display: block; }
+  .spk::after { content:"Speak · 2,000 chars max"; margin-left:4px; font-size:11px; }
+  .spk:is(.playing,.busy)::after { content:"Stop"; }
+  .spk:hover { opacity: 1; }
+  .spk.playing { opacity: 1; }
+  .spk.busy { opacity: .45; }
+  @media (prefers-reduced-motion: no-preference) {
+    .spk.busy { animation: pulse 1s ease-in-out infinite; }
+  }
+  /* иконки внутри карточек вложений и меток */
+  .att-card svg { width: 15px; height: 15px; flex: none; display: block; }
+  .matt svg { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; }
+  #sendError button { margin-left: 6px; padding: 4px; border: none; border-radius: 6px; background: var(--chip-bg); color: var(--tint); }
+  .chip button { min-width: 28px; min-height: 24px; }
+  #input {
+    flex: 1; resize: none; max-height: 160px; padding: 8px 6px;
+    border: none; background: transparent; color: var(--label);
+    outline: none; font: inherit;
+  }
+  .sendbtn {
+    flex: none; width: 34px; height: 34px; border-radius: 50%; border: none; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    background: var(--chip-bg); color: var(--secondary-label);
+    transition: background .15s ease-out, color .15s ease-out;
+  }
+  .sendbtn svg { width: 20px; height: 20px; display: block; }
+  .sendbtn.ready { background: var(--accent); color: #fff; }
+  .sendbtn:disabled { opacity: .5; cursor: default; }
+  @media (prefers-reduced-motion: reduce) { .sendbtn { transition: none; } }
+  /* slash menu */
+  #slashMenu {
+    position: absolute; bottom: 100%; left: 12px; right: 12px; margin-bottom: 6px;
+    background: var(--bg2); border: 1px solid var(--separator); border-radius: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.18); max-height: 40vh; overflow-y: auto; display: none; z-index: 5;
+  }
+  .slash-item { display: flex; gap: 10px; align-items: baseline; padding: 9px 14px; cursor: pointer; min-height: 40px; }
+  .slash-item.hl, .slash-item:hover { background: var(--bg3); }
+  .slash-item .cmd { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; font-weight: 590; flex: none; }
+  .slash-item .hint { color: var(--secondary-label); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* drag & drop overlay */
+  #dropOverlay {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--accent) 12%, transparent); border: 2px dashed var(--accent);
+    border-radius: 12px; margin: 8px; z-index: 6; pointer-events: none;
+    color: var(--accent); font-weight: 600; font-size: 15px;
+  }
+  #empty { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--secondary-label); }

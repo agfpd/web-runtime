@@ -1,0 +1,19 @@
+<dialog id="peerPush" aria-labelledby="peerPushTitle" lang="ru">
+  <div class="peerPushHead"><strong id="peerPushTitle"></strong><button type="button" id="peerPushDone" autofocus>Готово</button></div>
+  <label><span id="peerPushIcon" aria-hidden="true"></span>Уведомления<input type="checkbox" id="peerNotifications" disabled aria-describedby="peerPushStatus"></label>
+  <p id="peerPushStatus" role="status"></p>
+</dialog>
+<dialog id="pushDialog" aria-labelledby="pushTitle">
+  <strong id="pushTitle">Notifications</strong>
+  <p id="pushDescription"></p>
+  <p id="pushState" role="status"></p>
+  <div id="previewOptions" hidden>
+    <label><input type="checkbox" id="pushPreview" disabled aria-describedby="previewWarning"> Show message preview</label>
+    <p id="previewWarning">The agent’s name and the beginning of the reply may appear on your lock screen.</p>
+    <p id="previewStatus" role="status"></p>
+    <button type="button" id="previewRevoke" hidden>Turn off preview permission</button>
+  </div>
+  <button type="button" id="pushEnable" hidden>Enable</button>
+  <button type="button" id="pushDisable" hidden>Disable</button>
+  <button type="button" id="pushClose" autofocus>Close</button>
+</dialog>

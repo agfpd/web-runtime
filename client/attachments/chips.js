@@ -1,0 +1,69 @@
+function renderChips(){
+  const box=$('chips'),left=box.scrollLeft;
+  box.style.display=state.pendingFiles.length?'flex':'none';
+  const epoch=generation;
+  for(const [i,f] of state.pendingFiles.entries()){
+    const thumb=thumbnails.get(f),j=jobs.get(f),old=box.children[i],saved=draftTiles.get(old);
+    const status=j?.status,video=!!j?.video,media=j&&!['invalid','document'].includes(status);
+    if(saved?.f===f&&saved.epoch===epoch&&saved.thumb===thumb&&saved.j===j&&saved.status===status&&
+        saved.video===video&&saved.blob===j?.blob&&saved.noPreview===j?.noPreview&&saved.checking===checking)continue;
+    const chip=document.createElement('span'),btn=document.createElement('button');
+    draftTiles.set(chip,{f,j,epoch,thumb,status,video,blob:j?.blob,noPreview:j?.noPreview,checking});
+    chip.className='chip';
+    if(j)chip.dataset.photo=status;
+    btn.type='button';btn.setAttribute('aria-label','Remove attachment '+(i+1));
+    if(media){
+      if(video)chip.dataset.video='1';
+      const open=document.createElement('button');
+      open.type='button';open.className='photo-open';open.disabled=!j.blob;
+      open.setAttribute('aria-label',(video?'Открыть видео ':'Открыть фото ')+(i+1));
+      open.onclick=()=>openDraftPhoto(f,i,epoch);
+      const retained=saved?.f===f&&saved.thumb===thumb&&old.querySelector('img');
+      if(retained)open.append(retained);
+      else if(thumb){
+        const img=new Image(),url=URL.createObjectURL(thumb);
+        img.alt='';img.onload=img.onerror=()=>URL.revokeObjectURL(url);
+        img.src=url;open.append(img);
+      }else if(j.noPreview)open.textContent='Без превью';
+      btn.className='photo-remove';
+      btn.innerHTML='<span class="cross" aria-hidden="true">✕</span>';
+      chip.append(open);
+      if(['failed','expired'].includes(status)){
+        const retry=document.createElement('button');
+        retry.type='button';retry.className='photo-retry';retry.textContent='Повторить';
+        retry.onclick=()=>{
+          if(selected(j.peer,epoch)&&!gateLocked()&&jobs.get(f)===j)transfer(f,j);
+        };
+        chip.append(retry);
+      }else{
+        const label=document.createElement('span');
+        label.className='media-badge';chip.append(label);
+        showTransfer(chip,j);
+        if(['loading','verifying','paused'].includes(status)){
+          const ring=document.createElement('span');
+          ring.className='photo-progress';
+          ring.setAttribute('role','progressbar');
+          ring.setAttribute('aria-label',(status==='loading'?'Загрузка ':'Проверка ')+(video?'видео':'фото'));
+          ring.setAttribute('aria-valuenow',j.progress);
+          ring.style.setProperty('--sent',j.progress+'%');
+          btn.prepend(ring);
+        }
+      }
+    }else{
+      chip.innerHTML='<span class="cname">'+esc(f.name)+'</span><span class="csize">'+Math.ceil(f.size/1024)+' KB</span>';
+      btn.textContent='✕';
+    }
+    btn.disabled=checking;
+    btn.onclick=()=>{
+      if(generation!==epoch||checking||state.pendingFiles[i]!==f)return;
+      cancelWait('черновик изменён');
+      forgetPhoto(f);state.pendingFiles.splice(i,1);
+      renderChips();updateSendState();
+      showSendError(batchError(state.pendingFiles),true);
+    };
+    chip.append(btn);
+    if(old)old.replaceWith(chip);else box.append(chip);
+  }
+  while(box.childElementCount>state.pendingFiles.length)box.lastElementChild.remove();
+  box.scrollLeft=left;
+}

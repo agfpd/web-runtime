@@ -6,13 +6,15 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { nativeProof, pack } from './pack.mjs'
+import { check } from '../../client/build.mjs'
 
 const [commit, tag, dest, ...extra] = process.argv.slice(2)
 assert(dest && !extra.length, 'usage: candidate FULL_COMMIT vX.Y.Z NEW_DIRECTORY')
 const work = mkdtempSync(join(tmpdir(), 'web-candidate-'))
 try {
   assert.equal(execFileSync('bun', ['--version'], { encoding: 'utf8' }).trim(), '1.3.13')
-  const { archive, filename, pkg } = pack(work, commit, tag)
+  const { src, archive, filename, pkg } = pack(work, commit, tag)
+  check(src)
   const data = readFileSync(archive)
   const sha256 = createHash('sha256').update(data).digest('hex')
   console.log('Unsigned native preflight:', commit, tag, sha256)

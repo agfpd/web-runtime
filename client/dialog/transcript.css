@@ -1,0 +1,92 @@
+/* One axis for the public transcript, action lines and the final answer. */
+#log .turn, #log .msg.in.prose {
+  min-width:0;align-self:stretch;max-width:100%;padding:2px var(--text-inset,0px);overflow-wrap:anywhere;
+  font:400 16px/1.55 system-ui;color:var(--label)
+}
+#log .turn {
+  --muted:color-mix(in srgb,var(--label) 61%,var(--bg));
+  --action-height:32px; --branch:18px
+}
+#log .turn:empty {display:none}
+#log .turn :is(.thead,.group-toggle,.thdr,.iap-toggle) {
+  margin:0; padding:3px 0; min-height:var(--action-height); max-width:100%; box-sizing:border-box;
+  display:flex; align-items:center; gap:8px; border:0; color:var(--muted); background:none;
+  overflow-wrap:anywhere; text-align:left; font:400 14px/1.45 system-ui;
+}
+#log .turn :is(.thead,.group-toggle,.thdr[role=button],.iap-toggle) {cursor:pointer; user-select:none}
+#log .turn :is(.thead,.group-toggle,.thdr,.iap-toggle):focus-visible {outline:2px solid var(--tint);outline-offset:1px;border-radius:5px}
+#log .turn :is(.thead,.group-toggle,.thdr[role=button]):is(:hover,:focus-visible){color:var(--label)}
+#log .turn .thead {gap:6px;white-space:nowrap;width:100%}
+#log .turn .thead :is(.work-label,.tinfo) {min-width:0;overflow:hidden;text-overflow:ellipsis}
+#log .turn .work-label {flex-shrink:0;max-width:74%}
+#log .turn .tinfo {font-variant-numeric:tabular-nums}
+#log .turn .work-error {color:var(--stopped)}
+#log .turn .ints {color:var(--muted)}
+#log .turn .verified-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#chat:has(#log > .turn.live) #chatPeer::after {content:"Работает";color:var(--tint)}
+#log .turn .stats {color:var(--muted);font:400 12px/20px system-ui; margin-top:4px}
+/* The same paragraph can move from the activity stream to a delivered
+   message. Only the latter owns a timestamp and playback controls. */
+#log .msg.in.prose {width:auto;background:none;border-radius:0}
+#log :is(.tcomment,.prose > .md) {margin-top:9px;user-select:text;-webkit-user-select:text}
+#log .tcomment {margin-bottom:9px}
+#log :is(.tcomment,.prose > .md) > :is(p,ol,ul,blockquote,.mdh) {max-width:72ch}
+#log .msg.prose .mmeta {
+  text-align:left;font-size:12px;line-height:18px;margin-top:3px;
+  user-select:none;-webkit-user-select:none
+}
+#log .prose .speechDivider, #log .prose .spk::after {display:none}
+#log .prose .spk {margin:0 0 0 4px;justify-content:center;opacity:1}
+#log .prose .spk.busy {opacity:.45}
+#log .turn .action-icon {flex:0 0 16px;align-self:flex-start;margin-top:calc((var(--action-height) - 22px)/2)}
+#log .turn .chev {display:inline-block;flex:none;width:6px;height:6px;border:solid currentColor;border-width:1.3px 1.3px 0 0;transform:rotate(45deg);margin:0 5px 0 1px}
+#log .turn [aria-expanded=true] > .chev {transform:rotate(135deg) translate(-1px,1px)}
+#log .turn .group-toggle[aria-expanded=false]+.group-body {display:none}
+#log .turn :is(.group-body,.tbody:not(:empty)) {margin:3px 0 6px 7px;padding-left:var(--branch);border-left:1px solid var(--separator);min-width:0}
+#log .turn .helper-marks {display:flex;gap:2px;flex:none}
+#log .turn .helper-mark {width:16px;height:16px;flex:none;color:hsl(var(--hue) 63% 50%);
+  color:light-dark(hsl(var(--hue) 63% 43%),hsl(var(--hue) 73% 69%))}
+#log .turn .helper-group .group-toggle {min-height:var(--tap)}
+#log .turn .helper-group .group-toggle .tname {min-width:0;text-wrap:pretty}
+#log .turn .helper-group .group-toggle > .chev {opacity:1}
+#log .turn .helper-row .thdr {user-select:text;-webkit-user-select:text}
+#log .turn .helper-count {white-space:nowrap}
+#log .turn .tbody {font:400 13px/20px system-ui;color:var(--secondary-label)}
+#log .turn .tcard:not(.open) .tbody {display:none}
+#log .turn pre.io {font-size:12px;line-height:18px;overscroll-behavior:contain;max-height:min(42vh,360px);user-select:text;-webkit-user-select:text}
+#log .turn :is(.tname,.web-caption) {min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#log .turn .action-label:has(+.web-caption .verified-title) {display:none}
+#log .turn .err .web-caption:has(.verified-title)::after {content:" · ошибка"}
+#log .turn .unresolved:not(.err,.uncertain) .web-caption:has(.verified-title)::after {content:" · ожидает подтверждения"}
+#log .turn .uncertain .web-caption:has(.verified-title)::after {content:" · результат неизвестен"}
+#log .turn :is(.inbound,.outbound) {
+  margin:6px 0; padding:4px 10px; border-radius:10px; font-size:14px;
+  background:color-mix(in srgb,var(--tint) 7%,var(--bg));overflow-wrap:anywhere
+}
+#log .turn .inbound:not(:has(.iap-toggle)) {padding-block:8px}
+#log .turn .iap-toggle {width:100%;min-height:var(--tap);flex-wrap:nowrap}
+#log .turn .iap-toggle > .chev {margin-left:auto}
+#log .turn .iap-who {display:flex;flex-wrap:wrap;gap:6px;min-width:0;align-items:center}
+#log .turn .iap-toggle[aria-expanded=false] .intopic {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#log .turn .iap-details {background:none;color:var(--tint);border:none;padding:0;min-height:var(--tap);font:inherit;cursor:pointer}
+body:not(.detailed) #log .turn .iap-details {display:none}
+#log .turn .outbound {border-right:2px solid var(--tint)}
+#log .turn .outbound .thdr {color:var(--tint)}
+#log .turn .iap-slot {font:400 14px/21px system-ui;white-space:pre-wrap}
+#log .turn .inbody {font:inherit}
+#log .turn .unresolved .thdr {color:var(--label);font-weight:500}
+#log .turn .err .thdr {color:var(--stopped)}
+#log .turn .pulse {height:7px;width:7px;flex:none;background:var(--tint);border-radius:50%;margin-right:2px}
+@media (prefers-reduced-motion:no-preference) {
+  #log .turn .pulse {animation:pulse 1.5s ease-in-out infinite}
+  @keyframes pulse {0%,100%{opacity:.4} 50%{opacity:1}}
+}
+@media (hover:hover) and (pointer:fine) {
+  #log .turn :is(.thdr,.group-toggle)[aria-expanded=false]:not(:hover,:focus-visible) > .chev {opacity:0}
+}
+@media (pointer:coarse),(max-width:720px) {
+  #log .turn {--action-height:40px;--branch:12px}
+  #log .turn .thead {min-height:var(--tap)}
+}
+#log .turn .flat .thdr, body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) {cursor:default}
+body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:none}

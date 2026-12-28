@@ -1,0 +1,37 @@
+/* The same tabular digits and fixed accessory widths are used by the
+   timestamp and its inline reservation. Wrap the entire stamp, never a
+   fragment of the preceding word. Rich blocks keep their own footer. */
+.sourceToggle {font:inherit;font-variant-numeric:inherit;color:inherit;border:none;background:none;padding:0;cursor:pointer}
+.sending-check,.confirmed {width:12px;height:10px;margin-left:1px;vertical-align:-1px}
+@media (max-width:720px), (max-width:1024px) and (max-height:540px) and (pointer:coarse) {
+  #log {padding-inline:10px;--text-inset:calc(var(--rail) - 10px)}
+  #log .msg.with-album {--album-width:min(79%,410px)}
+}
+  #log .msg {--extra:0px}
+  #log .has-checks {--extra:13px}
+  #log .msg:has(.mode-iap) {--mode-width:24px}
+  #log .mode-iap {display:inline-block;width:var(--mode-width);text-align:left;font-weight:600}
+  #log :is(.out.compact-time,.caption-time) .md>p:last-child::after {
+    content:"\2060 00:00";visibility:hidden;display:inline;width:auto;
+    font:400 10.5px/0 system-ui;font-variant-numeric:tabular-nums;white-space:nowrap;
+    padding-right:calc(3px + var(--extra) + var(--mode-width,0px))
+  }
+  #log .msg:is(.out.compact-time,.caption-time):has(.md>p:last-child)>.mmeta {
+    position:absolute;right:7px;bottom:4px;padding:0;margin:0;white-space:nowrap;
+    font:400 10.5px/13px system-ui;font-variant-numeric:tabular-nums
+  }
+#log .with-album>.att {padding-inline:10px}
+@media (pointer:coarse),(max-width:720px) {
+  #log .prose .sourceToggle {min-width:var(--tap);min-height:var(--tap);text-align:left;vertical-align:middle}
+  #log .has-speech .spk {
+    min-width:var(--tap);min-height:var(--tap);margin:0;padding:0;
+    justify-content:center;vertical-align:middle
+  }
+}
+.argv {display:block;white-space:pre-wrap;tab-size:2}
+.arg-name,.arg-value {display:block;overflow-wrap:anywhere;word-break:normal}
+.arg-name {color:var(--secondary-label);font-size:11px;margin-top:5px}
+.arg-value {min-height:1em;white-space:break-spaces}
+.shell-line {display:block;color:var(--tint);font-weight:600;margin-bottom:6px}
+.shell-line .arg-value {display:inline}
+#log pre.io:has(.argv) {max-height:clamp(180px,calc(var(--visible) * .46),420px)}

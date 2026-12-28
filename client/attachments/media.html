@@ -1,0 +1,14 @@
+<dialog id="draftPhoto" aria-label="Просмотр вложения">
+  <div id="draftFrame" tabindex="0"><img id="draftImage" alt="Фото" draggable="false"></div>
+  <video id="draftVideo" playsinline controls disableremoteplayback disablepictureinpicture controlslist="nodownload noremoteplayback" hidden></video>
+  <p id="draftFallback" hidden>Видео не воспроизводится в этом браузере. Можно отправить оригинал.</p>
+  <div class="tools"><button type="button" id="draftClose">Закрыть</button><span id="draftIndex"></span><button type="button" id="draftZoom">Увеличить</button></div>
+</dialog>
+<dialog id="movieViewer" aria-label="Video">
+  <div id="movieLoading" hidden><img id="moviePoster" alt="" hidden><div id="movieStatus" role="status"></div></div>
+  <div class="tools"><button id="movieClose" autofocus>Закрыть</button><button id="downloadMovie" hidden>Скачать оригинал</button></div>
+</dialog>
+<dialog id="viewer" aria-label="Photo">
+  <img id="viewerPhoto" alt="Your photo">
+  <div class="tools"><button type="button" id="closePhoto">Закрыть</button><a id="savePhoto" download hidden></a><button type="button" id="downloadPhoto" hidden>Скачать оригинал</button></div>
+</dialog>

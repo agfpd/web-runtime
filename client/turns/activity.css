@@ -1,0 +1,43 @@
+  /* ── activity turn block (веха 2) ── */
+  .peer .act { color: var(--tint); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; min-width: 0; }
+  /* GPT-эталон: работа — тонкие сворачиваемые строки, без рамок и панелей */
+
+  .diff-add {background:color-mix(in srgb,var(--live) 22%,transparent)}
+  .diff-del {background:color-mix(in srgb,var(--stopped) 21%,transparent)}
+  .diff-file {font-weight:650;color:var(--tint)}
+  pre.io {
+    background: var(--bg2); border-radius: 8px; padding: 8px; margin: 5px 0;
+    overflow: auto; max-height: 240px; white-space: pre-wrap; word-break: break-word;
+    font: 11.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: var(--label);
+  }
+  pre.io .iolabel { display: block; color: color-mix(in srgb,var(--label) 75%,var(--bg2)); font-weight:600; font-size: 11px; margin-bottom: 3px; }
+  #chatPeer:after {
+    color: color-mix(in srgb,var(--label) 75%,var(--bg2));
+  }
+  .ttext { margin-top: 7px; white-space: pre-wrap; word-break: break-word; }
+  .thinkrow { margin-top: 7px; font-style: italic; font-size: 12px; }
+  /* ── входящий конверт (причина хода) ── */
+
+  .inbound { margin: 2px 0 6px; padding: 7px 9px; background: var(--bg2);
+    border-left: 2px solid var(--tint); border-radius: 6px; }
+  .inmeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px;
+    font-size: 12px; color: var(--secondary-label); }
+  .inmeta .incaret { color: var(--tint); font-weight: 700; }
+  .inmeta .infrom { font-weight: 620; color: var(--label); }
+  .inmeta .inrt { font-weight: 590; }
+  .inmeta .ints { color: var(--tertiary-label); font-variant-numeric: tabular-nums; }
+  .inmeta .intopic { color: var(--secondary-label); }
+  .inmeta .intopic::before { content: "· "; color: var(--tertiary-label); }
+  .inmeta .inatt { color: var(--tertiary-label); }
+  .inbody { margin-top: 5px; white-space: pre-wrap; word-break: break-word;
+    font-size: 12.5px; line-height: 1.42; color: var(--label); }
+  /* Потолок тела: клэмп по высоте, полный текст остаётся в DOM (разворот кнопкой). */
+  .inbody.clamp { max-height: 7.4em; overflow: hidden;
+    -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent);
+    mask-image: linear-gradient(180deg, #000 72%, transparent); }
+  .iap-read {background:none;border:0;min-height:40px;padding:4px 0;cursor:pointer;color:var(--tint);font:inherit}
+  .iap-full {margin:6px 0;overflow-wrap:anywhere}
+  .inbody.open { max-height: none; }
+  .inmore { margin-top: 4px; padding: 2px 0; background: none; border: 0; cursor: pointer;
+    color: var(--tint); font-size: 12px; font-weight: 590; }
+  .intrunc { margin-top: 4px; color: var(--tertiary-label); font-size: 11px; font-style: italic; }

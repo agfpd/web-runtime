@@ -1,0 +1,9 @@
+dialog:not(#settings,#movieViewer,#viewer,#draftPhoto,#docViewer,#edgeGuide) {width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);line-height:1.4}
+#movieViewer,#draftPhoto,#viewer,#docViewer {
+  background:#101012;color:white;width:100%;height:var(--visible);max-height:none;max-width:none;
+  border:0;border-radius:0;overflow:hidden;
+  padding:max(4px,env(safe-area-inset-top)) env(safe-area-inset-right) max(8px,env(safe-area-inset-bottom)) env(safe-area-inset-left)
+}
+:is(#movieViewer,#draftPhoto,#viewer,#docViewer)[open] {display:flex;flex-direction:column}
+:is(#movieViewer,#draftPhoto,#viewer,#docViewer) .tools {flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 8px 0}
+:is(#movieViewer,#draftPhoto,#viewer,#docViewer) .tools button {color:white;background:#34343a;font-weight:600;min-height:44px;margin:0}

@@ -1,0 +1,59 @@
+.bound-file {display:block;max-width:100%;min-height:44px;font:inherit;overflow-wrap:anywhere;cursor:pointer;border:none;border-radius:12px;padding:6px 10px;margin:4px 0}
+.bound-file.document {display:flex;align-items:center;gap:7px;padding-inline:12px;text-align:start;background:var(--bg);color:var(--tint)}
+.bound-file.document svg {width:19px;height:19px;flex:none}
+.movieSlot {overflow:hidden}
+.movieSlot video,.movieExpand,.videoPlay {position:absolute;inset:0;width:100%;height:100%;border:0;padding:0}
+.movieSlot video {object-fit:contain;background:#101218}
+.videoPlay,.movieExpand {color:white;cursor:pointer;background:transparent}
+.movieSlot svg {position:absolute;inset:0;margin:auto;width:46px;height:46px;padding:11px;border-radius:50%;background:#10101888;color:white;pointer-events:none}
+.movieSlot .movieExpand {z-index:1}
+.album .movieSlot:only-child .movieExpand {width:44px;height:44px;inset:4px 4px auto auto}
+.movieSlot:only-child .movieExpand svg {width:36px;height:36px;padding:8px}
+.movieSlot.playing .videoPlay {visibility:hidden}
+.movieSlot.playing:not(:only-child) video {object-fit:cover}
+.incoming-files :is(.bound-file,.att)[hidden] {display:none}
+.incoming-files.with-album>.bound-file {margin-inline:10px;max-width:calc(100% - 20px)}
+#chips {padding-inline:4px;align-items:center}
+#chips .chip button {min-width:44px;min-height:44px;color:var(--label)}
+#chips .chip {background:var(--bg2);padding:0 1px 0 6px;gap:2px;min-height:44px}
+#chips {--tile:clamp(64px,calc(var(--visible) * .215),100px);flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;max-height:none}
+#chips .chip {flex:none}
+#chips .chip:has(.photo-open) {padding:0;border-radius:14px;overflow:hidden;background:#19191e}
+#chips .chip .photo-open {width:100px;height:var(--tile);padding:0;border-radius:inherit;flex:none;display:grid;place-items:center;color:#fff}
+#chips .photo-open img {display:block;grid-area:1/1;min-width:0;min-height:0;width:100%;height:100%;object-fit:contain}
+#chips .media-badge:not(:empty) {
+  position:absolute;left:4px;bottom:4px;border-radius:10px;padding:2px 6px;
+  font:600 11px/15px system-ui;font-variant-numeric:tabular-nums;background:#111118d9;color:white;pointer-events:none
+}
+:is(#chips,#log) .photo-remove {
+  position:absolute;right:0;top:0;width:44px;height:44px;
+  display:grid;place-items:center;padding:0 0 4px 4px;background:transparent;border:0;cursor:pointer;
+  /* Keep even a slightly off-centre tap out of the destructive corner. */
+  clip-path:circle(20px at 24px 20px)
+}
+:is(#chips,#log) .photo-remove span {grid-area:1/1;display:grid;place-items:center;border-radius:50%}
+:is(#chips,#log) .photo-remove .cross {
+  position:relative;width:26px;height:26px;color:white;background:#17171de8;
+  border:1px solid #fffc;font:600 14px/1 system-ui
+}
+:is(#chips,#log) .photo-progress {
+  width:34px;height:34px;box-shadow:0 0 0 1px #0006;
+  background:conic-gradient(white var(--sent,0%),#ffffff50 0),#141419cc
+}
+@media (prefers-reduced-motion:no-preference){
+  #chips [data-photo=loading] .photo-progress[aria-valuenow="0"],#chips [data-photo=verifying] .photo-progress {
+    background:conic-gradient(white 24%,#ffffff50 0),#141419cc;
+    animation:video-wait 1s linear infinite
+  }
+}
+:is(#chips,#log) .photo-progress+.cross {width:28px;height:28px;background:#22232a;border:0}
+#chips .chip .photo-retry {position:absolute;left:4px;bottom:0;padding:0 6px;color:white;font-weight:600;text-shadow:0 1px 2px #000}
+#chips .chip:has(.photo-retry) .photo-open {opacity:.48}
+#waitSend:not([hidden]) {display:flex;align-items:center;justify-content:space-between;padding:0 8px;font:500 14px/18px system-ui;background:var(--bg2);border-radius:16px}
+#waitSend button {min-height:44px;background:none;border:none;color:var(--tint);font:inherit;cursor:pointer}
+#chips button:focus-visible {outline:2px solid var(--tint);outline-offset:-2px}
+#chips .chip:has(img) :is(.cname,.csize){display:none}
+#chips .chip .cname {max-width:102px}
+#chips .chip .csize {display:none}
+#speechNotice:not([hidden]) {position:absolute;bottom:calc(var(--comp-h) + 9px);left:50%;transform:translateX(-50%);z-index:5;background:var(--bg2);border:1px solid var(--separator);border-radius:20px;padding-left:15px;display:flex;align-items:center;font-size:14px;width:max-content;max-width:95%}
+#speechNotice button {font:inherit;color:var(--label);background:none;border:0;min-height:44px;min-width:44px;cursor:pointer}
