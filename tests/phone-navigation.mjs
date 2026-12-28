@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 
 function fixture(mode){
+  if(window!==window.top)return
   Object.defineProperty(navigator,'standalone',{value:mode==='ios'})
   if(mode==='ipad'){
     Object.defineProperty(navigator,'platform',{value:'MacIntel'})

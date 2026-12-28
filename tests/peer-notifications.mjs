@@ -6,6 +6,8 @@ import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 
 function fixture({gate,family,endpoint,endpointHash}){
+  // The worker belongs to the app, not to opaque history documents.
+  if(window!==window.top)return
   Object.defineProperty(navigator,'standalone',{value:true})
   if(gate){
     window.gateReady=true
