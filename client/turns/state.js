@@ -1,5 +1,5 @@
 import { transferDisclosures } from './disclosure.js';
-export { adoptTurns, anchorReplyTurn, liveTurn, mergeRestoredTurns, peerTurns, restoreTurn, startLiveTurn, turnById };
+export { adoptTurns, anchorReplyTurn, inboundFilesFor, liveTurn, mergeRestoredTurns, peerTurns, restoreTurn, startLiveTurn, turnById };
 
 // ── activity: ходы работы в ЛЕНТЕ (правки владельца п.4/п.5) ───────────────────
 // Корень прежних «дёрганий» и потери истории: блоки ходов жили ТОЛЬКО в DOM, а
@@ -11,6 +11,15 @@ const noTurns = Object.freeze([]);
 // Membership and order are immutable between updates. Each turn keeps
 // its identity so incoming steps and open detail jobs refer to the same row.
 function peerTurns(peer) { return turns[peer] || noTurns; }
+// IAP file references live only as long as their owning turn. A negative
+// reference never addresses the Web message journal or acknowledges a send.
+function inboundFilesFor(peer,mid){
+  if(!Number.isSafeInteger(mid)||mid>=0)return;
+  for(const t of peerTurns(peer)){
+    if(t.inbound?.fileRef===mid)return t.inbound.files;
+    for(const s of t.steps)if(s.kind==='inbound'&&s.fileRef===mid)return s.files;
+  }
+}
 function adoptTurns(peer,rows) { turns[peer] = Object.freeze(rows); }
 function liveTurn(peer) {
   const a = turns[peer];
@@ -96,7 +105,7 @@ function mergeRestoredTurns(peer,rows,gap) {
       // Never transfer a reader's open choice to another grant or to a
       // different message that has taken the old step's position.
       const sameIap=(a,b)=>a&&b&&a.messageId===b.messageId&&a.from===b.from&&a.label===b.label&&
-        a.at===b.at&&a.body===b.body&&a.input===b.input;
+        a.at===b.at&&a.body===b.body&&a.input===b.input&&a.fileRef===b.fileRef&&a.legacyIap===b.legacyIap;
       t.inboundOpen=!!prior.inboundOpen&&sameIap(t.inbound,prior.inbound);
       for(const [i,s] of t.steps.entries()){
         if(s.kind!=='inbound'&&!s.outbound)continue;

@@ -240,6 +240,10 @@ export function isInboundStep(s: StoredStep): s is StoredInboundStep {
  *  его НЕЛЬЗЯ — префикс даты ядро ставит ровно затем, чтобы залежавшееся в очереди
  *  сообщение не притворилось свежим (доки 10); свой парс/рендер этот сигнал бы стёр. */
 export interface StoredInbound {
+  /** Native input identity; not a delivery proof or a public field. */
+  inputKey?: string
+  /** Millisecond receipt instant, independent of a compact dispatch stamp. */
+  at?: number
   from: string
   fromRuntime: string
   fromIntelligence?: string
@@ -339,6 +343,7 @@ export class TurnStore {
   private changes = new Map<string,number>()
   private revision=0
   version(peer:string){return this.changes.get(peer)??0}
+  retainedTurns():readonly StoredTurn[]{return this.turns}
 
   constructor(
     private file: string,

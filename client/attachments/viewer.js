@@ -66,7 +66,10 @@ $('log').addEventListener('click',e=>{
   $('savePhoto').removeAttribute('href');
   present($('viewer'));
   if(row){
-    const valid=()=>$('viewer')?.open&&el.isConnected&&family===receiptScope&&selected(peer,epoch)&&
+    // Sealing a turn can replace the whole nested card, even for the
+    // same delivery. Require the replacement *and* the exact live grant.
+    const mounted=()=>el.isConnected||mid<0&&$('log').querySelector('.iap-files[data-row="'+mid+'"]');
+    const valid=()=>$('viewer')?.open&&mounted()&&family===receiptScope&&selected(peer,epoch)&&
       !gateLocked()&&!pausedTab()&&currentFile(peer,mid,index)?.token===token;
     const button=$('downloadPhoto');
     button.hidden=false;

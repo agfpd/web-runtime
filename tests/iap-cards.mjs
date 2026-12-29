@@ -18,7 +18,11 @@ function fixture(){
     {...sent,input:long,outcome:'failed',isError:true},
     ...Array.from({length:24},()=>({tool:'Read',outcome:'unknown'})),
     {kind:'text',text:'Public update',phase:'commentary'},
-    {kind:'inbound',...incoming,body:'[Restricted]',messageId:'4'.repeat(32)}
+    {kind:'inbound',...incoming,body:'[Restricted]',messageId:'4'.repeat(32)},
+    {kind:'inbound',...incoming,fromIntelligence:'natural',body:'Peer <img> message',messageId:'6'.repeat(32)},
+    {kind:'inbound',from:'demo',fromRuntime:'telegram',body:'Owner text',messageId:'7'.repeat(32)},
+    {...sent,label:'demo · telegram',input:'Owner reply',outcome:'accepted',messageId:'8'.repeat(32)},
+    {...sent,input:'Peer reply',outcome:'queued',messageId:'9'.repeat(32)}
   ]
   const inbound={...incoming,body:'[Restricted]',messageId:'1'.repeat(32)}
   const old={peer:'blue',id:'blue:old',startedAt:10,afterId:0,inbound,steps}
@@ -31,6 +35,12 @@ function fixture(){
   }
   window.calls=[]
   window.longBody=long
+  window.stepCount=steps.length
+  window.overlap=id=>{
+    const t=turnById('blue','blue:'+id)
+    mergeRestoredTurns('blue',[{...t,id:t.key}],null)
+    renderLog(true)
+  }
   window.emit=e=>handleActivity({...e,peer:'blue',turnId:'blue:live'})
   window.begin=()=>{
     emit({kind:'turn-start'})
@@ -75,19 +85,28 @@ try{
     const parent=turn.locator('.thead').first()
     await parent.waitFor()
     assert.equal(await parent.getAttribute('aria-expanded'),'false')
-    assert(await parent.locator('.work-error[title="Ошибка отправки"]').isVisible())
+    assert(await turn.locator('.outbound.err').isVisible())
     assert(await turn.locator('.tcomment').filter({hasText:'Public update'}).isVisible())
-    await parent.tap()
     const cards=turn.locator('.inbound,.outbound')
     const button=i=>cards.nth(i).locator('button.iap-toggle')
     const calls=()=>p.evaluate(()=>window.calls)
     const text=await p.evaluate(()=>longBody)
-    assert.equal(await cards.count(),4)
-    assert.equal(await turn.locator('button.iap-toggle[aria-expanded=false]').count(),4)
-    assert.equal(await turn.locator('.inbody,.iap-slot').count(),0)
+    assert.equal(await cards.count(),9)
+    assert.equal(await turn.locator('button.iap-toggle[aria-expanded=false]').count(),5)
+    assert.equal(await turn.locator('.iap-slot,img').count(),0)
+    const visible=['Peer <img> message','Owner text','Owner reply','Peer reply']
+    assert.deepEqual(await turn.locator('.inbody').allTextContents(),visible)
+    assert.equal(await turn.locator('.iap-owner').count(),1)
+    assert.match(await cards.nth(6).innerText(),/demo → blue[\s\S]*telegram/)
+    assert.match(await cards.nth(7).innerText(),/blue → demo · telegram · Отправил/)
+    assert.match(await cards.nth(8).innerText(),/blue → charlie · codex · В очереди/)
+    const owner=await cards.nth(6).boundingBox(),peer=await cards.nth(5).boundingBox()
+    assert(owner.x>peer.x&&Math.abs(peer.x+peer.width-owner.x-owner.width)<1)
+    assert(await cards.evaluateAll(nodes=>nodes.every(n=>!n.closest('.turn').querySelector('.thead'))))
     assert.deepEqual(await calls(),[])
-    assert.match(await button(0).innerText(),/alice/)
-    assert.match(await button(1).innerText(),/charlie.*Отправил/)
+    await parent.tap()
+    assert.match(await button(0).innerText(),/alice → blue/)
+    assert.match(await button(1).innerText(),/blue → charlie.*Отправил/)
     assert.match(await button(3).innerText(),/Ошибка отправки/)
     for(const i of [2,3]){
       await button(i).press('Enter')
@@ -113,7 +132,7 @@ try{
         sel.setBaseAndExtent(el.firstChild,0,el.firstChild,8)
         emit({kind:'tool',tool:'Read',outcome:'unknown'})
       })
-      await p.waitForFunction(()=>turnById('blue','blue:live').steps.length===30&&!dirtyTurn)
+      await p.waitForFunction(()=>turnById('blue','blue:live').steps.length===stepCount+1&&!dirtyTurn)
       assert.equal(await p.evaluate(()=>String(getSelection())),'Signed 2')
       assert(Math.abs(await y()-top)<=1)
     }
@@ -126,14 +145,15 @@ try{
     await button(0).tap()
     await cards.first().locator('.iap-full').waitFor()
     await parent.tap()
-    assert(!(await transcript()).includes('Signed 1'))
-    await parent.tap()
-    assert.equal(await button(0).getAttribute('aria-expanded'),'false')
+    assert((await transcript()).includes('Signed 1'))
+    assert.equal(await button(0).getAttribute('aria-expanded'),'true')
     assert.deepEqual(await calls(),['2','3','1'])
-    await button(0).tap()
-    await cards.first().locator('.iap-full').waitFor()
     await p.evaluate(()=>{const job=iapBodies.get('1'.repeat(32));job.expires=0;armIap(job)})
     assert(!(await transcript()).includes('Signed 1'))
+    await parent.tap()
+    assert.deepEqual(await calls(),['2','3','1'],'Expiring a message must not reopen it on paint')
+    await cards.first().locator('.iap-read').tap()
+    await cards.first().locator('.iap-full').waitFor()
     await button(1).tap()
     await signed.waitFor()
     assert.deepEqual(await calls(),['2','3','1','1','2'])
@@ -152,20 +172,19 @@ try{
     await p.evaluate(()=>window.hold=false)
     await button(1).tap()
     await signed.waitFor()
-    const second=turn.locator('.thead').nth(1)
-    await second.tap()
     await button(4).tap()
     const other=turn.locator('.iap-full').filter({hasText:'Signed 4'})
     await other.waitFor()
     await parent.tap()
-    assert.equal(await turn.locator('.iap-full').count(),1)
+    assert.equal(await turn.locator('.iap-full').count(),2)
     assert.equal(await other.textContent(),'Signed 4 '+text)
-    await second.tap()
+    await button(4).tap()
+    assert.equal(await turn.locator('.iap-full').count(),1)
+    await button(1).tap()
     assert.equal(await turn.locator('.iap-full').count(),0)
     assert.deepEqual(await calls(),['2','3','1','1','2','2','2','4'])
     if(mode==='live'){
-      await parent.tap()
-      await button(0).tap()
+      await cards.first().locator('.iap-read').tap()
       await cards.first().locator('.iap-full').waitFor()
       await p.evaluate(()=>emit({kind:'inbound',from:'delta',body:'[Restricted]',messageId:'5'.repeat(32)}))
       await button(0).filter({hasText:'delta'}).waitFor()
@@ -173,6 +192,23 @@ try{
       assert.equal(await turn.locator('.iap-slot').count(),0)
       assert(!(await calls()).includes('5'),'A replacement must not inherit a previous read')
     }
+    await button(1).tap()
+    await signed.waitFor()
+    await cards.nth(1).locator('.iap-details').click()
+    await cards.nth(1).locator('.tbody [data-field=input]').waitFor()
+    const requests=await calls()
+    await signed.evaluate((el,mode)=>{
+      getSelection().setBaseAndExtent(el.firstChild,0,el.firstChild,8)
+      if(mode==='live')emit({kind:'turn-end',durationMs:1000})
+      overlap(mode)
+    },mode)
+    assert.equal(await p.evaluate(()=>String(getSelection())),'Signed 2')
+    assert.equal(await cards.count(),9)
+    assert.equal(await button(1).getAttribute('aria-expanded'),'true')
+    assert.equal(await cards.nth(1).locator('.iap-details').getAttribute('aria-expanded'),'true')
+    assert.equal(await signed.textContent(),'Signed 2 '+text)
+    assert.deepEqual(await turn.locator('.inbody:not(.iap-full)').allTextContents(),visible)
+    assert.deepEqual(await calls(),requests,'No re-fetch on history overlap')
     assert.deepEqual(errors,[])
     console.log(engine,mode,'PASS IAP: per-card disclosure, anchor, receipt, expiry, revoke, late response')
     await p.close()

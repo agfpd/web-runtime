@@ -596,15 +596,13 @@
   .inmeta .inatt { color: var(--tertiary-label); }
   .inbody { margin-top: 5px; white-space: pre-wrap; word-break: break-word;
     font-size: 12.5px; line-height: 1.42; color: var(--label); }
-  /* Потолок тела: клэмп по высоте, полный текст остаётся в DOM (разворот кнопкой). */
-  .inbody.clamp { max-height: 7.4em; overflow: hidden;
-    -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent);
-    mask-image: linear-gradient(180deg, #000 72%, transparent); }
+  #log .turn .inbound.iap-owner {
+    margin-inline-start:auto; width:fit-content; max-width:86%; box-sizing:border-box;
+    border-left:none; border-right:2px solid var(--tint); border-bottom-right-radius:5px;
+    background:color-mix(in srgb,var(--tint) 14%,var(--bg))
+  }
   .iap-read {background:none;border:0;min-height:40px;padding:4px 0;cursor:pointer;color:var(--tint);font:inherit}
   .iap-full {margin:6px 0;overflow-wrap:anywhere}
-  .inbody.open { max-height: none; }
-  .inmore { margin-top: 4px; padding: 2px 0; background: none; border: 0; cursor: pointer;
-    color: var(--tint); font-size: 12px; font-weight: 590; }
   .intrunc { margin-top: 4px; color: var(--tertiary-label); font-size: 11px; font-style: italic; }
 
   /* ── mobile ── */
@@ -834,7 +832,7 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
 }
 /* File cells use the same two lines in the composer and in the transcript.
    The action column is outside the open target, never a nested button. */
-.file-card,.msg>.bound-file,.file-chip {
+.file-card,:is(.msg,.iap-files)>.bound-file,.file-chip {
   --file-accent:var(--tint);--file-fill:var(--bg2);--file-text:var(--label);
   --file-gap:9px;--file-icon:40px;--file-action:44px;
   color:var(--file-text);background:var(--file-fill)
@@ -846,7 +844,7 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   display:flex;align-items:center;min-width:0;min-height:44px;margin:0;padding:0;
   background:none;color:inherit;border:0;border-radius:12px;text-align:start;cursor:pointer
 }
-.file-card,.msg>.bound-file {display:flex;width:330px;max-width:100%;border-radius:14px;margin-top:6px}
+.file-card,:is(.msg,.iap-files)>.bound-file {display:flex;width:330px;max-width:100%;border-radius:14px;margin-top:6px}
 #log .prose>.mtext:empty {display:none}
 .bound-file,.file-unavailable {flex:auto;align-items:center;gap:var(--file-gap);padding:9px 0 9px var(--file-gap)}
 .bound-file:disabled,.file-unavailable {padding-right:var(--file-gap)}
@@ -865,7 +863,7 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   .file-name bdi>span {overflow:hidden;text-overflow:ellipsis}
 }
 @media (max-width:359px) {
-  .file-card,.msg>.bound-file {--file-gap:6px;--file-icon:36px}
+  .file-card,:is(.msg,.iap-files)>.bound-file {--file-gap:6px;--file-icon:36px}
   .file-name {font-size:14px}
 }
 .file-meta {
@@ -1540,7 +1538,11 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 #edgeGuide #edgeClose {background:#fff;color:#101822;margin-top:10px}
 #edgeMetrics {white-space:pre-line;font:16px/1.5 system-ui}
 #edgeCheck {min-height:44px;color:var(--tint);background:var(--bg2);margin-bottom:12px}
-#log .msg.with-album {--album-width:min(82%,410px);position:relative;width:var(--album-width);padding:0;overflow:hidden}
+#log :is(.msg,.iap-files).with-album {--album-width:min(82%,410px)}
+#log .msg.with-album {position:relative;width:var(--album-width);padding:0;overflow:hidden}
+.iap-files>.album {max-width:var(--album-width);margin-top:6px}
+.iap-files>.album:has(>.open-photo:only-child) {width:fit-content}
+.iap-files>.mmeta:empty {display:none}
 #log .with-album:before {display:none}
 .album {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;background:var(--bg)}
 .album>:is(.open-photo,.movieSlot) {display:block;position:relative;margin:0;grid-column:span 2;aspect-ratio:3/4;min-width:0;min-height:44px;background:var(--bg3);color:var(--label);line-height:0}
@@ -1566,7 +1568,7 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
   border-radius:15px;overflow:hidden
 }
 .album > .open-photo:only-child img {position:absolute;width:100%;height:100%;object-fit:contain}
-.msg:not(.optimistic) .album > .open-photo:only-child img.photo {object-fit:scale-down}
+:is(.msg,.iap-files):not(.optimistic) .album > .open-photo:only-child img.photo {object-fit:scale-down}
 .album .movieSlot {background:#242936}
 .album button:focus-visible {outline:3px solid var(--tint);outline-offset:-3px}
 #log .with-album>.mtext:not(:empty) {display:block;padding:6px 10px 0}
@@ -3260,6 +3262,32 @@ function grantedFiles(m){
   return m.files.slice(0,20).filter(f=>Number.isInteger(f?.index)&&f.index>=0&&f.index<20&&
     typeof f.name==='string'&&/^[a-f0-9]{64}$/.test(f.token));
 }
+// A turn patch must leave the observer's loaded tiles, measured file sizes
+// and pressed buttons alone until the attachment grant itself changes.
+// A render key is local to this document, never a capability or URL.
+const inboundFileSets=new WeakMap();
+let inboundFileSerial=0;
+function inboundFilesHtml(s,peer){
+  if(!Number.isSafeInteger(s.fileRef)||s.fileRef>=0)return '';
+  const source={peer,id:s.fileRef,files:s.files};
+  const files=grantedFiles(source);
+  if(!files.length)return '';
+  let saved=inboundFileSets.get(s.files);
+  if(!saved||saved.grants.length!==files.length||files.some(({index,name,token},i)=>{
+    const old=saved.grants[i];
+    return index!==old.index||name!==old.name||token!==old.token;
+  })){
+    saved={key:++inboundFileSerial,grants:files.map(({index,name,token})=>({index,name,token}))};
+    inboundFileSets.set(s.files,saved);
+  }
+  const images=[],cards=boundFiles(source,files,images);
+  return '<div class="incoming-files iap-files'+(images.length?' with-album':'')+
+    '" data-row="'+s.fileRef+'" data-file-set="'+saved.key+'">'+
+    album(images)+cards+'<span class="mmeta"></span></div>';
+}
+function retainInboundFiles(node,next){
+  return !!node.dataset.fileSet&&node.dataset.fileSet===next.dataset.fileSet&&node.dataset.row===next.dataset.row;
+}
 function mediaHint(f){
   const ext=extOf(f.name);
   return VIDEO_EXT.has(ext)||!!window.IntersectionObserver&&['jpg','jpeg','png'].includes(ext);
@@ -4636,6 +4664,15 @@ const noTurns = Object.freeze([]);
 // Membership and order are immutable between updates. Each turn keeps
 // its identity so incoming steps and open detail jobs refer to the same row.
 function peerTurns(peer) { return turns[peer] || noTurns; }
+// IAP file references live only as long as their owning turn. A negative
+// reference never addresses the Web message journal or acknowledges a send.
+function inboundFilesFor(peer,mid){
+  if(!Number.isSafeInteger(mid)||mid>=0)return;
+  for(const t of peerTurns(peer)){
+    if(t.inbound?.fileRef===mid)return t.inbound.files;
+    for(const s of t.steps)if(s.kind==='inbound'&&s.fileRef===mid)return s.files;
+  }
+}
 function adoptTurns(peer,rows) { turns[peer] = Object.freeze(rows); }
 function liveTurn(peer) {
   const a = turns[peer];
@@ -4721,7 +4758,7 @@ function mergeRestoredTurns(peer,rows,gap) {
       // Never transfer a reader's open choice to another grant or to a
       // different message that has taken the old step's position.
       const sameIap=(a,b)=>a&&b&&a.messageId===b.messageId&&a.from===b.from&&a.label===b.label&&
-        a.at===b.at&&a.body===b.body&&a.input===b.input;
+        a.at===b.at&&a.body===b.body&&a.input===b.input&&a.fileRef===b.fileRef&&a.legacyIap===b.legacyIap;
       t.inboundOpen=!!prior.inboundOpen&&sameIap(t.inbound,prior.inbound);
       for(const [i,s] of t.steps.entries()){
         if(s.kind!=='inbound'&&!s.outbound)continue;
@@ -4770,11 +4807,12 @@ function ledgerEvents(msgs, turns) {
   const ev = [];
   for (const m of msgs) ev.push({ kind: 'msg', ref: m.id, t: Date.parse(m.ts) || 0, seq: 0 });
   for (const t of turns) {
-    if (!t.steps.length) {
-      // Ход без шагов (только начался / без инструментов) — тоже событие: у него
-      // есть время начала, и он обязан встать на своё место, а не исчезнуть.
-      ev.push({ kind: 'step', turn: t, step: null, idx: -1, t: t.startedAt || 0, seq: t.seq || 0 });
-      continue;
+    // A trusted receipt is an event, not a heading on the first action:
+    // another message may have arrived between those two instants.
+    const cause=t.inbound&&!t.inbound.legacyIap?t.inbound:null;
+    if (cause || !t.steps.length) {
+      const at=Number.isSafeInteger(cause?.at)?cause.at:t.startedAt||0;
+      ev.push({ kind: 'step', turn: t, step: null, idx: -1, t: at, seq: t.seq || 0 });
     }
     t.steps.forEach((s, i) => ev.push({ kind: 'step', turn: t, step: s, idx: i, t: stepTime(t, s, i), seq: t.seq || 0 }));
   }
@@ -4815,7 +4853,8 @@ function ledgerOrder(msgs, turns) {
       items.push({ kind: 'msg', ref: e.ref });
       continue;
     }
-    if (!block || block.turn !== e.turn) {
+    // Even a late receipt must retain its own position among steps.
+    if (!block || block.turn !== e.turn || e.idx===-1) {
       // Arrival order and native event time may differ. Index zero
       // need not lead its block (mixed legacy and timestamped rows).
       const previous=lastBlock.get(e.turn);
@@ -5129,13 +5168,12 @@ function renderCommentHtml(s, i, tkey) {
 
 const actionChevron='<span aria-hidden="true" class="chev"></span>';
 function isOwnerIap(s){
-  if(s.outbound)return !!s.label&&s.label.split(' · ')[0]===meta?.owner;
-  return s.fromIntelligence==='natural'||!!s.from&&s.from===meta?.owner;
+  return !s.legacyIap&&!!s.from&&s.from===meta?.owner;
 }
-function iapTitle(s){
+function iapTitle(s,peer){
   const status=s.isError?'failed':s.outcome;
   const verb=({accepted:'Отправил',queued:'В очереди',pending:'Ждёт подтверждения',failed:'Ошибка отправки'})[status]||'Статус неизвестен';
-  return 'IAP · '+(s.label||'пир')+' · '+verb;
+  return 'IAP · '+peer+' → '+(s.label||'пир')+' · '+verb;
 }
 function replyText(s){
   if(s.kind==='text'&&s.phase==='final_answer'&&!s.textTruncated)return s.text;
@@ -5179,8 +5217,8 @@ function unresolvedAction(s,status){
   return status==='error'||status==='pending'||s.isError||s.tool==='session.error'||
     s.tool==='interrupt'||s.outbound&&s.outcome!=='accepted';
 }
-function renderStepHtml(s, i, tkey, live=false) {
-  if(s.kind==='inbound')return inboundCardHtml(s,s.open,' data-turn="'+esc(tkey)+'" data-step="'+i+'"');
+function renderStepHtml(s, i, tkey, live=false, peer=tkey.split(':')[0]) {
+  if(s.kind==='inbound')return inboundCardHtml(s,s.open,' data-turn="'+esc(tkey)+'" data-step="'+i+'"',peer);
   if(s.kind==='text'&&s.phase!=='helper'){
     if(s.phase==='final_answer'&&hasDeliveredReply(s,tkey))return '';
     return renderCommentHtml(s,i,tkey);
@@ -5188,31 +5226,26 @@ function renderStepHtml(s, i, tkey, live=false) {
   const v=actionView(s,live);
   const problem=unresolvedAction(s,v.state);
   const privateStep=!!s.detailId;
-  const peerMessage=s.outbound&&!isOwnerIap(s);
+  const message=s.outbound&&!hasDeliveredReply(s,tkey)?iapContent(s,s.open):null;
   const inline=!privateStep&&!s.outbound&&(s.input!=null||s.output!=null);
-  const flat=!privateStep&&!inline;
+  const flat=!privateStep&&!inline&&!message?.fold;
   const open=privateStep?!!disclosureFor(s):s.open;
   const cls='tcard'+(s.outbound?' outbound':'')+(problem?' unresolved':'')+(v.state==='unknown'?' uncertain':'')+
     (v.state==='error'||s.isError?' err':v.state==='done'?' done':'')+(open?' open':'')+
-    (privateStep?' private':flat&&!peerMessage?' flat':'');
+    (privateStep?' private':flat?' flat':'');
   // Signed captions use the existing short-lived owner channel. No
   // guessing subjects from arguments or requests for tool details here.
   const caption=/^[a-f0-9]{32}$/.test(s.webTitleId)&&['MCP','Computer Use','Web'].includes(s.tool)
     ? '<span class="web-caption" data-caption="'+esc(s.tool)+'" data-iap-id="'+s.webTitleId+'"></span>':'';
-  const label=s.outbound?iapTitle(s):v.label;
-  let message='',body='';
-  if(s.outbound&&(peerMessage?s.open:!hasDeliveredReply(s,tkey))){
-    message=s.input?'<div class="inbody">'+esc(s.input)+(s.inputTruncated?' …':'')+'</div>':'';
-    if(s.messageId)message=iapSlot(s,message);
-  }
-  if(peerMessage){
-    if(s.open&&!message)message='<div class="intrunc">Исходное сообщение не записано.</div>';
+  const label=s.outbound?iapTitle(s,peer):v.label;
+  if(message?.fold){
     const details=privateStep&&s.open?'<button type="button" class="iap-details" aria-expanded="'+!!open+'">Квитанция'+
       actionChevron+'</button><div class="tbody"></div>':'';
     return '<div class="'+cls+'" data-turn="'+esc(tkey)+'" data-step="'+i+'">'+
       '<button type="button" class="thdr iap-toggle" aria-expanded="'+!!s.open+'">'+
-      actionIcon(v.icon)+'<span class="tname">'+esc(label)+'</span>'+actionChevron+'</button>'+message+details+'</div>';
+      actionIcon(v.icon)+'<span class="tname">'+esc(label)+'</span>'+actionChevron+'</button>'+message.html+details+'</div>';
   }
+  let body='';
   if(inline&&open)for(const key of ['input','output']){
     if(s[key]===undefined)continue;
     body+='<pre class="io" data-field="'+key+'"><span class="iolabel">'+(key==='input'?'Ввод':'Результат')+
@@ -5221,7 +5254,7 @@ function renderStepHtml(s, i, tkey, live=false) {
   return '<div class="'+cls+'" data-turn="'+esc(tkey)+'" data-step="'+i+'">'+
     '<div class="thdr"'+(flat?'':' role="button" tabindex="0" aria-expanded="'+!!open+'"')+'>'+
     actionIcon(v.icon)+'<span class="tname"><span class="action-label">'+esc(label)+'</span>'+caption+'</span>'+
-    (flat?'':actionChevron)+'</div>'+message+(flat?'':'<div class="tbody">'+body+'</div>')+'</div>';
+    (flat?'':actionChevron)+'</div>'+(message?.html||'')+(flat?'':'<div class="tbody">'+body+'</div>')+'</div>';
 }
 
 // A deterministic little rosette: the same name uses the same shape
@@ -5308,7 +5341,7 @@ function actionRows(t,block){
   flush();
   return runs.map(({entries,actions,family})=>{
     if(family==='helper')return helperGroup(t,entries);
-    const inner=entries.map(({step,idx})=>renderStepHtml(step,idx,t.key,t.live)).join('');
+    const inner=entries.map(({step,idx})=>renderStepHtml(step,idx,t.key,t.live,t.peer)).join('');
     if(entries.length===1)return inner;
     const key=String(entries[0].idx);
     const v=groupView(actions,t.live);
@@ -5318,11 +5351,23 @@ function actionRows(t,block){
   }).join('');
 }
 
-// Cause and mid-turn receipts use the same disclosure. A closed peer
-// message has neither a body nor a signed slot for reconcileIap to fetch.
-function inboundCardHtml(inb, open, attrs) {
+// Public short messages need no detail request. Only an explicit read
+// may create a slot for a private or long message, never a folded row.
+function iapContent(s,open){
+  const text=(s.outbound?s.input:s.body)||'';
+  const truncated=s.outbound?s.inputTruncated:s.bodyTruncated;
+  const fold=!!(s.legacyIap||truncated||text.length>180||text.split('\n').length>4||
+    s.messageId&&(!text||/^\[restricted\]$/i.test(text)));
+  if(fold&&!open)return {fold,html:''};
+  let html=text?'<div class="inbody">'+esc(text)+'</div>':'';
+  if(truncated)html+='<div class="intrunc">Показана часть сообщения</div>';
+  if(fold&&s.messageId)html=iapSlot(s,html);
+  if(!html&&s.outbound)html='<div class="intrunc">Исходное сообщение не записано.</div>';
+  return {fold,html};
+}
+function inboundCardHtml(inb, open, attrs, peer) {
   const rt = inb.fromRuntime || '';
-  const peerMessage=!isOwnerIap(inb);
+  const message=iapContent(inb,open);
   const meta = [];
   const wire=inb.sentAt||'';
   const absolute=/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.test(wire)&&Number.isFinite(Date.parse(wire));
@@ -5332,24 +5377,18 @@ function inboundCardHtml(inb, open, attrs) {
   if(stamp)meta.push('<span class="ints" title="'+esc(wire)+'">'+esc(stamp)+'</span>');
   if (inb.topic) meta.push('<span class="intopic">' + esc(inb.topic) + '</span>');
   if (inb.attachments && inb.attachments.length) meta.push('<span class="inatt">📎 ' + inb.attachments.length + '</span>');
-  const who='<span class="incaret">◂ IAP</span><span class="infrom">'+esc(inb.from)+'</span>'+
+  const who='<span class="incaret">'+(inb.legacyIap?'Источник не подтверждён':'IAP')+'</span>'+
+    '<span class="infrom">'+esc(inb.from)+' → '+esc(peer)+'</span>'+
     (rt?'<span class="inrt" style="color:'+runtimeColor(rt)+'">'+esc(rt)+'</span>':'');
-  const header=peerMessage?'<button type="button" class="inmeta iap-toggle" aria-expanded="'+!!open+'">'+
+  const header=message.fold?'<button type="button" class="inmeta iap-toggle" aria-expanded="'+!!open+'">'+
     '<span class="iap-who">'+who+meta.join('')+'</span>'+actionChevron+'</button>':
     '<div class="inmeta">'+who+meta.join('')+'</div>';
-  const start='<div class="inbound"'+attrs+'>'+header;
-  if(peerMessage&&!open)return start+'</div>';
-  const longBody = !peerMessage&&(inb.body.length > 180 || inb.body.split('\n').length > 4);
-  const bodyCls = 'inbody' + (open ? ' open' : (longBody ? ' clamp' : ''));
-  const more = longBody
-    ? '<button class="inmore" type="button">' + (open ? 'Свернуть' : 'Читать целиком') + '</button>' : '';
-  const trunc = inb.bodyTruncated
-    ? '<div class="intrunc">Показана часть сообщения · лимит 32 КБ</div>' : '';
-  const preview='<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more;
-  return start+(inb.messageId?iapSlot(inb,preview):preview)+'</div>';
+  const files=inb.legacyIap?'':inboundFilesHtml(inb,peer);
+  const cls=isOwnerIap(inb)?'inbound iap-owner':'inbound';
+  return '<div class="'+cls+'"'+attrs+'>'+header+message.html+files+'</div>';
 }
 function renderInboundHtml(t) {
-  return t.inbound ? inboundCardHtml(t.inbound, t.inboundOpen, '') : '';
+  return t.inbound ? inboundCardHtml(t.inbound, t.inboundOpen, '', t.peer) : '';
 }
 
 function workDuration(ms){
@@ -5381,11 +5420,12 @@ function workBlocks(items){
     const t=item.turn;
     if(t.live)live=t;
     let b;
-    if(item.startsTurn&&t.inbound)b=add(t,'in',isOwnerIap(t.inbound),true);
+    const cause=t.inbound;
+    if(cause&&(cause.legacyIap?item.startsTurn:item.first===-1))b=add(t,'in',!cause.legacyIap,true);
     for(const entry of item.steps){
       const s=entry.step;
       const outside=s.kind==='text'&&s.phase!=='helper'||
-        (s.kind==='inbound'||s.outbound)&&isOwnerIap(s)||
+        s.kind==='inbound'&&!s.legacyIap||s.outbound||
         s.tool==='permission'&&actionState(s,t.live)==='pending';
       if(!b||outside||b.outside)b=add(t,entry.idx,!!outside);
       if(!outside)absorb(b,entry.idx);
@@ -5412,11 +5452,9 @@ function workLabel(block,info){
 function renderTurnHtml(block) {
   const t=block.turn, active=!!(t.live&&block.lastWork);
   const collapsed=!block.outside&&!t.openBlocks?.has(block.ref);
-  const failed=block.steps.some(({step:s})=>s.outbound&&(s.isError||s.outcome==='failed'));
   const info=block.outside?'':turnInfo(t,block,active);
   const head=block.outside?'':'<div class="thead" tabindex="0" role="button" aria-expanded="'+!collapsed+'">'+
     (active?'<span class="pulse"></span>':'')+'<span class="work-label">'+esc(workLabel(block,info))+'</span>'+
-    (failed?'<span class="work-error" title="Ошибка отправки" aria-label="Ошибка отправки">!</span>':'')+
     (block.lastWork?'<span class="tinfo">'+info+'</span>':'')+actionChevron+'</div>';
   let body=collapsed?'':(block.startsTurn?renderInboundHtml(t):'')+actionRows(t,block);
   if(!collapsed&&block.lastWork&&!t.live&&t.tokens)body+='<div class="stats">'+esc(t.runtime||'')+' · '+fmtTokens(t.tokens)+'</div>';
@@ -5431,7 +5469,7 @@ function renderTurnHtml(block) {
 function historyKey(n){
   if(n.nodeType!==1)return n.nodeName;
   const d=n.dataset;
-  return n.localName+':'+(n.classList[0]||'')+':'+(d.step??d.group??d.iapId??'');
+  return n.localName+':'+(n.classList[0]||'')+':'+(d.step??d.group??d.iapId??d.fileSet??'');
 }
 function patchHistoryNode(node,next){
   if(node.nodeType!==1){
@@ -5439,6 +5477,7 @@ function patchHistoryNode(node,next){
     return;
   }
   if(node.hasAttribute('data-iap-id')&&ownsIapSlot(node))return;
+  if(retainInboundFiles(node,next))return;
   if(node.classList.contains('tbody')&&node.closest('.private.open'))return;
   if(node.isEqualNode(next))return;
   for(const a of [...node.attributes])if(!next.hasAttribute(a.name))node.removeAttribute(a.name);
@@ -5581,9 +5620,9 @@ function handleActivity(e) {
     if(t.inboundOpen&&(t.inbound?.messageId!==e.messageId||t.inbound?.from!==e.from||
         t.inbound?.body!==e.body))t.inboundOpen=false;
     t.inbound = {
-      messageId:e.messageId, at:e.at, from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence,
+      messageId:e.messageId, at:e.at, from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence, legacyIap:e.legacyIap,
       sentAt: e.sentAt, topic: e.topic, body: e.body,
-      bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [],
+      bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], fileRef:e.fileRef, files:e.files,
     };
     queueTurnPaint(t);
     return;
@@ -5593,9 +5632,9 @@ function handleActivity(e) {
     // на своём месте по времени; вид — тот же конверт, что и причина в шапке
     // (владелец: «должно быть всё видно в истории», дизайн оставить как есть).
     t.steps.push({
-      kind: 'inbound', messageId:e.messageId, at: e.at, from: e.from, fromRuntime: e.fromRuntime,
+      kind: 'inbound', messageId:e.messageId, at: e.at, from: e.from, fromRuntime: e.fromRuntime, legacyIap:e.legacyIap,
       fromIntelligence: e.fromIntelligence, sentAt: e.sentAt, topic: e.topic,
-      body: e.body, bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], open: false,
+      body: e.body, bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], fileRef:e.fileRef, files:e.files, open: false,
     });
     queueTurnPaint(t);
     return;
@@ -5761,14 +5800,16 @@ function retainCard(d){
     const index=t.steps.indexOf(s);
     const next=chatLog.querySelector('.tcard.private[data-turn="'+CSS.escape(t.key)+'"][data-step="'+index+'"]');
     if(!next||index<0){dropDetail(d);return false}
-    if(s.messageId){
-      const slot=next.querySelector('[data-iap-id]');
-      if(slot?slot.dataset.iapId!==s.messageId:!hasDeliveredReply(s,t.key)){dropDetail(d);return false}
-      card.querySelector('[data-iap-id]')?.remove();
-      if(slot)card.querySelector('.iap-details,.tbody').before(slot);
-    }
+    // The step and detail grant were matched in transferDisclosures.
+    // Take the current header and public copy from the new projection;
+    // a new delivery may have removed a short preview or a signed slot.
+    const body=next.querySelector('.tbody');
+    const slot=next.querySelector('[data-iap-id]');
+    if(!body||s.messageId&&slot&&slot.dataset.iapId!==s.messageId){dropDetail(d);return false}
+    body.replaceWith(card.querySelector('.tbody'));
     card.className=next.className+' open';
-    card.querySelector('.thdr').replaceWith(next.querySelector('.thdr'));
+    card.dataset.step=String(index);
+    card.replaceChildren(...next.childNodes);
     detailToggle(card).setAttribute('aria-expanded','true');
     next.replaceWith(card);
   }
@@ -5788,7 +5829,6 @@ function retainCard(d){
 const iapBodies=new Map();
 const iapQueue=[];
 let iapRunning=0,iapScheduled=false,iapPin=null;
-function hasIapBody(id){return iapBodies.has(id)}
 function ownsIapSlot(node){return iapBodies.get(node.dataset.iapId)?.slot===node}
 function isIapPinned(){return !!iapPin}
 function unpinIap(){iapPin=null}
@@ -6168,12 +6208,11 @@ async function disclose(card,s,t,refresh=false){
     let value=result[key];
     const truncated=result[key+'Truncated'];
     if(key==='input'&&s.outbound&&s.messageId&&typeof value==='string'){
-      const inline=card.querySelector('.iap-full');
+      // The message has its own read grant and lifetime. Never repeat
+      // its unfiltered contents as part of the technical receipt.
       try{
         const call=JSON.parse(value);
-        const message=call.arguments?.message;
-        if(typeof message==='string'&&((hasIapBody(s.messageId)&&(!inline||message===inline.textContent))||
-           (message===s.input&&hasDeliveredReply(s,t.key)))){
+        if(typeof call.arguments?.message==='string'){
           delete call.arguments.message;
           value=JSON.stringify(call,null,2);
         }
@@ -7519,7 +7558,8 @@ function stopDownload(){
   resetIncoming();
 }
 function originalPath(peer,mid,f){
-  return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
+  const ref=mid<0?'i'+(-mid):mid;
+  return '/api/owner-file/'+encodeURIComponent(peer)+'/'+ref+'/'+f.index+'/'+f.token;
 }
 function fileHeaders(peer){
   return full?ownerHeaders(peer):{'X-Session-Family':receiptScope,'X-Owner':'1'};
@@ -7550,8 +7590,7 @@ async function readOriginal(peer,mid,f,signal){
 async function downloadOriginal(e,button,mid,index){
   const peer=selectedPeer,epoch=generation,family=receiptScope;
   if(!button||!e.isTrusted||!feature('files')||!selected(peer,epoch)||gateLocked()||downloadJob)return;
-  const m=journalMessage(peer,mid);
-  const f=m?.files?.find(x=>x.index===index);
+  const f=currentFile(peer,mid,index);
   if(!f||!/^[a-f0-9]{64}$/.test(f.token))return;
   const play=button.classList.contains('videoPlay');
   const ext=extOf(f.name),video=VIDEO_EXT.has(ext);
@@ -7582,6 +7621,7 @@ async function downloadOriginal(e,button,mid,index){
     else button.setAttribute('aria-busy','true');
   }
   const valid=()=>button.isConnected&&downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked()&&
+    (mid>=0||currentFile(peer,mid,index)?.token===f.token)&&
     (!play||movieLoading(ctl)&&$('movieViewer').open);
   try{
     const blob=saveMovie?cached:await readOriginal(peer,mid,f,ctl.signal);
@@ -7624,7 +7664,7 @@ $('log').addEventListener('click',e=>{
   const share=e.target.closest('.file-share');
   const button=share?share.closest('.file-card')?.querySelector('.document'):e.target.closest('.bound-file,.videoPlay');
   if(!button||!e.isTrusted||button.disabled||!feature('files'))return;
-  const mid=Number(button.closest('.msg').dataset.row),index=Number(button.dataset.index);
+  const mid=Number(button.closest('.incoming-files')?.dataset.row),index=Number(button.dataset.index);
   if(button.classList.contains('document')&&(!share||iosFiles()))openDocument(mid,currentFile(selectedPeer,mid,index),!!share);
   else downloadOriginal(e,button,mid,index);
 });
@@ -8210,16 +8250,25 @@ const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(ent
   }
   queueIncoming();
 },{root:incomingRoot});
+// Turn patches may insert a whole block, a single step or only its files.
+// The transcript's own media rows are still direct children of the log.
+function* attachmentRows(nodes){
+  for(const node of nodes){
+    if(node.nodeType!==1)continue;
+    if(node.matches('.incoming-files'))yield node;
+    else if(node.childElementCount)yield* node.querySelectorAll('.iap-files');
+  }
+}
 if(incomingObserver)new MutationObserver(records=>{
   for(const record of records){
-    for(const row of record.removedNodes)if(row.matches?.('.incoming-files')){
+    for(const row of attachmentRows(record.removedNodes)){
       if(movieIn(row))forgetMovie();
       forgetPreparedFor(row);
       incomingObserver.unobserve(row);visibleIncoming.delete(row);
     }
-    for(const row of record.addedNodes)if(row.matches?.('.incoming-files'))incomingObserver.observe(row);
+    for(const row of attachmentRows(record.addedNodes))incomingObserver.observe(row);
   }
-}).observe(incomingRoot,{childList:true});
+}).observe(incomingRoot,{childList:true,subtree:true});
 // A preview belongs to exactly one grant. Only the opted-in Gate can
 // retain PNG bytes between views; a URL exists only while authorized.
 function previewKey(peer,mid,f){
@@ -8231,9 +8280,15 @@ function tileRecord(peer,mid,f){
   const key=previewKey(peer,mid,f),failure=failedThumbs.get(f);
   return incomingCache.get(key)||(failure?.key===key?failure:null);
 }
+// Resolve at use time, including after each asynchronous read. A reference
+// in the turn namespace never looks up or inserts a journal message.
+function currentFiles(peer,mid){
+  if(!Number.isSafeInteger(mid))return [];
+  const m=mid<0?{peer,id:mid,files:inboundFilesFor(peer,mid)}:journalMessage(peer,mid);
+  return m?grantedFiles(m):[];
+}
 function currentFile(peer,mid,index){
-  const m=journalMessage(peer,mid);
-  return m&&grantedFiles(m).find(x=>x.index===index);
+  return currentFiles(peer,mid).find(x=>x.index===index);
 }
 function keepPreviews(){
   return !full && !!receiptScope && meta?.sessionFamily===receiptScope &&
@@ -8293,8 +8348,8 @@ function resumeIncoming(){
   if(gateLocked()||pausedTab())return;
   for(const row of incomingRoot.querySelectorAll('.incoming-files')){
     const mid=Number(row.dataset.row);
-    const m=journalMessage(selectedPeer,mid);
-    if(m?.files)paintIncoming(row,grantedFiles(m));
+    const files=currentFiles(selectedPeer,mid);
+    if(files.length)paintIncoming(row,files);
   }
   queueIncoming();
 }
@@ -8400,9 +8455,8 @@ function pumpIncoming(){
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
     const mid=Number(row.dataset.row);
-    const m=journalMessage(peer,mid);
-    if(!Number.isSafeInteger(mid)||!Array.isArray(m?.files))continue;
-    const files=grantedFiles(m);
+    const files=currentFiles(peer,mid);
+    if(!files.length)continue;
     paintIncoming(row,files);
     for(const f of files){
       if(readableDocument(f.name))continue;
@@ -8441,8 +8495,7 @@ function pumpSizes(peer,epoch,family,bounds,top,bottom){
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
     const mid=Number(row.dataset.row);
-    const message=journalMessage(peer,mid);
-    const files=message?grantedFiles(message):[];
+    const files=currentFiles(peer,mid);
     for(const button of row.querySelectorAll('.bound-file[data-index]')){
       const field=button.querySelector('.file-size');
       if(!field)continue;
@@ -8676,7 +8729,10 @@ $('log').addEventListener('click',e=>{
   $('savePhoto').removeAttribute('href');
   present($('viewer'));
   if(row){
-    const valid=()=>$('viewer')?.open&&el.isConnected&&family===receiptScope&&selected(peer,epoch)&&
+    // Sealing a turn can replace the whole nested card, even for the
+    // same delivery. Require the replacement *and* the exact live grant.
+    const mounted=()=>el.isConnected||mid<0&&$('log').querySelector('.iap-files[data-row="'+mid+'"]');
+    const valid=()=>$('viewer')?.open&&mounted()&&family===receiptScope&&selected(peer,epoch)&&
       !gateLocked()&&!pausedTab()&&currentFile(peer,mid,index)?.token===token;
     const button=$('downloadPhoto');
     button.hidden=false;
@@ -9940,10 +9996,9 @@ $('log').addEventListener('click', e => {
   const iapToggle=e.target.closest('.iap-toggle');
   if(iapToggle){toggleIap(iapToggle);return}
   const read=e.target.closest('.iap-read');
-  const header=e.target.closest('.outbound:has(.iap-read) .thdr:not(.iap-toggle)');
-  if((read||header)&&usableDetail()){
+  if(read&&usableDetail()){
     const block=e.target.closest('.turn');
-    const slot=read?.closest('[data-iap-id]')||header?.parentElement.querySelector('[data-iap-id]');
+    const slot=read.closest('[data-iap-id]');
     const t=block&&turnById(selectedPeer,block.dataset.turn);
     if(slot&&t){
       const id=slot.dataset.iapId,top=slot.getBoundingClientRect().top;
@@ -9979,23 +10034,6 @@ $('log').addEventListener('click', e => {
   }
   const btn = e.target.closest('.spk');
   if (feature('tts') && btn && e.isTrusted) { speakMessage(btn, Number(btn.dataset.mid)); return; }
-  const more = e.target.closest('.inmore');
-  if (more) {
-    // Разворот тела конверта. Состояние — в модели хода, не в DOM: patchTurn
-    // перерисовывает блок на каждом шаге — иначе разворот схлопывался бы.
-    // Карточка с data-step — mid-turn конверт (своя свёртка шага); без — шапка.
-    const card = more.closest('.inbound');
-    if (card && card.dataset.step !== undefined) {
-      const t = peerTurns(selectedPeer).find(x => x.key === card.dataset.turn);
-      const s = t && t.steps[Number(card.dataset.step)];
-      if (s) { s.open = !s.open; patchTurn(t); }
-      return;
-    }
-    const block = more.closest('.turn');
-    const t = block && peerTurns(selectedPeer).find(x => x.key === block.dataset.turn);
-    if (t) { t.inboundOpen = !t.inboundOpen; patchTurn(t); }
-    return;
-  }
   const stepHdr=e.target.closest('.tcard > .thdr[role=button],.tcard > .iap-details');
   if(stepHdr){
     const card=stepHdr.parentElement,t=turnById(selectedPeer,card.dataset.turn);
@@ -10179,7 +10217,7 @@ let press=null;
 function cancelPress(){if(press)press.cancel=true}
 chatLog.addEventListener('pointerdown',e=>{
   press=null;
-  if(!e.isPrimary || e.button!==0 || !e.target.closest('.msg[data-row]'))return;
+  if(!e.isPrimary || e.button!==0 || !e.target.closest('.msg[data-row],.iap-files[data-row]'))return;
   const target=e.target.closest('button,a')||e.target;
   press={target,peer:selectedPeer,id:e.pointerId,y:target.getBoundingClientRect().top,
     top:chatLog.scrollTop,x:e.clientX,py:e.clientY};

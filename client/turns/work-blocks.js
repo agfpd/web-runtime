@@ -1,5 +1,4 @@
 import { actionState } from './actions.mjs';
-import { isOwnerIap } from './replies.js';
 export { workBlocks };
 
 // Split *after* ledger ordering. No work block may cross a reply, a
@@ -28,11 +27,12 @@ function workBlocks(items){
     const t=item.turn;
     if(t.live)live=t;
     let b;
-    if(item.startsTurn&&t.inbound)b=add(t,'in',isOwnerIap(t.inbound),true);
+    const cause=t.inbound;
+    if(cause&&(cause.legacyIap?item.startsTurn:item.first===-1))b=add(t,'in',!cause.legacyIap,true);
     for(const entry of item.steps){
       const s=entry.step;
       const outside=s.kind==='text'&&s.phase!=='helper'||
-        (s.kind==='inbound'||s.outbound)&&isOwnerIap(s)||
+        s.kind==='inbound'&&!s.legacyIap||s.outbound||
         s.tool==='permission'&&actionState(s,t.live)==='pending';
       if(!b||outside||b.outside)b=add(t,entry.idx,!!outside);
       if(!outside)absorb(b,entry.idx);

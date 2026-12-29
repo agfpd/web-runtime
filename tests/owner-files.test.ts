@@ -7,6 +7,42 @@ import { ownerFiles } from '../src/ownerFiles.ts'
 import { saveUpload } from '../src/uploads.ts'
 import { MessageHub, startConsoleServer, type ConsoleMessage } from '../src/server.ts'
 
+test('IAP grants bind the delivery, recipient inbox and slot, never a Web message number', async()=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'iap-files-')))
+  try{
+    const bytes='example',hash=createHash('sha256').update(bytes).digest('hex')
+    const dir=join(root,'state/iapeer/attachments/echo',hash)
+    mkdirSync(dir,{recursive:true})
+    const path=join(dir,'image.jpeg')
+    writeFileSync(path,bytes)
+    const proof={id:-7,peer:'echo',delivery:'first',attachments:[path,path]}
+    let active:typeof proof|undefined=proof
+    const mgr=ownerFiles('sample',{IAPEER_ROOT:root} as NodeJS.ProcessEnv,()=>undefined,undefined,()=>active)
+    expect(mgr.deliveryFiles({...proof,peer:'other'})).toBeUndefined()
+    expect(mgr.deliveryFiles({...proof,id:7})).toBeUndefined()
+    const grant=mgr.deliveryFiles(proof)!
+    expect(JSON.stringify(grant)).not.toContain(root)
+    expect(grant.fileRef).toBe(-7)
+    const [a,b]=grant.files
+    expect(a!.token).not.toEqual(b!.token)
+    const get=(ref='i7',peer='echo',index=0)=>{
+      const url=new URL('http://localhost/api/owner-file/'+peer+'/'+ref+'/'+index+'/'+a!.token)
+      return mgr.download(new Request(url,{headers:{'X-Iapeer-Peer':peer}}),url)
+    }
+    expect(await (await get()).text()).toBe(bytes)
+    for(const id of ['7','-7','i07','i8'])expect((await get(id)).status).toBe(404)
+    expect((await get('i7','other')).status).toBe(404)
+    expect((await get('i7','echo',1)).status).toBe(404)
+    const started=get()
+    active={...proof,delivery:'replacement'}
+    expect((await started).status).toBe(404)
+    expect((await get()).status).toBe(404)
+    active=proof
+    writeFileSync(path,'changed')
+    expect((await get()).status).toBe(404)
+  }finally{rmSync(root,{recursive:true,force:true})}
+})
+
 test('only the verified journal bytes: no path, link, mutated inbox, stale handle or cross-chat fallback', async () => {
   const root=realpathSync(mkdtempSync(join(tmpdir(),'web-bound-')))
   const env={IAPEER_ROOT:root} as NodeJS.ProcessEnv

@@ -134,7 +134,7 @@ test('IAP bodies: signed only, both directions, scoped to step and mode; no wrap
         const r=await post(id)
         expect(r.headers.get('x-owner-recipient')).toBe('alpha')
         expect(r.headers.get('cache-control')).toContain('no-store')
-        expect(await r.json()).toEqual({peer,turnId,detailId:id,revision:mode.revision,tool:'IAP',source:runtime,input:['password=CAUSE',out.input,mid.body][i]})
+        expect(await r.json()).toEqual({peer,turnId,detailId:id,revision:mode.revision,tool:'IAP',source:runtime,...(i===1?{verifiedIap:true}:{}),input:['password=CAUSE',out.input,mid.body][i]})
       }
     }
     expect(await (await post(h.steps[2].messageId)).json()).toMatchObject({unavailable:'missing'})

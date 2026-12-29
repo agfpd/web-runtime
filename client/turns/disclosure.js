@@ -3,7 +3,6 @@ import { notePosition, preserveReading, syncReading } from '../history/position.
 import { selectedPeer } from '../navigation/select.js';
 import { usableDetail } from './details.js';
 import { clearIap } from './iap.js';
-import { hasDeliveredReply } from './replies.js';
 import { turnById } from './state.js';
 import { $, chatLog } from '../ui/dom.js';
 export { DETAIL_IDLE, captureDisclosure, clearDisclosure, detailToggle, disclosureFor, dropBlockDetails, dropDetail, isDisclosurePinned, rearmDisclosures, registerDisclosure, retainDisclosure, touchDisclosure, transferDisclosures, unpinDisclosure };
@@ -93,14 +92,16 @@ function retainCard(d){
     const index=t.steps.indexOf(s);
     const next=chatLog.querySelector('.tcard.private[data-turn="'+CSS.escape(t.key)+'"][data-step="'+index+'"]');
     if(!next||index<0){dropDetail(d);return false}
-    if(s.messageId){
-      const slot=next.querySelector('[data-iap-id]');
-      if(slot?slot.dataset.iapId!==s.messageId:!hasDeliveredReply(s,t.key)){dropDetail(d);return false}
-      card.querySelector('[data-iap-id]')?.remove();
-      if(slot)card.querySelector('.iap-details,.tbody').before(slot);
-    }
+    // The step and detail grant were matched in transferDisclosures.
+    // Take the current header and public copy from the new projection;
+    // a new delivery may have removed a short preview or a signed slot.
+    const body=next.querySelector('.tbody');
+    const slot=next.querySelector('[data-iap-id]');
+    if(!body||s.messageId&&slot&&slot.dataset.iapId!==s.messageId){dropDetail(d);return false}
+    body.replaceWith(card.querySelector('.tbody'));
     card.className=next.className+' open';
-    card.querySelector('.thdr').replaceWith(next.querySelector('.thdr'));
+    card.dataset.step=String(index);
+    card.replaceChildren(...next.childNodes);
     detailToggle(card).setAttribute('aria-expanded','true');
     next.replaceWith(card);
   }

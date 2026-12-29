@@ -44,7 +44,8 @@ export class ToolDetails{
   private revision=nonce()
   private listeners=new Set<(mode:Mode)=>void>()
   readonly owner:OwnerActions
-  constructor(private env:NodeJS.ProcessEnv){
+  constructor(private env:NodeJS.ProcessEnv,
+    private proof?:(peer:string,turn:string,index:string,s:StoredInbound)=>{at:number}|undefined){
     this.owner=new OwnerActions(env.IAPEER_OWNER_ACTION_KEY_FILE)
     this.file=join(dirname(historyFilePath(env)),'tool-mode')
   }
@@ -84,7 +85,9 @@ export class ToolDetails{
     return createHmac('sha256',this.key).update(JSON.stringify(['iap-body-v1',peer,turn,live||index,live?null:s])).digest('hex').slice(0,32)
   }
   private receive(s:StoredInbound,peer:string,turn:string,index:string,enabled:boolean){
-    return {...inbound(s),...(enabled?{messageId:this.messageId(peer,turn,index,s)}:{})}
+    const proved=this.proof?.(peer,turn,index,s)
+    return {...inbound(s),...(proved?{...proved,verifiedIap:true}:{legacyIap:true}),
+      ...(enabled?{messageId:this.messageId(peer,turn,index,s)}:{})}
   }
   private recovered=new WeakMap<StoredTurn['steps'],Map<string,StoredToolStep>>()
   private titleId(id:string){
@@ -99,7 +102,7 @@ export class ToolDetails{
     }
     if(typeof row.callId==='string')row.callId=this.publicCall(peer,turn,row.callId)
     if(status(s.outcome))row.outcome=s.outcome
-    if(s.outbound && s.tool==='IAP')return {...row,...((enabled??this.owner.enabled)?{detailId:this.id(peer,turn,index,s),messageId:this.messageId(peer,turn,index,s)}:{}),input:correspondence(input??''),label:label&&/^[a-z][a-z0-9-]{0,31} · ([a-z][a-z0-9-]{0,31}( [(]requested[)])?|channel unknown)$/.test(label)?label:undefined}
+    if(s.outbound && s.tool==='IAP')return {...row,verifiedIap:true,...((enabled??this.owner.enabled)?{detailId:this.id(peer,turn,index,s),messageId:this.messageId(peer,turn,index,s)}:{}),input:correspondence(input??''),label:label&&/^[a-z][a-z0-9-]{0,31} · ([a-z][a-z0-9-]{0,31}( [(]requested[)])?|channel unknown)$/.test(label)?label:undefined}
     if(!s.outbound&&s.tool!=='IAP'&&s.tool!=='send_to_peer'){
       const names=s.mcpServer||s.mcpTool?s:prior
       if(names)Object.assign(row,mcpNames(names.mcpServer,names.mcpTool))
@@ -163,8 +166,8 @@ export class ToolDetails{
       (!opts.turns?.getTurn?opts.turns?.query({peer,limit:500}).find(t=>t.peer===peer&&t.id===turn):undefined)
     const match=(s:StoredInbound|StoredToolStep,index:string,runtime:string)=>{
       if(this.messageId(peer,turn,index,s)!==id)return
-      if('body' in s)return {party:s.from,runtime,body:s.body,truncated:s.bodyTruncated}
-      return {party:s.label?.split(' · ')[0],runtime,body:s.input,truncated:s.inputTruncated,step:s}
+      if('body' in s)return {verified:!!this.proof?.(peer,turn,index,s),party:s.from,runtime,body:s.body,truncated:s.bodyTruncated}
+      return {verified:true,party:s.label?.split(' · ')[0],runtime,body:s.input,truncated:s.inputTruncated,step:s}
     }
     if(row){
       const cause=row.inbound&&match(row.inbound,'cause',row.runtime)
@@ -268,7 +271,7 @@ export class ToolDetails{
         if(msg){
           const {party,runtime,body,truncated}=msg
           if(!party||party==='iapeer-system'||!NAME_RE.test(party))return reply(403)
-          const base={peer,turnId,detailId,revision,tool:'IAP'}
+          const base={peer,turnId,detailId,revision,tool:'IAP',...(msg.verified?{verifiedIap:true}:{})}
           if(!['codex','claude','opencode'].includes(runtime))return signed({...base,unavailable:'missing'},party)
           if(msg.step?.ambiguousCall)return signed({...base,unavailable:'ambiguous'},party)
           if(typeof body==='string'&&!truncated)
@@ -296,7 +299,7 @@ export class ToolDetails{
         const dest=receipt?step.label?.split(' · ')[0]:''
         if(peer==='iapeer-system'||receipt&&(!dest||!NAME_RE.test(dest)))return reply(403)
         const tool=receipt?'IAP':eligible(step)?step.tool:'Tool'
-        const base={peer,turnId,detailId,revision,tool}
+        const base={peer,turnId,detailId,revision,tool,...(receipt?{verifiedIap:true}:{})}
         const result=step.ambiguousCall?{unavailable:'ambiguous'}:
           await primary(this.env,peer,{...target,owner:true},null,req.signal)
         if(!this.current().enabled||revision!==this.revision||req.signal.aborted)return reply(409)

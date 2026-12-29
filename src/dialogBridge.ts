@@ -9,6 +9,7 @@ import { NAME_RE } from './constants.ts'
 import { resolveIapeerRoot } from './manifest.ts'
 import { historyFilePath, type HistoryStore } from './history.ts'
 import { SendReceipts } from './sendReceipts.ts'
+import { IapRecovery } from './iapRecovery.ts'
 import { OutputFiles } from './outputFiles.ts'
 import type { ConsoleMessage, MessageHub } from './server.ts'
 import type { DialogCli, Result, Submission } from './dialogCli.ts'
@@ -48,6 +49,7 @@ type Runtime = {
 export class DialogBridge {
   readonly receipts: SendReceipts
   readonly outputs: OutputFiles
+  readonly iap:IapRecovery
   private db: Database
   private replay=new Map<string,Replay>()
   private recovering=false
@@ -80,6 +82,14 @@ export class DialogBridge {
       else this.db.run('DELETE FROM projection WHERE k=?',[row.k])
     }
     this.outputs=new OutputFiles(this.db,cfg.env)
+    this.iap=new IapRecovery(this.db,cfg.env,(peer,thread,turn,item,at,text)=>{
+      const key=hash(['in',peer,'codex',thread,turn,item])
+      const row=this.db.query<{msg:number},[string]>(
+        'SELECT msg FROM projection p WHERE k=? AND prepared IS NULL AND NOT EXISTS (SELECT 1 FROM projection q WHERE q.msg=p.msg AND q.k<>p.k)'
+      ).get(key)
+      const m=row&&cfg.store.get(row.msg)
+      if(m?.dir==='in'&&m.runtime==='codex'&&!m.kind&&m.peer===peer&&m.text===text&&Date.parse(m.ts)===at)return m.id
+    })
     // Pre-citation history does not record a phase. Only retained, committed
     // native projections need proof; a reused message number is ambiguous.
     for(const {k,msg} of this.db.query<{k:string;msg:number},[number,number]>(
@@ -296,6 +306,7 @@ export class DialogBridge {
     if(this.stopped)return
     this.stopped=true
     clearInterval(this.timer)
+    this.iap.stop()
     this.db.close()
   }
 }

@@ -6,7 +6,6 @@ import { showSendError } from '../composer/drafts.js';
 import { generation, selected } from '../composer/visit.js';
 import { gateLocked } from '../connection/gate.js';
 import { feature, full, ownerHeaders } from '../connection/profile.js';
-import { journalMessage } from '../history/journal.js';
 import { selectedPeer } from '../navigation/select.js';
 import { receiptScope } from '../receipts/vault.js';
 import { $ } from '../ui/dom.js';
@@ -50,7 +49,8 @@ function stopDownload(){
   resetIncoming();
 }
 function originalPath(peer,mid,f){
-  return '/api/owner-file/'+encodeURIComponent(peer)+'/'+mid+'/'+f.index+'/'+f.token;
+  const ref=mid<0?'i'+(-mid):mid;
+  return '/api/owner-file/'+encodeURIComponent(peer)+'/'+ref+'/'+f.index+'/'+f.token;
 }
 function fileHeaders(peer){
   return full?ownerHeaders(peer):{'X-Session-Family':receiptScope,'X-Owner':'1'};
@@ -81,8 +81,7 @@ async function readOriginal(peer,mid,f,signal){
 async function downloadOriginal(e,button,mid,index){
   const peer=selectedPeer,epoch=generation,family=receiptScope;
   if(!button||!e.isTrusted||!feature('files')||!selected(peer,epoch)||gateLocked()||downloadJob)return;
-  const m=journalMessage(peer,mid);
-  const f=m?.files?.find(x=>x.index===index);
+  const f=currentFile(peer,mid,index);
   if(!f||!/^[a-f0-9]{64}$/.test(f.token))return;
   const play=button.classList.contains('videoPlay');
   const ext=extOf(f.name),video=VIDEO_EXT.has(ext);
@@ -113,6 +112,7 @@ async function downloadOriginal(e,button,mid,index){
     else button.setAttribute('aria-busy','true');
   }
   const valid=()=>button.isConnected&&downloadJob===ctl&&selected(peer,epoch)&&family===receiptScope&&!document.hidden&&!gateLocked()&&
+    (mid>=0||currentFile(peer,mid,index)?.token===f.token)&&
     (!play||movieLoading(ctl)&&$('movieViewer').open);
   try{
     const blob=saveMovie?cached:await readOriginal(peer,mid,f,ctl.signal);
@@ -155,7 +155,7 @@ $('log').addEventListener('click',e=>{
   const share=e.target.closest('.file-share');
   const button=share?share.closest('.file-card')?.querySelector('.document'):e.target.closest('.bound-file,.videoPlay');
   if(!button||!e.isTrusted||button.disabled||!feature('files'))return;
-  const mid=Number(button.closest('.msg').dataset.row),index=Number(button.dataset.index);
+  const mid=Number(button.closest('.incoming-files')?.dataset.row),index=Number(button.dataset.index);
   if(button.classList.contains('document')&&(!share||iosFiles()))openDocument(mid,currentFile(selectedPeer,mid,index),!!share);
   else downloadOriginal(e,button,mid,index);
 });

@@ -73,9 +73,9 @@ function handleActivity(e) {
     if(t.inboundOpen&&(t.inbound?.messageId!==e.messageId||t.inbound?.from!==e.from||
         t.inbound?.body!==e.body))t.inboundOpen=false;
     t.inbound = {
-      messageId:e.messageId, at:e.at, from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence,
+      messageId:e.messageId, at:e.at, from: e.from, fromRuntime: e.fromRuntime, fromIntelligence: e.fromIntelligence, legacyIap:e.legacyIap,
       sentAt: e.sentAt, topic: e.topic, body: e.body,
-      bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [],
+      bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], fileRef:e.fileRef, files:e.files,
     };
     queueTurnPaint(t);
     return;
@@ -85,9 +85,9 @@ function handleActivity(e) {
     // на своём месте по времени; вид — тот же конверт, что и причина в шапке
     // (владелец: «должно быть всё видно в истории», дизайн оставить как есть).
     t.steps.push({
-      kind: 'inbound', messageId:e.messageId, at: e.at, from: e.from, fromRuntime: e.fromRuntime,
+      kind: 'inbound', messageId:e.messageId, at: e.at, from: e.from, fromRuntime: e.fromRuntime, legacyIap:e.legacyIap,
       fromIntelligence: e.fromIntelligence, sentAt: e.sentAt, topic: e.topic,
-      body: e.body, bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], open: false,
+      body: e.body, bodyTruncated: !!e.bodyTruncated, attachments: e.attachments || [], fileRef:e.fileRef, files:e.files, open: false,
     });
     queueTurnPaint(t);
     return;

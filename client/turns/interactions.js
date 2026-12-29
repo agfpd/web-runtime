@@ -65,10 +65,9 @@ $('log').addEventListener('click', e => {
   const iapToggle=e.target.closest('.iap-toggle');
   if(iapToggle){toggleIap(iapToggle);return}
   const read=e.target.closest('.iap-read');
-  const header=e.target.closest('.outbound:has(.iap-read) .thdr:not(.iap-toggle)');
-  if((read||header)&&usableDetail()){
+  if(read&&usableDetail()){
     const block=e.target.closest('.turn');
-    const slot=read?.closest('[data-iap-id]')||header?.parentElement.querySelector('[data-iap-id]');
+    const slot=read.closest('[data-iap-id]');
     const t=block&&turnById(selectedPeer,block.dataset.turn);
     if(slot&&t){
       const id=slot.dataset.iapId,top=slot.getBoundingClientRect().top;
@@ -104,23 +103,6 @@ $('log').addEventListener('click', e => {
   }
   const btn = e.target.closest('.spk');
   if (feature('tts') && btn && e.isTrusted) { speakMessage(btn, Number(btn.dataset.mid)); return; }
-  const more = e.target.closest('.inmore');
-  if (more) {
-    // Разворот тела конверта. Состояние — в модели хода, не в DOM: patchTurn
-    // перерисовывает блок на каждом шаге — иначе разворот схлопывался бы.
-    // Карточка с data-step — mid-turn конверт (своя свёртка шага); без — шапка.
-    const card = more.closest('.inbound');
-    if (card && card.dataset.step !== undefined) {
-      const t = peerTurns(selectedPeer).find(x => x.key === card.dataset.turn);
-      const s = t && t.steps[Number(card.dataset.step)];
-      if (s) { s.open = !s.open; patchTurn(t); }
-      return;
-    }
-    const block = more.closest('.turn');
-    const t = block && peerTurns(selectedPeer).find(x => x.key === block.dataset.turn);
-    if (t) { t.inboundOpen = !t.inboundOpen; patchTurn(t); }
-    return;
-  }
   const stepHdr=e.target.closest('.tcard > .thdr[role=button],.tcard > .iap-details');
   if(stepHdr){
     const card=stepHdr.parentElement,t=turnById(selectedPeer,card.dataset.turn);

@@ -65,7 +65,7 @@ export async function primary(env:NodeJS.ProcessEnv,peer:string,t:Target,blocked
 
 // Bounded snapshot: never read past the original file length, even while the
 // agent appends. Keep at most one partial line across chunks; yield between reads.
-async function* batches(fd:FileHandle,size:number,guard:()=>void,from=0){
+export async function* batches(fd:FileHandle,size:number,guard:()=>void,from=0){
  const buf=Buffer.allocUnsafe(128*1024),decoder=new TextDecoder('utf-8',{fatal:true})
  let partial=''
  for(let offset=from;offset<size;){

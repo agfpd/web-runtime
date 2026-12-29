@@ -3,6 +3,7 @@ export type LedgerStep = { at?: number; kind?: string; tool?: string; text?: str
 export type LedgerTurn = {
   key: string
   startedAt: number
+  inbound?: { at?: number; from: string; legacyIap?: boolean } | null
   seq?: number
   afterId?: number
   steps: readonly LedgerStep[]

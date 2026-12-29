@@ -11,6 +11,7 @@ import { journalMessage } from '../history/journal.js';
 import { preserveReading, syncReading } from '../history/position.js';
 import { selectedPeer } from '../navigation/select.js';
 import { receiptScope } from '../receipts/vault.js';
+import { inboundFilesFor } from '../turns/state.js';
 import { $ } from '../ui/dom.js';
 import { VIDEO_EXT } from '../ui/icons.js';
 export { currentFile, incomingAllowed, invalidateIncomingImage, keepPreviews, mediaThumb, pauseIncoming, previewKey, queueIncoming, readPreview, resetIncoming, thumbUnavailable, tileRecord, trimIncoming };
@@ -30,16 +31,25 @@ const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(ent
   }
   queueIncoming();
 },{root:incomingRoot});
+// Turn patches may insert a whole block, a single step or only its files.
+// The transcript's own media rows are still direct children of the log.
+function* attachmentRows(nodes){
+  for(const node of nodes){
+    if(node.nodeType!==1)continue;
+    if(node.matches('.incoming-files'))yield node;
+    else if(node.childElementCount)yield* node.querySelectorAll('.iap-files');
+  }
+}
 if(incomingObserver)new MutationObserver(records=>{
   for(const record of records){
-    for(const row of record.removedNodes)if(row.matches?.('.incoming-files')){
+    for(const row of attachmentRows(record.removedNodes)){
       if(movieIn(row))forgetMovie();
       forgetPreparedFor(row);
       incomingObserver.unobserve(row);visibleIncoming.delete(row);
     }
-    for(const row of record.addedNodes)if(row.matches?.('.incoming-files'))incomingObserver.observe(row);
+    for(const row of attachmentRows(record.addedNodes))incomingObserver.observe(row);
   }
-}).observe(incomingRoot,{childList:true});
+}).observe(incomingRoot,{childList:true,subtree:true});
 // A preview belongs to exactly one grant. Only the opted-in Gate can
 // retain PNG bytes between views; a URL exists only while authorized.
 function previewKey(peer,mid,f){
@@ -51,9 +61,15 @@ function tileRecord(peer,mid,f){
   const key=previewKey(peer,mid,f),failure=failedThumbs.get(f);
   return incomingCache.get(key)||(failure?.key===key?failure:null);
 }
+// Resolve at use time, including after each asynchronous read. A reference
+// in the turn namespace never looks up or inserts a journal message.
+function currentFiles(peer,mid){
+  if(!Number.isSafeInteger(mid))return [];
+  const m=mid<0?{peer,id:mid,files:inboundFilesFor(peer,mid)}:journalMessage(peer,mid);
+  return m?grantedFiles(m):[];
+}
 function currentFile(peer,mid,index){
-  const m=journalMessage(peer,mid);
-  return m&&grantedFiles(m).find(x=>x.index===index);
+  return currentFiles(peer,mid).find(x=>x.index===index);
 }
 function keepPreviews(){
   return !full && !!receiptScope && meta?.sessionFamily===receiptScope &&
@@ -113,8 +129,8 @@ function resumeIncoming(){
   if(gateLocked()||pausedTab())return;
   for(const row of incomingRoot.querySelectorAll('.incoming-files')){
     const mid=Number(row.dataset.row);
-    const m=journalMessage(selectedPeer,mid);
-    if(m?.files)paintIncoming(row,grantedFiles(m));
+    const files=currentFiles(selectedPeer,mid);
+    if(files.length)paintIncoming(row,files);
   }
   queueIncoming();
 }
@@ -220,9 +236,8 @@ function pumpIncoming(){
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
     const mid=Number(row.dataset.row);
-    const m=journalMessage(peer,mid);
-    if(!Number.isSafeInteger(mid)||!Array.isArray(m?.files))continue;
-    const files=grantedFiles(m);
+    const files=currentFiles(peer,mid);
+    if(!files.length)continue;
     paintIncoming(row,files);
     for(const f of files){
       if(readableDocument(f.name))continue;
@@ -261,8 +276,7 @@ function pumpSizes(peer,epoch,family,bounds,top,bottom){
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
     const mid=Number(row.dataset.row);
-    const message=journalMessage(peer,mid);
-    const files=message?grantedFiles(message):[];
+    const files=currentFiles(peer,mid);
     for(const button of row.querySelectorAll('.bound-file[data-index]')){
       const field=button.querySelector('.file-size');
       if(!field)continue;

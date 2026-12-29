@@ -284,7 +284,7 @@ describe('ActivityEngine — mid-turn входящий виден: SSE-собы�
 describe('клиент — конверт-шаг: тот же вид, не в счётчике действий', () => {
   const harness = [
     'const meta={owner:"demo"};',
-    clientSource('dialog/markdown.mjs','dialog/messages.js','fleet/runtime.mjs','turns/actions.mjs',
+    clientSource('ui/icons.js','attachments/cards.js','dialog/markdown.mjs','dialog/messages.js','fleet/runtime.mjs','turns/actions.mjs',
       'turns/metrics.js','turns/replies.js','turns/comments.js','turns/rows.js'),
     'return { renderStepHtml, turnInfo }',
   ].join('\n')
@@ -293,19 +293,23 @@ describe('клиент — конверт-шаг: тот же вид, не в с
     turnInfo: (t: any, block: any, isLast: boolean) => string
   }
 
-  test('рендер: карточка .inbound (дизайн причины) с адресом шага для свёртки', () => {
+  test('рендер: канал, обе стороны, короткий текст сразу, владелец только по имени', () => {
     const s = { kind: 'inbound', at: 1, from: 'doc', fromRuntime: 'codex', sentAt: '19:10:22', body: 'попап закрыт', open: false }
     const got = renderStepHtml(s, 3, 'boris:100')
     expect(got).toContain('class="inbound"') // тот же вид, что конверт-шапка
     expect(got).toContain('data-step="3"') // своя свёртка шага, не шапки
-    expect(got).toContain('◂')
-    expect(got).toContain('doc')
-    expect(got).toContain('class="inmeta iap-toggle" aria-expanded="false"')
-    expect(got).not.toContain('попап закрыт')
-    const opened=renderStepHtml({...s,open:true},3,'boris:100')
-    expect(opened).toContain('aria-expanded="true"')
-    expect(opened).toContain('попап закрыт')
+    expect(got).toContain('doc → boris')
+    expect(got).toContain('codex')
+    expect(got).not.toContain('iap-toggle')
+    expect(got).toContain('попап закрыт')
+    const other=renderStepHtml({...s,fromIntelligence:'natural'},3,'boris:100')
+    expect(other).not.toContain('iap-owner')
+    const legacy=renderStepHtml({...s,legacyIap:true,from:'demo'},3,'boris:100')
+    expect(legacy).not.toContain('iap-owner')
+    expect(legacy).toContain('Источник не подтверждён')
+    expect(legacy).not.toContain('попап закрыт')
     const owner=renderStepHtml({...s,from:'demo'},3,'boris:100')
+    expect(owner).toContain('iap-owner')
     expect(owner).not.toContain('iap-toggle')
     expect(owner).toContain('попап закрыт')
     expect(got).toContain('Получено ')

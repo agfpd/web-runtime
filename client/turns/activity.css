@@ -31,13 +31,11 @@
   .inmeta .inatt { color: var(--tertiary-label); }
   .inbody { margin-top: 5px; white-space: pre-wrap; word-break: break-word;
     font-size: 12.5px; line-height: 1.42; color: var(--label); }
-  /* Потолок тела: клэмп по высоте, полный текст остаётся в DOM (разворот кнопкой). */
-  .inbody.clamp { max-height: 7.4em; overflow: hidden;
-    -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent);
-    mask-image: linear-gradient(180deg, #000 72%, transparent); }
+  #log .turn .inbound.iap-owner {
+    margin-inline-start:auto; width:fit-content; max-width:86%; box-sizing:border-box;
+    border-left:none; border-right:2px solid var(--tint); border-bottom-right-radius:5px;
+    background:color-mix(in srgb,var(--tint) 14%,var(--bg))
+  }
   .iap-read {background:none;border:0;min-height:40px;padding:4px 0;cursor:pointer;color:var(--tint);font:inherit}
   .iap-full {margin:6px 0;overflow-wrap:anywhere}
-  .inbody.open { max-height: none; }
-  .inmore { margin-top: 4px; padding: 2px 0; background: none; border: 0; cursor: pointer;
-    color: var(--tint); font-size: 12px; font-weight: 590; }
   .intrunc { margin-top: 4px; color: var(--tertiary-label); font-size: 11px; font-style: italic; }

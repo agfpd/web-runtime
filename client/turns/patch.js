@@ -1,3 +1,4 @@
+import { retainInboundFiles } from '../attachments/cards.js';
 import { gateLocked } from '../connection/gate.js';
 import { invalidateBlock, preserveReading, syncReading } from '../history/position.js';
 import { blocksForTurn } from '../history/projection.js';
@@ -17,7 +18,7 @@ export { cancelTurnPaint, patchTurn, queueTurnPaint, updateBlock };
 function historyKey(n){
   if(n.nodeType!==1)return n.nodeName;
   const d=n.dataset;
-  return n.localName+':'+(n.classList[0]||'')+':'+(d.step??d.group??d.iapId??'');
+  return n.localName+':'+(n.classList[0]||'')+':'+(d.step??d.group??d.iapId??d.fileSet??'');
 }
 function patchHistoryNode(node,next){
   if(node.nodeType!==1){
@@ -25,6 +26,7 @@ function patchHistoryNode(node,next){
     return;
   }
   if(node.hasAttribute('data-iap-id')&&ownsIapSlot(node))return;
+  if(retainInboundFiles(node,next))return;
   if(node.classList.contains('tbody')&&node.closest('.private.open'))return;
   if(node.isEqualNode(next))return;
   for(const a of [...node.attributes])if(!next.hasAttribute(a.name))node.removeAttribute(a.name);

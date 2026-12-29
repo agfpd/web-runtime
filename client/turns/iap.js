@@ -6,14 +6,13 @@ import { applyMode, detailMode, detailRequest, usableDetail } from './details.js
 import { DETAIL_IDLE, dropBlockDetails } from './disclosure.js';
 import { turnById } from './state.js';
 import { $, chatLog } from '../ui/dom.js';
-export { alignMessage, clearIap, dropBlockIap, hasIapBody, iapSlot, isIapPinned, ownsIapSlot, pinIapHeader, pinMessage, rearmIap, reconcileIap, touchIap, unpinIap };
+export { alignMessage, clearIap, dropBlockIap, iapSlot, isIapPinned, ownsIapSlot, pinIapHeader, pinMessage, rearmIap, reconcileIap, touchIap, unpinIap };
 
 // The unfiltered IAP text is owned only by a disposable DOM node. No
 // assignment to a turn, the chat ledger, the preview cache or a storage API.
 const iapBodies=new Map();
 const iapQueue=[];
 let iapRunning=0,iapScheduled=false,iapPin=null;
-function hasIapBody(id){return iapBodies.has(id)}
 function ownsIapSlot(node){return iapBodies.get(node.dataset.iapId)?.slot===node}
 function isIapPinned(){return !!iapPin}
 function unpinIap(){iapPin=null}

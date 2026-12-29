@@ -1,6 +1,6 @@
 /* File cells use the same two lines in the composer and in the transcript.
    The action column is outside the open target, never a nested button. */
-.file-card,.msg>.bound-file,.file-chip {
+.file-card,:is(.msg,.iap-files)>.bound-file,.file-chip {
   --file-accent:var(--tint);--file-fill:var(--bg2);--file-text:var(--label);
   --file-gap:9px;--file-icon:40px;--file-action:44px;
   color:var(--file-text);background:var(--file-fill)
@@ -12,7 +12,7 @@
   display:flex;align-items:center;min-width:0;min-height:44px;margin:0;padding:0;
   background:none;color:inherit;border:0;border-radius:12px;text-align:start;cursor:pointer
 }
-.file-card,.msg>.bound-file {display:flex;width:330px;max-width:100%;border-radius:14px;margin-top:6px}
+.file-card,:is(.msg,.iap-files)>.bound-file {display:flex;width:330px;max-width:100%;border-radius:14px;margin-top:6px}
 #log .prose>.mtext:empty {display:none}
 .bound-file,.file-unavailable {flex:auto;align-items:center;gap:var(--file-gap);padding:9px 0 9px var(--file-gap)}
 .bound-file:disabled,.file-unavailable {padding-right:var(--file-gap)}
@@ -31,7 +31,7 @@
   .file-name bdi>span {overflow:hidden;text-overflow:ellipsis}
 }
 @media (max-width:359px) {
-  .file-card,.msg>.bound-file {--file-gap:6px;--file-icon:36px}
+  .file-card,:is(.msg,.iap-files)>.bound-file {--file-gap:6px;--file-icon:36px}
   .file-name {font-size:14px}
 }
 .file-meta {

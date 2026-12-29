@@ -5,13 +5,12 @@ export { actionChevron, hasDeliveredReply, iapTitle, isOwnerIap, replacesReply, 
 
 const actionChevron='<span aria-hidden="true" class="chev"></span>';
 function isOwnerIap(s){
-  if(s.outbound)return !!s.label&&s.label.split(' · ')[0]===meta?.owner;
-  return s.fromIntelligence==='natural'||!!s.from&&s.from===meta?.owner;
+  return !s.legacyIap&&!!s.from&&s.from===meta?.owner;
 }
-function iapTitle(s){
+function iapTitle(s,peer){
   const status=s.isError?'failed':s.outcome;
   const verb=({accepted:'Отправил',queued:'В очереди',pending:'Ждёт подтверждения',failed:'Ошибка отправки'})[status]||'Статус неизвестен';
-  return 'IAP · '+(s.label||'пир')+' · '+verb;
+  return 'IAP · '+peer+' → '+(s.label||'пир')+' · '+verb;
 }
 function replyText(s){
   if(s.kind==='text'&&s.phase==='final_answer'&&!s.textTruncated)return s.text;

@@ -32,11 +32,12 @@ function ledgerEvents(msgs, turns) {
   const ev = [];
   for (const m of msgs) ev.push({ kind: 'msg', ref: m.id, t: Date.parse(m.ts) || 0, seq: 0 });
   for (const t of turns) {
-    if (!t.steps.length) {
-      // Ход без шагов (только начался / без инструментов) — тоже событие: у него
-      // есть время начала, и он обязан встать на своё место, а не исчезнуть.
-      ev.push({ kind: 'step', turn: t, step: null, idx: -1, t: t.startedAt || 0, seq: t.seq || 0 });
-      continue;
+    // A trusted receipt is an event, not a heading on the first action:
+    // another message may have arrived between those two instants.
+    const cause=t.inbound&&!t.inbound.legacyIap?t.inbound:null;
+    if (cause || !t.steps.length) {
+      const at=Number.isSafeInteger(cause?.at)?cause.at:t.startedAt||0;
+      ev.push({ kind: 'step', turn: t, step: null, idx: -1, t: at, seq: t.seq || 0 });
     }
     t.steps.forEach((s, i) => ev.push({ kind: 'step', turn: t, step: s, idx: i, t: stepTime(t, s, i), seq: t.seq || 0 }));
   }

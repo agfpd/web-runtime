@@ -1,3 +1,8 @@
+import {Database} from 'bun:sqlite'
+import {IapRecovery} from '../src/iapRecovery.ts'
+import {ToolDetails} from '../src/toolDetails.ts'
+import type {StoredTurn} from '../src/history.ts'
+
 import {test,expect} from 'bun:test'
 import {createHash,randomUUID} from 'node:crypto'
 import {execFileSync,spawn} from 'node:child_process'
@@ -261,4 +266,59 @@ test('dialog: historical primary and limits use only granted byte ranges, never 
     if(row===a||row===b)expect(result).toMatchObject({source:'codex'})
     else expect(result).toMatchObject({unavailable:'missing'})
   }
+}))
+
+for(const queued of [false,true])test('dialog transport: approved pair → live and historical proof, GC and copy veto (queued='+queued+')',()=>lab(async s=>{
+  const delivery=uuid(),files=['/not-public/one','/not-public/two']
+  const rendered='<iap from="owner" runtime="telegram" ts="12:50:00">\n<attachments>'+files.join('\n')+
+    '</attachments>\n<msg><![CDATA[ответь\n[iapeer taskId='+uuid()+']]]></msg>\n</iap>'
+  const text=rendered+'\n[iapeer deliveryId='+delivery+']'
+  const input=user(text),agent=uuid(),completed=item(input)
+  const response={type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text}]}}
+  const answer=item({type:'AgentMessage',phase:'final_answer',content:[{type:'Text',text:'answer'}],id:agent})
+  const base=s.b.observedTo
+  s.append(event('task_started'))
+  if(queued)s.append(completed)
+  const inputOffset=s.b.observedTo
+  s.append(response)
+  if(!queued)s.append(completed)
+  s.append(answer,event('task_complete'))
+  const b=s.binding()
+  const ref={rollout:s.path,rolloutKey:b.fileKey,rolloutId:threadId}
+  mkdirSync(join(s.run,'acceptance'))
+  const path=join(s.run,'acceptance',delivery+'.json')
+  write(path,{id:delivery,status:'delivered',identity,home:join(s.home,'.codex'),cwd:s.home,
+    token:'1 start1\n',message:text,snapshot:{...ref,offsets:[[s.path,base]],historyOffset:0,
+      dialog:{identity,generation:b.generation,epoch:b.epoch,hostToken:b.hostToken}},
+    codexInput:queued?ref:{...ref,inputOffset,turnId:turn_id}})
+  const db=new Database(':memory:')
+  const live=new IapRecovery(db,s.env)
+  s.persist([{...s.b,to:s.b.observedTo,endedAt:Date.now()}],null)
+  try{
+    const events=createRichReader(s.path,'codex',false,undefined,false,b,undefined,live.witness)!.poll()
+    const raw=events.find(e=>e.kind==='inbound-step')!
+    expect(raw?.inputKey).toMatch(/^[a-f0-9]{64}$/)
+    await live.waiting(raw.inputKey)
+    const details=new ToolDetails(s.env,(peer,t,i,m)=>{
+      const found=live.links.get(peer,t,i,m)
+      if(found)return {at:found.at}
+    })
+    const event={...raw,peer,turnId:peer+':1',ts:completed.timestamp,seq:1}
+    const result=details.event(event)
+    expect(result).toMatchObject({body:'ответь',verifiedIap:true,attachments:['file','file']})
+    expect(JSON.stringify(result)).not.toMatch(/not-public|inputKey|taskId|deliveryId/)
+    expect(details.event({...event,inputKey:uuid()})).toMatchObject({legacyIap:true})
+    const {inputKey,at,kind,boundary,...inbound}=raw
+    const t:StoredTurn={peer,runtime:'codex',id:peer+':1',startedAt:Date.parse(completed.timestamp),
+      afterId:0,endedAt:Date.now(),inbound,steps:[],durationMs:1,tokens:null}
+    const history=new IapRecovery(db,s.env,(p,thread,turn,item,at,text)=>{
+      if(p===peer&&thread===threadId&&turn===turn_id&&item===agent&&text==='answer'&&at===Date.parse(answer.timestamp))return 1
+    })
+    history.recover([t])
+    await history.ready(peer)
+    rmSync(path)
+    const restart=new IapRecovery(db,s.env)
+    expect(restart.links.get(peer,t.id,'cause',inbound)?.source).toMatchObject({delivery,attachments:files})
+    expect(restart.links.get(peer,t.id,'cause',{...inbound,attachments:[...files].reverse()})).toBeUndefined()
+  }finally{live.stop();db.close()}
 }))

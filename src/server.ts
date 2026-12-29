@@ -395,7 +395,8 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
 
   const findMessage = (id: number): ConsoleMessage | undefined => opts.store?.get(id) ?? opts.hub.find(id)
 
-  const bound = ownerFiles(opts.owner,env,findMessage,opts.dialog)
+  const iap=opts.dialog?.iap
+  const bound = ownerFiles(opts.owner,env,findMessage,opts.dialog,id=>iap?.links.lookup(id))
   const recordSystem = (peer: string, text: string): ConsoleMessage =>
     opts.hub.record({ ts: new Date().toISOString(), dir: 'out', peer, kind: 'system', text })
 
@@ -405,7 +406,10 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
   const revision = (peer: string, name: string, template: string) =>
     createHmac('sha256', aliasKey).update(JSON.stringify([peer, name, template])).digest('hex')
   const previews=previewService(env,opts.store,opts.sessionStarts)
-  const details = new ToolDetails(env)
+  const details = new ToolDetails(env,(peer,turn,index,s)=>{
+    const proof=iap?.links.get(peer,turn,index,s)
+    if(proof)return {at:proof.at,...bound.deliveryFiles(proof.source)}
+  })
   const photos = new PhotoStage()
   if(opts.activity)details.listen(mode=>{opts.activity!.primaryEnabled=mode.enabled})
   const receipts = opts.dialog?.receipts ?? new SendReceipts(env)
@@ -710,6 +714,7 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         const olderBefore = turns[0]?.startedAt ?? before
         const hasOlder = (turns.length > 0 || since !== undefined) && opts.turns.query({ peer, limit: 1,
           ...(olderBefore !== undefined ? { before: olderBefore, beforeId: turns[0]?.id ?? beforeId } : {}) }).length > 0
+        await iap?.beforeHistory(peer,turns)
         const names=await historicalNames(env,peer,turns,req.signal)
         return json(200, { turns: turns.map(t=>details.history(t,names)), head, hasOlder })
       }
@@ -722,12 +727,22 @@ export function startConsoleServer(opts: ConsoleServerOptions) {
         if (!NAME_RE.test(peer)) return json(400, { error: `invalid peer "${peer}"` })
         const engine = opts.activity
         return sseResponse(send=>{
-          const stop=engine.subscribe(peer,e=>send('activity',JSON.stringify(details.event(e))))
+          // A native input can arrive just before its host receipt. Hold
+          // only this subscription's suffix; don't overtake or replay it.
+          let closed=false
+          let tail:Promise<void>|undefined
+          const stop=engine.subscribe(peer,e=>{
+            const pending=(e.kind==='inbound'||e.kind==='inbound-step')?iap?.waiting(e.inputKey):undefined
+            const deliver=()=>{if(!closed)send('activity',JSON.stringify(details.event(e)))}
+            if(!tail&&!pending)return deliver()
+            const next=Promise.all([tail,pending]).then(deliver).finally(()=>{if(tail===next)tail=undefined})
+            tail=next
+          })
           if(opts.turns){
             const starts=(opts.sessionStarts??recentSessionStarts)(peer,2,env)
             send('turn-head',JSON.stringify({head:details.turnHead(peer,starts,opts.turns.version(peer))}))
           }
-          return stop
+          return ()=>{closed=true;stop()}
         })
       }
 

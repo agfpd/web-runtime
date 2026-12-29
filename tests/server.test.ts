@@ -12,7 +12,7 @@ const env = { ...process.env, IAPEER_ROOT: join(tmp, '.iapeer'), IAPEER_TEST_SAN
 const sent: Array<{ target: string; message: string; topic?: string }> = []
 let verdict: SendVerdict = { ok: true }
 /** Задержка вердикта доставки — моделирует будимого пира (wake занимает секунды). */
-let sendDelay = 0
+let deliveryProbe: {start:number; verdict:number}|undefined
 
 const hub = new MessageHub()
 const server = startConsoleServer({
@@ -22,7 +22,12 @@ const server = startConsoleServer({
   env,
   send: async (target, message, topic) => {
     sent.push({ target, message, ...(topic ? { topic } : {}) })
-    if (sendDelay) await new Promise(r => setTimeout(r, sendDelay))
+    const probe=deliveryProbe
+    if(probe){
+      probe.start=Date.now()
+      await Bun.sleep(10)
+      probe.verdict=Date.now()
+    }
     return verdict
   },
 })
@@ -209,21 +214,21 @@ describe('console HTTP surface', () => {
 // «приём ≤ инжект ≤ busy» держится конструкцией, а не удачей гонки.
 describe('метка исходящего — момент приёма, не вердикта', () => {
   test('доставка медленная (будимый пир) — метка всё равно ранняя', async () => {
-    sendDelay = 400
+    const probe=deliveryProbe={start:0,verdict:0}
     const before = Date.now()
     const res = await fetch(`${base}/api/send`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ peer: 'boris', message: 'причинность' }),
     })
-    const after = Date.now()
-    sendDelay = 0
+    deliveryProbe=undefined
     const body = (await res.json()) as { ok: boolean; message: { ts: string } }
     expect(body.ok).toBe(true)
-    // Сцена честная: вердикт действительно вернулся не раньше задержки доставки.
-    expect(after - before).toBeGreaterThanOrEqual(400)
-    // Метка — ДО задержки (момент приёма). Штамп после вердикта дал бы ≥ before+400.
-    expect(Date.parse(body.message.ts)).toBeLessThan(before + 400)
+    // Сравниваем с реальными границами вызова, а не с обещанной
+    // длительностью таймера: Date.now() может измерить 400 мс как 399.
+    expect(probe.verdict).toBeGreaterThan(probe.start)
+    expect(Date.parse(body.message.ts)).toBeGreaterThanOrEqual(before)
+    expect(Date.parse(body.message.ts)).toBeLessThanOrEqual(probe.start)
   })
 })
 

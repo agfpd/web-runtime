@@ -6,8 +6,7 @@ import { present } from '../navigation/screens.js';
 import { selectedPeer } from '../navigation/select.js';
 import { receiptScope } from '../receipts/vault.js';
 import { DETAIL_IDLE, clearDisclosure, detailToggle, disclosureFor, dropDetail, rearmDisclosures, registerDisclosure, touchDisclosure, unpinDisclosure } from './disclosure.js';
-import { hasIapBody, rearmIap, reconcileIap, touchIap, unpinIap } from './iap.js';
-import { hasDeliveredReply } from './replies.js';
+import { rearmIap, reconcileIap, touchIap, unpinIap } from './iap.js';
 import { turnById } from './state.js';
 import { $ } from '../ui/dom.js';
 export { PULSE_LIMIT, applyMode, detailLease, detailMode, detailRequest, disclose, modeVisible, readMode, usableDetail };
@@ -203,12 +202,11 @@ async function disclose(card,s,t,refresh=false){
     let value=result[key];
     const truncated=result[key+'Truncated'];
     if(key==='input'&&s.outbound&&s.messageId&&typeof value==='string'){
-      const inline=card.querySelector('.iap-full');
+      // The message has its own read grant and lifetime. Never repeat
+      // its unfiltered contents as part of the technical receipt.
       try{
         const call=JSON.parse(value);
-        const message=call.arguments?.message;
-        if(typeof message==='string'&&((hasIapBody(s.messageId)&&(!inline||message===inline.textContent))||
-           (message===s.input&&hasDeliveredReply(s,t.key)))){
+        if(typeof call.arguments?.message==='string'){
           delete call.arguments.message;
           value=JSON.stringify(call,null,2);
         }

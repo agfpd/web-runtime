@@ -11,7 +11,7 @@ let press=null;
 function cancelPress(){if(press)press.cancel=true}
 chatLog.addEventListener('pointerdown',e=>{
   press=null;
-  if(!e.isPrimary || e.button!==0 || !e.target.closest('.msg[data-row]'))return;
+  if(!e.isPrimary || e.button!==0 || !e.target.closest('.msg[data-row],.iap-files[data-row]'))return;
   const target=e.target.closest('button,a')||e.target;
   press={target,peer:selectedPeer,id:e.pointerId,y:target.getBoundingClientRect().top,
     top:chatLog.scrollTop,x:e.clientX,py:e.clientY};

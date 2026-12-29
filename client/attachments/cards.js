@@ -1,9 +1,10 @@
+import { album } from './album.js';
 import { isStagedVideo, photoSizeOf } from './staging.js';
 import { feature, full } from '../connection/profile.js';
 import { esc } from '../dialog/markdown.mjs';
 import { selectedPeer } from '../navigation/select.js';
 import { AUDIO_EXT, ICON_FILE, IMAGE_EXT, SVG_, VIDEO_EXT } from '../ui/icons.js';
-export { boundFiles, documentAttachment, extOf, fileDetails, fileLabel, fileMode, fileSizeText, grantedFiles, mediaHint, pendingMedia, readableDocument, unavailableFile };
+export { boundFiles, documentAttachment, extOf, fileDetails, fileLabel, fileMode, fileSizeText, grantedFiles, inboundFilesHtml, mediaHint, pendingMedia, readableDocument, retainInboundFiles, unavailableFile };
 
 function extOf(name) {
   const dot = name.lastIndexOf('.');
@@ -61,6 +62,32 @@ function grantedFiles(m){
   if(!feature('files')||!Number.isSafeInteger(m.id)||m.peer!==selectedPeer||!Array.isArray(m.files)||m.photos?.length)return [];
   return m.files.slice(0,20).filter(f=>Number.isInteger(f?.index)&&f.index>=0&&f.index<20&&
     typeof f.name==='string'&&/^[a-f0-9]{64}$/.test(f.token));
+}
+// A turn patch must leave the observer's loaded tiles, measured file sizes
+// and pressed buttons alone until the attachment grant itself changes.
+// A render key is local to this document, never a capability or URL.
+const inboundFileSets=new WeakMap();
+let inboundFileSerial=0;
+function inboundFilesHtml(s,peer){
+  if(!Number.isSafeInteger(s.fileRef)||s.fileRef>=0)return '';
+  const source={peer,id:s.fileRef,files:s.files};
+  const files=grantedFiles(source);
+  if(!files.length)return '';
+  let saved=inboundFileSets.get(s.files);
+  if(!saved||saved.grants.length!==files.length||files.some(({index,name,token},i)=>{
+    const old=saved.grants[i];
+    return index!==old.index||name!==old.name||token!==old.token;
+  })){
+    saved={key:++inboundFileSerial,grants:files.map(({index,name,token})=>({index,name,token}))};
+    inboundFileSets.set(s.files,saved);
+  }
+  const images=[],cards=boundFiles(source,files,images);
+  return '<div class="incoming-files iap-files'+(images.length?' with-album':'')+
+    '" data-row="'+s.fileRef+'" data-file-set="'+saved.key+'">'+
+    album(images)+cards+'<span class="mmeta"></span></div>';
+}
+function retainInboundFiles(node,next){
+  return !!node.dataset.fileSet&&node.dataset.fileSet===next.dataset.fileSet&&node.dataset.row===next.dataset.row;
 }
 function mediaHint(f){
   const ext=extOf(f.name);

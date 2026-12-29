@@ -165,25 +165,48 @@ describe('живой рендер — блоки считаются по ТЕМ 
     ],
   })
 
+  test('cause, Web and inter-peer events are not swallowed by subsequent work',()=>{
+    const t={...turn(),inbound:{from:'doc',at:10},steps:[
+      {at:40,tool:'Read'}, {at:20,kind:'inbound'}, {at:30,outbound:true,tool:'IAP'}, {at:60,tool:'Read'}
+    ]}
+    const live=projection()
+    const ref=msg(42,new Date(15).toISOString())
+    live.state.messages=[{...ref,peer:'boris',dir:'out',text:'next'}]
+    for(const running of [true,false]){
+      const row={...t,live:running}
+      expect(ledgerOrder([ref],[row]).map(i=>i.kind==='msg'?i.ref:i.first)).toEqual([-1,42,1])
+      expect(live.blocksForTurn(row).map(b=>b.ref)).toEqual([
+        'k#in:message','k#1:message','k#2:message','k#0'
+      ])
+    }
+    const late={...t,inbound:{...t.inbound,at:50}}
+    expect(live.blocksForTurn(late).map(b=>b.ref)).toEqual([
+      'k#1:message','k#2:message','k#0','k#in:message','k#3'
+    ])
+    const legacy={...t,inbound:{...t.inbound,legacyIap:true},steps:[{tool:'Read'}]}
+    expect(live.blocksForTurn(legacy).map(b=>b.outside)).toEqual([false])
+  })
+
   test('late peer cause and permission result preserve only the merged block disclosure',()=>{
     const live = projection()
     const openBlocks=new Set<string>()
     const empty={...turn(),live:true,openBlocks,steps:[]}
     openBlocks.add(live.blocksForTurn(empty)[0].ref)
     const inbound={...empty,inbound:{from:'doc',body:'Question'}}
-    const first=live.blocksForTurn(inbound)[0]
+    const [cause,first]=live.blocksForTurn(inbound)
+    expect(cause.outside).toBe(true)
     expect(openBlocks.has(first.ref)).toBe(true)
     openBlocks.clear()
     const permission={tool:'permission',completed:false}
     const t={...inbound,steps:[{tool:'Read'},permission,{tool:'Read'},{kind:'text',text:'Answer'},{tool:'Read'}]}
     const before=live.blocksForTurn(t)
-    expect(before.map(b=>b.outside)).toEqual([false,true,false,true,false])
-    openBlocks.add(before[2].ref)
+    expect(before.map(b=>b.outside)).toEqual([true,false,true,false,true,false])
+    openBlocks.add(before[3].ref)
     permission.completed=true
     const merged=live.blocksForTurn(t)
-    expect(merged.map(b=>b.outside)).toEqual([false,true,false])
-    expect([...openBlocks]).toEqual([merged[0].ref])
-    openBlocks.delete(merged[0].ref)
+    expect(merged.map(b=>b.outside)).toEqual([true,false,true,false])
+    expect([...openBlocks]).toEqual([merged[1].ref])
+    openBlocks.delete(merged[1].ref)
     expect(live.blocksForTurn(t).some(b=>openBlocks.has(b.ref))).toBe(false)
   })
 
@@ -222,7 +245,7 @@ describe('живой рендер — блоки считаются по ТЕМ 
   })
 })
 
-test('mixed timestamps: first displayed block owns the IAP cause even when index zero is later',()=>{
+test('mixed timestamps: first displayed block starts the turn even when index zero is later',()=>{
   const t={key:'demo:10',startedAt:10,steps:[{at:90},{kind:'inbound'}]}
   const items=ledgerOrder([{id:1,ts:new Date(50).toISOString()}],[t])
   expect(items[0]).toMatchObject({first:1,startsTurn:true,endsTurn:false})

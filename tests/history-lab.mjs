@@ -48,6 +48,9 @@ async function automatic({page,next,shot,act,reload,mode,baseline,origin}){
       const toggles=page.locator('#log .turn > .thead')
       const count=await toggles.count()
       assert(count>=2,'Comments must delimit independent work blocks')
+      const exchange=page.locator('#log .inbound,#log .outbound')
+      assert.deepEqual(await exchange.locator('.inbody').allTextContents(),[text.ask])
+      assert.equal(await page.locator('#log .inbound').count(),0,'Unverified input outside work')
       const answer=page.locator('.turn-answer').filter({hasText:text.final})
       assert.equal(await answer.count(),1)
       assert(await answer.isVisible())
@@ -60,16 +63,13 @@ async function automatic({page,next,shot,act,reload,mode,baseline,origin}){
       const opened=page.locator('#log .turn:not(.collapsed)')
       assert.equal(await opened.locator('.inbound').count(),1)
       assert.equal(await opened.locator('.tcard.outbound').count(),1)
-      const exchange=opened.locator('.inbound,.outbound')
       assert(await exchange.first().evaluate(n=>n.classList.contains('outbound')))
-      assert.equal(await exchange.locator('.inbody').count(),0)
-      for(const [i,value] of [text.ask,text.reply].entries()){
-        const card=exchange.nth(i),button=card.locator('.iap-toggle')
-        await act(button)
-        assert.equal(await card.locator('.inbody').textContent(),value)
-        await act(button)
-        assert.equal(await card.locator('.inbody').count(),0)
-      }
+      const legacy=opened.locator('.inbound')
+      assert.match(await legacy.innerText(),/Источник не подтверждён/)
+      assert.equal(await opened.locator('.iap-owner,.iap-files').count(),0)
+      assert.equal(await legacy.locator('.inbody,.iap-slot').count(),0)
+      await act(legacy.locator('.iap-toggle'))
+      assert.deepEqual(await exchange.locator('.inbody').allTextContents(),[text.ask,text.reply])
       const group=page.locator('#log .action-group > .group-toggle').first()
       await group.waitFor()
       if(await group.getAttribute('aria-expanded')!=='true')await act(group)
@@ -84,7 +84,8 @@ async function automatic({page,next,shot,act,reload,mode,baseline,origin}){
         await act(toggles.nth(i))
         assert.equal(await page.locator('#log .thead[aria-expanded=true]').count(),i)
       }
-      assert.equal(await exchange.count(),0)
+      assert.deepEqual(await exchange.locator('.inbody').allTextContents(),[text.ask])
+      assert.equal(await legacy.count(),0)
       assert(await answer.isVisible())
     }
   }
@@ -96,6 +97,11 @@ async function automatic({page,next,shot,act,reload,mode,baseline,origin}){
   else {
     const i=first.steps.findIndex(s=>s.kind==='inbound'&&s.body===text.reply)
     assert(i>0&&first.steps[i-1].input===text.ask)
+    const reply=first.steps[i]
+    assert.equal(reply.legacyIap,true)
+    assert(!reply.files&&!reply.fileRef)
+    assert(!turns.some(t=>t.inbound?.from==='demo'||t.steps.some(s=>s.kind==='inbound'&&s.from==='demo')),
+      'Ordinary Web requests must not be repeated as IAP')
     assert.deepEqual(first.steps.filter(s=>s.phase).map(s=>s.phase),
       ['commentary','commentary','helper','helper','final_answer'])
   }

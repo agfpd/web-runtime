@@ -101,6 +101,8 @@ export async function fixture(pkg,mode='detailed',late=false,fixtureKey){
     const append=(...rows)=>appendFileSync(rollout(parent),lines(...rows))
     const item=data=>event('item_completed',{thread_id:parent,turn_id:turn,item:{id:'exec-'+uuid(),...data}})
     const comment=(value,phase='commentary')=>item({type:'AgentMessage',phase,content:[{type:'Text',text:value}]})
+    // Deliberately unmanaged CLI: no delivery proof. A transcript-only
+    // peer envelope is legacy work, not a verified message or file grant.
     const inbound=(from,runtime,value)=>item({type:'UserMessage',content:[{type:'text',text:envelope(from,runtime,value)}]})
     const send=(personality,runtime,message,result={})=>item({type:'McpToolCall',server:'iapeer',tool:'send_to_peer',
       status:'completed',arguments:{personality,runtime,message},

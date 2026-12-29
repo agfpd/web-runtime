@@ -1,3 +1,4 @@
+import { inboundFilesHtml } from '../attachments/cards.js';
 import { esc } from '../dialog/markdown.mjs';
 import { fmtTs } from '../dialog/messages.js';
 import { runtimeColor } from '../fleet/runtime.mjs';
@@ -9,8 +10,8 @@ import { fmtDur } from './metrics.js';
 import { actionChevron, hasDeliveredReply, iapTitle, isOwnerIap, unresolvedAction } from './replies.js';
 export { actionRows, renderInboundHtml, workDuration };
 
-function renderStepHtml(s, i, tkey, live=false) {
-  if(s.kind==='inbound')return inboundCardHtml(s,s.open,' data-turn="'+esc(tkey)+'" data-step="'+i+'"');
+function renderStepHtml(s, i, tkey, live=false, peer=tkey.split(':')[0]) {
+  if(s.kind==='inbound')return inboundCardHtml(s,s.open,' data-turn="'+esc(tkey)+'" data-step="'+i+'"',peer);
   if(s.kind==='text'&&s.phase!=='helper'){
     if(s.phase==='final_answer'&&hasDeliveredReply(s,tkey))return '';
     return renderCommentHtml(s,i,tkey);
@@ -18,31 +19,26 @@ function renderStepHtml(s, i, tkey, live=false) {
   const v=actionView(s,live);
   const problem=unresolvedAction(s,v.state);
   const privateStep=!!s.detailId;
-  const peerMessage=s.outbound&&!isOwnerIap(s);
+  const message=s.outbound&&!hasDeliveredReply(s,tkey)?iapContent(s,s.open):null;
   const inline=!privateStep&&!s.outbound&&(s.input!=null||s.output!=null);
-  const flat=!privateStep&&!inline;
+  const flat=!privateStep&&!inline&&!message?.fold;
   const open=privateStep?!!disclosureFor(s):s.open;
   const cls='tcard'+(s.outbound?' outbound':'')+(problem?' unresolved':'')+(v.state==='unknown'?' uncertain':'')+
     (v.state==='error'||s.isError?' err':v.state==='done'?' done':'')+(open?' open':'')+
-    (privateStep?' private':flat&&!peerMessage?' flat':'');
+    (privateStep?' private':flat?' flat':'');
   // Signed captions use the existing short-lived owner channel. No
   // guessing subjects from arguments or requests for tool details here.
   const caption=/^[a-f0-9]{32}$/.test(s.webTitleId)&&['MCP','Computer Use','Web'].includes(s.tool)
     ? '<span class="web-caption" data-caption="'+esc(s.tool)+'" data-iap-id="'+s.webTitleId+'"></span>':'';
-  const label=s.outbound?iapTitle(s):v.label;
-  let message='',body='';
-  if(s.outbound&&(peerMessage?s.open:!hasDeliveredReply(s,tkey))){
-    message=s.input?'<div class="inbody">'+esc(s.input)+(s.inputTruncated?' …':'')+'</div>':'';
-    if(s.messageId)message=iapSlot(s,message);
-  }
-  if(peerMessage){
-    if(s.open&&!message)message='<div class="intrunc">Исходное сообщение не записано.</div>';
+  const label=s.outbound?iapTitle(s,peer):v.label;
+  if(message?.fold){
     const details=privateStep&&s.open?'<button type="button" class="iap-details" aria-expanded="'+!!open+'">Квитанция'+
       actionChevron+'</button><div class="tbody"></div>':'';
     return '<div class="'+cls+'" data-turn="'+esc(tkey)+'" data-step="'+i+'">'+
       '<button type="button" class="thdr iap-toggle" aria-expanded="'+!!s.open+'">'+
-      actionIcon(v.icon)+'<span class="tname">'+esc(label)+'</span>'+actionChevron+'</button>'+message+details+'</div>';
+      actionIcon(v.icon)+'<span class="tname">'+esc(label)+'</span>'+actionChevron+'</button>'+message.html+details+'</div>';
   }
+  let body='';
   if(inline&&open)for(const key of ['input','output']){
     if(s[key]===undefined)continue;
     body+='<pre class="io" data-field="'+key+'"><span class="iolabel">'+(key==='input'?'Ввод':'Результат')+
@@ -51,7 +47,7 @@ function renderStepHtml(s, i, tkey, live=false) {
   return '<div class="'+cls+'" data-turn="'+esc(tkey)+'" data-step="'+i+'">'+
     '<div class="thdr"'+(flat?'':' role="button" tabindex="0" aria-expanded="'+!!open+'"')+'>'+
     actionIcon(v.icon)+'<span class="tname"><span class="action-label">'+esc(label)+'</span>'+caption+'</span>'+
-    (flat?'':actionChevron)+'</div>'+message+(flat?'':'<div class="tbody">'+body+'</div>')+'</div>';
+    (flat?'':actionChevron)+'</div>'+(message?.html||'')+(flat?'':'<div class="tbody">'+body+'</div>')+'</div>';
 }
 
 // A deterministic little rosette: the same name uses the same shape
@@ -138,7 +134,7 @@ function actionRows(t,block){
   flush();
   return runs.map(({entries,actions,family})=>{
     if(family==='helper')return helperGroup(t,entries);
-    const inner=entries.map(({step,idx})=>renderStepHtml(step,idx,t.key,t.live)).join('');
+    const inner=entries.map(({step,idx})=>renderStepHtml(step,idx,t.key,t.live,t.peer)).join('');
     if(entries.length===1)return inner;
     const key=String(entries[0].idx);
     const v=groupView(actions,t.live);
@@ -148,11 +144,23 @@ function actionRows(t,block){
   }).join('');
 }
 
-// Cause and mid-turn receipts use the same disclosure. A closed peer
-// message has neither a body nor a signed slot for reconcileIap to fetch.
-function inboundCardHtml(inb, open, attrs) {
+// Public short messages need no detail request. Only an explicit read
+// may create a slot for a private or long message, never a folded row.
+function iapContent(s,open){
+  const text=(s.outbound?s.input:s.body)||'';
+  const truncated=s.outbound?s.inputTruncated:s.bodyTruncated;
+  const fold=!!(s.legacyIap||truncated||text.length>180||text.split('\n').length>4||
+    s.messageId&&(!text||/^\[restricted\]$/i.test(text)));
+  if(fold&&!open)return {fold,html:''};
+  let html=text?'<div class="inbody">'+esc(text)+'</div>':'';
+  if(truncated)html+='<div class="intrunc">Показана часть сообщения</div>';
+  if(fold&&s.messageId)html=iapSlot(s,html);
+  if(!html&&s.outbound)html='<div class="intrunc">Исходное сообщение не записано.</div>';
+  return {fold,html};
+}
+function inboundCardHtml(inb, open, attrs, peer) {
   const rt = inb.fromRuntime || '';
-  const peerMessage=!isOwnerIap(inb);
+  const message=iapContent(inb,open);
   const meta = [];
   const wire=inb.sentAt||'';
   const absolute=/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.test(wire)&&Number.isFinite(Date.parse(wire));
@@ -162,24 +170,18 @@ function inboundCardHtml(inb, open, attrs) {
   if(stamp)meta.push('<span class="ints" title="'+esc(wire)+'">'+esc(stamp)+'</span>');
   if (inb.topic) meta.push('<span class="intopic">' + esc(inb.topic) + '</span>');
   if (inb.attachments && inb.attachments.length) meta.push('<span class="inatt">📎 ' + inb.attachments.length + '</span>');
-  const who='<span class="incaret">◂ IAP</span><span class="infrom">'+esc(inb.from)+'</span>'+
+  const who='<span class="incaret">'+(inb.legacyIap?'Источник не подтверждён':'IAP')+'</span>'+
+    '<span class="infrom">'+esc(inb.from)+' → '+esc(peer)+'</span>'+
     (rt?'<span class="inrt" style="color:'+runtimeColor(rt)+'">'+esc(rt)+'</span>':'');
-  const header=peerMessage?'<button type="button" class="inmeta iap-toggle" aria-expanded="'+!!open+'">'+
+  const header=message.fold?'<button type="button" class="inmeta iap-toggle" aria-expanded="'+!!open+'">'+
     '<span class="iap-who">'+who+meta.join('')+'</span>'+actionChevron+'</button>':
     '<div class="inmeta">'+who+meta.join('')+'</div>';
-  const start='<div class="inbound"'+attrs+'>'+header;
-  if(peerMessage&&!open)return start+'</div>';
-  const longBody = !peerMessage&&(inb.body.length > 180 || inb.body.split('\n').length > 4);
-  const bodyCls = 'inbody' + (open ? ' open' : (longBody ? ' clamp' : ''));
-  const more = longBody
-    ? '<button class="inmore" type="button">' + (open ? 'Свернуть' : 'Читать целиком') + '</button>' : '';
-  const trunc = inb.bodyTruncated
-    ? '<div class="intrunc">Показана часть сообщения · лимит 32 КБ</div>' : '';
-  const preview='<div class="' + bodyCls + '">' + esc(inb.body) + '</div>' + trunc + more;
-  return start+(inb.messageId?iapSlot(inb,preview):preview)+'</div>';
+  const files=inb.legacyIap?'':inboundFilesHtml(inb,peer);
+  const cls=isOwnerIap(inb)?'inbound iap-owner':'inbound';
+  return '<div class="'+cls+'"'+attrs+'>'+header+message.html+files+'</div>';
 }
 function renderInboundHtml(t) {
-  return t.inbound ? inboundCardHtml(t.inbound, t.inboundOpen, '') : '';
+  return t.inbound ? inboundCardHtml(t.inbound, t.inboundOpen, '', t.peer) : '';
 }
 
 function workDuration(ms){

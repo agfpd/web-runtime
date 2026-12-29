@@ -157,10 +157,10 @@ The client orders messages and individual steps **before** building work
 blocks. A step uses its recorded `at` (milliseconds); legacy steps use the
 turn start plus their index. Messages precede steps at equal times. A
 message, another turn, public speech (including commentary and answers),
-owner IAP or a pending permission request breaks the run. Each contiguous
+verified IAP, a native outbound receipt or a pending permission request breaks the run. Each contiguous
 run folds independently at that position, initially closed. The owner
 never needs to open a work block to see a reply, album or pending permission.
-Helper summaries and peer-to-peer IAP stay inside the work they belong to.
+Helper summaries and unverified legacy inputs stay inside their work block.
 
 Only the last work block carries the live indicator and elapsed turn time.
 The clock uses the same runtime's summary `since`, otherwise the turn
@@ -169,8 +169,7 @@ still running its action labels the header. Work continuing after a public
 reply gets a new live header, not a duplicate clock on earlier blocks.
 On completion the last header shows the recorded whole-turn duration or
 interruption; earlier blocks show their own action counts. Completed token
-statistics, when known, are inside the last disclosure. A failed send marks
-its block even when closed.
+statistics, when known, are inside the last disclosure. Failed sends stay visible as failed receipts.
 
 In legacy activity, delivery only suppresses a repeated final or accepted owner-Web preview in
 the display; every real message, attachment and IAP receipt is retained.
@@ -743,19 +742,40 @@ before removing the key or rolling back the paired client.
 
 ### Peer-to-peer IAP cards
 
-The initial cause, later inbound messages and outgoing receipts each get
-their own disclosure. Opening a work block shows peer message headers, not
-their bodies. No private body is requested for a closed peer card. Opening
-one shows its available text or requests that message alone. A separate
-receipt control can fetch the outgoing action details. Owner correspondence
-remains outside the work fold; the rules for its visible message slots
-are unchanged.
+A confirmed input (including a cause) and a native outbound IAP action
+each occupy their own row at their event time. The transport label describes
+the channel, not the human identity of the sender. Other owner channels
+appear on the right. Web's own outgoing bubble remains the only copy of
+the corresponding Web input. Short public previews need no request. Long
+or protected messages have individual disclosures; opening a work block
+does not fetch private peer bodies.
+
+For managed Codex, Web checks the input and typed user item in the same
+supervised interval against the exact delivered host receipt without a
+manual resolution, including the original submission and native position. A queued
+receipt with no position also requires an unambiguous complete root scan.
+Web retains a private binding in dialog.sqlite (delivery, native identities,
+content commitment and ordered attachment references). Older activity
+without native input IDs also needs independent evidence from that turn:
+a committed action, the complete action sequence including an accepted
+send, or unambiguous projected speech. Recovery reads only pinned intervals
+for retained activity, newest first, up to 192 MiB per peer. Expired evidence,
+unbound runtimes and ambiguous matches cannot grant access. Existing legacy
+previews are marked unverified. Recovery never inserts chat messages,
+moves a read cursor, sends anything or triggers notifications.
+
+A verified incoming row can carry `files` and a negative `fileRef`. The
+owner-file route uses `iN` for reference `-N`, disjoint from positive Web
+message IDs. It validates the selected recipient, slot and opaque grant;
+only the recorded recipient spool entry with matching bytes may be served.
+Neither outgoing tool arguments nor an envelope quoted in text can grant
+a file. Displaying a party grants no rights to open or control its chat.
 
 In Detailed mode the paired gateway may pass a separate opaque
 `messageId` on the incoming cause, later incoming messages and outgoing
 IAP receipts. These handles are not authorization. The client uses them as
-`detailId` on the same signed endpoint, with the same access checks on both
-peers. For incoming messages X-Owner-Recipient identifies the other party
+`detailId` on the same signed endpoint, with access checked for the selected
+peer and the signed party checked against the typed message. For incoming messages X-Owner-Recipient identifies the other party
 (the sender). The response contains only the parsed message in `input`, no
 envelope, attachment paths, other arguments or receipt. A complete retained
 ledger body is authoritative even on older turns. A discarded or truncated

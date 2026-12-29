@@ -387,17 +387,12 @@ async function runCommand(extraArgs: string[]): Promise<void> {
       const last = store.query({ peer, limit: 1 })
       return last.length ? last[0].id : 0
     },
+    witness:(...args)=>dialog.iap.witness(...args),
     onTurnComplete: turn => {
       turns.append(turn)
       logEvt('turn.recorded', { peer: turn.peer, steps: turn.steps.length, ms: turn.durationMs, afterId: turn.afterId })
     },
   })
-
-  // Наблюдение включено ВСЕГДА, а не только пока открыт браузер. Иначе история
-  // работы записывалась бы лишь когда владелец смотрит — а он хочет видеть ходы,
-  // которые случились ДО того, как он открыл консоль. Цена невелика: скан —
-  // stat по реестру раз в 2с, транскрипт тейлится только у занятых пиров.
-  activity.subscribeSummary(() => {})
 
   // ── Push: владелец узнаёт об ответе пира и об аппруве, не заходя в консоль ──
   // Ключи VAPID: генерятся один раз в файл 0600. Приватный — секрет уровня двери во
@@ -516,7 +511,10 @@ async function runCommand(extraArgs: string[]): Promise<void> {
   const stopGatePush = await startGatePush(process.env.WEB_RUNTIME_GATE_PUSH_SOCKET, hub)
     .catch(() => { logEvt('gate-push.disabled', { reason: 'socket unavailable' }) })
   if (stopGatePush) logEvt('gate-push.ready', {})
+  // Capture turn history and delivery bindings even without a browser.
+  activity.subscribeSummary(() => {})
   dialog.start()
+  dialog.iap.recover(turns.retainedTurns())
 
   const cleanup = () => {
     try { dialog.stop() } catch {}

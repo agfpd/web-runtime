@@ -19,11 +19,9 @@ function workLabel(block,info){
 function renderTurnHtml(block) {
   const t=block.turn, active=!!(t.live&&block.lastWork);
   const collapsed=!block.outside&&!t.openBlocks?.has(block.ref);
-  const failed=block.steps.some(({step:s})=>s.outbound&&(s.isError||s.outcome==='failed'));
   const info=block.outside?'':turnInfo(t,block,active);
   const head=block.outside?'':'<div class="thead" tabindex="0" role="button" aria-expanded="'+!collapsed+'">'+
     (active?'<span class="pulse"></span>':'')+'<span class="work-label">'+esc(workLabel(block,info))+'</span>'+
-    (failed?'<span class="work-error" title="Ошибка отправки" aria-label="Ошибка отправки">!</span>':'')+
     (block.lastWork?'<span class="tinfo">'+info+'</span>':'')+actionChevron+'</div>';
   let body=collapsed?'':(block.startsTurn?renderInboundHtml(t):'')+actionRows(t,block);
   if(!collapsed&&block.lastWork&&!t.live&&t.tokens)body+='<div class="stats">'+esc(t.runtime||'')+' · '+fmtTokens(t.tokens)+'</div>';

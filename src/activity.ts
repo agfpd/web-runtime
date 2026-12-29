@@ -4,6 +4,7 @@ import {directMcp,mcpNames} from './mcp.ts'
 import {restricted} from './visibility.ts'
 import {turnStarts} from './panel.ts'
 import {codexSessions,sessionCwd,sessionHead} from './sessionHead.ts'
+import {InputPairs,type InputWitness} from './iapProof.ts'
 import {CodexScope} from './codexScope.ts'
 import {dialogEnd,dialogFile,dialogSource,readDialog,sameDialog,serviceInputBefore,webInput,type DialogInterval} from './dialogBinding.ts'
 import {candidate,CodexAnswer,type Confirmation} from './answer.ts'
@@ -106,6 +107,8 @@ export type ActivityEvent =
   | { kind: 'turn-start'; peer: string; ts: string; seq: number; turnId: string; runtime: string; afterId: number }
   | {
       kind: 'inbound'
+      inputKey?: string
+      at?: number
       peer: string
       ts: string
       seq: number
@@ -123,7 +126,7 @@ export type ActivityEvent =
    *  хода едет отдельным событием `inbound` (шапка блока); этот — ШАГ ленты хода на
    *  своём месте по времени `at`. Владелец 17.07: «вижу что ты написал доку, но не
    *  вижу что он тебе написал — должно быть всё видно в истории». */
-  | { kind: 'inbound-step'; peer: string; ts: string; seq: number; turnId: string; at?: number; from: string; fromRuntime: string; fromIntelligence?: string; sentAt?: string; topic?: string; body: string; bodyTruncated?: boolean; attachments?: string[] }
+  | ({ kind: 'inbound-step'; peer: string; ts: string; seq: number; turnId: string } & StoredInbound)
   | (StoredToolStep & { kind: 'tool'; peer: string; ts: string; seq: number; turnId: string; callId?: string })
   | { kind: 'tool-result'; resultHash?:string; peer: string; ts: string; seq: number; turnId: string; callId?: string; output?: string; outputTruncated?: boolean; isError?: boolean }
   | { kind: 'thinking'; peer: string; ts: string; seq: number; turnId: string; chars?: number }
@@ -738,7 +741,7 @@ export function nativeParser(runtime: string, hiddenCalls = new Set<string>(), t
           const text=codexEventMessage(o,'UserMessage')
           if(text)trace.input(text,at,key)
           const inbound=inboundFromNativeInput(text)
-          return inbound&&!trace.suppress(key)?stampTime([{kind:'inbound-step',boundary,...inbound}],at):[]
+          return inbound&&!trace.suppress(key)?stampTime([{kind:'inbound-step',boundary,...inbound,inputKey:inputKey(p)}],at):[]
         }
       }
       const text = codexEventMessage(o, 'UserMessage')
@@ -1101,7 +1104,7 @@ function isTurnBoundary(obj: unknown, runtime: string): boolean {
  *  недописанная прямо сейчас последняя строка молча пропускается. */
 export function readTailObjects(path: string, maxBytes: number, end?: number,dialog?:DialogInterval,complete?:(offset:number)=>void,
   prime?:(input:unknown)=>void): unknown[] {
-  let text: string
+  let text: string, aligned=0
   try {
     if(dialog&&dialog.path!==path)return []
     const size = dialogEnd(dialog,end ?? statSync(path).size)
@@ -1132,6 +1135,7 @@ export function readTailObjects(path: string, maxBytes: number, end?: number,dia
       }
       if(dialog&&(bytes||from===dialog.from))complete?.(from+bytes)
       text = buf.toString('utf8', 0, bytes)
+      aligned=from+bytes
     } finally {
       closeSync(fd)
     }
@@ -1144,10 +1148,15 @@ export function readTailObjects(path: string, maxBytes: number, end?: number,dia
     return []
   }
   const parsed: unknown[] = []
+  let pos=aligned-Buffer.byteLength(text)
   for (const line of text.split('\n')) {
+    const start=pos
+    if(dialog)pos+=Buffer.byteLength(line)+1
     if (!line.trim()) continue
     try {
-      parsed.push(JSON.parse(line))
+      const row=JSON.parse(line)
+      if(dialog&&row&&typeof row==='object')physical.set(row,{offset:start,end:pos})
+      parsed.push(row)
     } catch {
       // хвост может быть дописан прямо сейчас — неполная строка не страшна
     }
@@ -1287,6 +1296,10 @@ export function inboundFromText(text: string): StoredInbound | undefined {
 // The native turn boundary and assistant output still belong in history.
 const FRESH_CONTINUATION_HEADER = /^\[iapeer continuation v1 id=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\]\n/
 
+function inputKey(p:any){
+  return createHash('sha256').update(JSON.stringify([p.thread_id,p.turn_id,p.item.id,p.item.client_id,p.item.content])).digest('hex')
+}
+
 function inboundFromNativeInput(text: string): StoredInbound | undefined {
   return assessmentId(text) || FRESH_CONTINUATION_HEADER.test(text) ? undefined : inboundFromText(text)
 }
@@ -1360,7 +1373,9 @@ export function inboundForCurrentTurn(path: string, runtime: string, sinceMs?: n
   return inboundFromNativeInput(inboundCarrierText(parsed[bi], 'claude'))
 }
 
-export function createRichReader(path: string, runtime: string, startAtEof = true, bind?:()=>boolean, summaryOnly=false,dialog?:DialogInterval,replayAfter?:number): RichReader | null {
+const physical=new WeakMap<object,{offset:number;end:number}>()
+export function createRichReader(path: string, runtime: string, startAtEof = true, bind?:()=>boolean, summaryOnly=false,
+  dialog?:DialogInterval,replayAfter?:number,witness?:InputWitness): RichReader | null {
   let offset = 0
   let ino = 0
   try {
@@ -1380,6 +1395,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
   const work:RichReader['work']=scope?{}:undefined
   if(scope&&parse&&work){
     const native=parse
+    const pairs=witness&&dialog?new InputPairs(dialog,witness):undefined
     parse=obj=>{
       // Use exactly the same root, turn and assessment fences for the EOF
       // seed and the incremental stream. Metadata and child progress are
@@ -1387,6 +1403,11 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
       if(helpers)helpers.actionAt=undefined
       const rows=native(obj)
       if(!scope.accepted)return rows
+      if(pairs){
+        if(scope.started||scope.terminal)pairs.reset(scope.started?scope.turn:undefined)
+        try{pairs.observe(obj,physical.get(obj as object),rows.find(e=>e.kind==='inbound-step')?.inputKey)}
+        catch{pairs.reset()}
+      }
       if(scope.started||!scope.inTask){
         work.start=scope.started?lineTime(obj):undefined
         work.at=undefined
@@ -1464,7 +1485,10 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
     const lastNl = text.lastIndexOf('\n')
     if (lastNl < 0) return { events, consumed: 0 }
     const consumed = text.slice(0, lastNl + 1)
+    let pos=from
     for (const line of consumed.split('\n')) {
+      const start=pos
+      if(dialog&&witness)pos+=Buffer.byteLength(line)+1
       if (!line.trim()) continue
       let obj: unknown
       try {
@@ -1472,6 +1496,7 @@ export function createRichReader(path: string, runtime: string, startAtEof = tru
       } catch {
         continue
       }
+      if(dialog&&witness&&obj&&typeof obj==='object')physical.set(obj,{offset:start,end:pos})
       const row = lineParse(obj)
       if(withBoundaries&&scope?.started)events.push({kind:'boundary',at:lineTime(obj)})
       if(bind?.()) bindSource(path,runtime,obj,row)
@@ -1588,6 +1613,7 @@ const INBOUND_MAX_TRIES = 8
 type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never
 
 export interface ActivityEngineOptions {
+  witness?:InputWitness
   env?: NodeJS.ProcessEnv
   log?: (evt: string, fields: Record<string, unknown>) => void
   /** Per-peer gate (the /activity console toggle). */
@@ -1618,6 +1644,7 @@ export class ActivityEngine {
   private enabled: (peer: string) => boolean
   private listPeers: () => string[]
   private lastMessageId: (peer: string) => number
+  private witness?:InputWitness
   private onTurnComplete: ((turn: StoredTurn) => void) | null
   private ownerPersonality: string
   private lastRecordedTurnEnd: (peer: string) => number
@@ -1637,6 +1664,7 @@ export class ActivityEngine {
     this.listPeers = opts.listPeers ?? (() => [])
     this.lastMessageId = opts.lastMessageId ?? (() => 0)
     this.onTurnComplete = opts.onTurnComplete ?? null
+    this.witness=opts.witness
     this.ownerPersonality = opts.ownerPersonality ?? ''
     this.lastRecordedTurnEnd = opts.lastRecordedTurnEnd ?? (() => 0)
   }
@@ -1782,7 +1810,7 @@ export class ActivityEngine {
 
   private dialogReader(b:DialogInterval){
     const after=Math.max(this.lastRecordedTurnEnd(b.peer),Date.now()-TRANSCRIPT_LIVE_SLACK_MS)
-    return createRichReader(b.path,'codex',true,()=>this.primaryEnabled,false,b,after)
+    return createRichReader(b.path,'codex',true,()=>this.primaryEnabled,false,b,after,this.witness)
   }
 
   /** Read-only snapshot for an authorized disclosure. Never activate a watcher. */
@@ -2067,6 +2095,7 @@ export class ActivityEngine {
       a.fromRuntime === b.fromRuntime &&
       (a.sentAt ?? '') === (b.sentAt ?? '') &&
       (a.topic ?? '') === (b.topic ?? '') &&
+      JSON.stringify(a.attachments??[])===JSON.stringify(b.attachments??[]) &&
       a.body === b.body
     )
   }
@@ -2117,8 +2146,8 @@ export class ActivityEngine {
       const { kind: _k, boundary: _b, at, ...inb } = raw
       if (route === 'cause') {
         // Причина хода, пойманная ридером раньше скана: та же шапка, тот же вид.
-        watcher.inbound = inb
-        this.emit(watcher, { kind: 'inbound', ...inb })
+        watcher.inbound = at===undefined?inb:{...inb,at}
+        this.emit(watcher, { kind: 'inbound', ...watcher.inbound })
         return
       }
       this.absorbStep(watcher, raw)

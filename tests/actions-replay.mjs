@@ -190,7 +190,7 @@ try {
       const first=main.locator('.outbound').first()
       assert.equal(await main.locator('.outbound:visible').count(),3)
       const label=(await first.locator('.thdr').innerText()).trim()
-      assert.equal(label,'IAP · '+recipient+' · telegram · Отправил')
+      assert.equal(label,'IAP · tester → '+recipient+' · telegram · Отправил')
       assert((await first.innerText()).includes('0.7.2'),'receipt body')
     }
     const assertScript=async()=>{
@@ -312,7 +312,7 @@ try {
       await row.locator('.outbound.err').waitFor()
       const outcomes=async expected=>{
         const actual=await row.locator('.outbound:visible .thdr').allInnerTexts()
-        assert.deepEqual(actual.map(s=>s.trim()),expected.map(s=>'IAP · '+recipient+' · telegram · '+s))
+        assert.deepEqual(actual.map(s=>s.trim()),expected.map(s=>'IAP · tester → '+recipient+' · telegram · '+s))
       }
       assert.equal(await row.locator('.iap-toggle').count(),0,'owner messages cannot be hidden in peer disclosures')
       await outcomes(labels)

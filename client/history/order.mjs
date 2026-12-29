@@ -11,7 +11,8 @@ function ledgerOrder(msgs, turns) {
       items.push({ kind: 'msg', ref: e.ref });
       continue;
     }
-    if (!block || block.turn !== e.turn) {
+    // Even a late receipt must retain its own position among steps.
+    if (!block || block.turn !== e.turn || e.idx===-1) {
       // Arrival order and native event time may differ. Index zero
       // need not lead its block (mixed legacy and timestamped rows).
       const previous=lastBlock.get(e.turn);
