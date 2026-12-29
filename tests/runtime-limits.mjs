@@ -14,6 +14,8 @@ function fixture({phone,single}){
     runtimes:(single?['codex']:i?['opencode']:['codex','claude','opencode'])
       .map(runtime=>({runtime,status:i>2?'asleep':'live',agent:true}))
   }))
+  window.fleet=peers
+  window.posts=[]
   const previews=['Оба варианта готовы.','Проверил изменения.','Сводка за неделю готова.','Тренировка в пятницу.',
     'Все службы доступны.','Разберём задачу на занятии.','Обновил указатель.','Нашёл три источника.']
     .slice(0,peers.length).map((text,i)=>({text,id:10+i,peer:names[i],dir:'in',ts:new Date(peers[i].last_active_ms).toISOString()}))
@@ -38,14 +40,16 @@ function fixture({phone,single}){
     constructor(){super();queueMicrotask(()=>{this.dispatchEvent(new Event('open'));this.onopen?.()})}
     close(){}
   }
-  window.fetch=async input=>{
+  window.fetch=async (input,opts)=>{
+    if(opts?.method&&opts.method!=='GET')posts.push(input)
     const url=new URL(input,location.href),peer=url.searchParams.get('peer')
     const reply=data=>new Response(JSON.stringify(data))
     if(url.pathname==='/api/runtime-limits'){
       requests++
       window.lastRequestAt=performance.now()
       if(window.stall)await new Promise(resolve=>{window.resumeRequest=resolve;window.stall=false})
-      return reply(peer===names[0]?{peer,codex,claude:codex,models:{
+      if(window.override)return reply({peer,...override})
+      return reply(peer===names[0]?{peer,codex,claude:codex.map(w=>({...w,remaining:w.remaining-30})),models:{
         codex:currentModel,
         claude:{model:'claude-opus-4-6',effort:'medium',contextUsed:44200,contextWindow:200000},
         opencode:{model:'qwen4',contextUsed:1100,contextWindow:2000}
@@ -86,9 +90,9 @@ try{
     await page.waitForSelector('#limits .limit-model')
     await page.waitForSelector('#log .msg')
     const models=['GPT-6.3 Astra · Ultra','Claude Opus 4.6 · Medium','qwen4']
-    assert.deepEqual(await page.locator('#limits .limit-model').allTextContents(),single?models.slice(0,1):models)
-    assert.equal(await page.locator('#limits .rdot').count(),single?0:1)
-    if(!single)assert.match(await page.innerText('#limits [data-runtime="opencode"]'),/qwen4\s+нет данных/)
+    assert.deepEqual(await page.locator('#limits .limit-model').allTextContents(),models.slice(0,1))
+    assert.equal(await page.locator('#limits .rdot').count(),0)
+    assert.equal(await page.locator('#limitDetails').isVisible(),false)
     const row=page.locator('#limits .limit-row[data-runtime=codex]')
     const context=row.locator('.limit-context')
     const normalize=value=>value.replace(/\s+/g,' ')
@@ -131,7 +135,7 @@ try{
       })
       const model=models[rt==='codex'?0:1]
       assert.equal(await target.getAttribute('aria-label'),rt+': '+[model,exact,info.quota].join(', '))
-      assert.match(normalize(info.quota),/^5h 91% ↻ .* · 7d 82% ↻ /)
+      assert.match(normalize(info.quota),rt==='codex'?/^5h 91% ↻ .* · 7d 82% ↻ /:/^5h 61% ↻ .* · 7d 52% ↻ /)
       assert(info.separate&&info.visible&&Math.abs(info.dx)<=1&&Math.abs(info.dy)<=2,JSON.stringify(info))
       assert.equal(info.length,'100')
       assert.equal(info.transform,'rotate(-90 7 7)')
@@ -148,7 +152,7 @@ try{
       const point={x:x+width/2,y:y+height/2}
       if(!phone)await page.mouse.move(point.x,point.y)
       const hit=await context.evaluate((el,{x,y})=>document.elementFromPoint(x,y)?.closest('.limit-context')===el,point)
-      assert.equal(hit,!phone,part)
+      assert(hit,part)
       if(!phone)assert(await context.evaluate(el=>el.matches(':hover')))
     }
     if(!phone)await page.mouse.move(0,0)
@@ -189,10 +193,11 @@ try{
         await page.evaluate(()=>document.body.style.setProperty('--lane','460px'))
         await layout()
         await check(132908,'133k/258k')
-        await page.evaluate(()=>{
+        await page.evaluate(async()=>{
           document.body.style.removeProperty('--lane')
-          paintLimits(['codex'],{models:{codex:{...currentModel,model:'model-'+'m'.repeat(58)}},
-            codex:[{minutes:10080,remaining:39,resetAt:Math.floor(Date.now()/1000)+604000}]})
+          window.override={models:{codex:{...currentModel,model:'model-'+'m'.repeat(58)}},
+            codex:[{minutes:10080,remaining:39,resetAt:Math.floor(Date.now()/1000)+604000}]}
+          await loadLimits()
         })
         await layout()
         assert(await row.evaluate(el=>{
@@ -202,19 +207,76 @@ try{
             Math.abs(slot.top+slot.bottom-pill.top-pill.bottom)<2&&slot.height<=16&&pill.height<=54
         }))
         await shot('one')
-        await page.evaluate(()=>paintLimits(['codex'],null))
-        assert.equal(await row.innerText(),'нет данных')
+        await page.evaluate(()=>{window.override={};return loadLimits()})
+        assert.match(await row.innerText(),/Codex\s+нет данных/)
         await layout()
       }
-      assert.equal(await page.evaluate(()=>requests),before,'Geometry or theme change fetched limits')
+      assert.equal(await page.evaluate(()=>requests),before+(phone?0:2),'Geometry or theme change fetched limits')
       assert.deepEqual(errors,[])
       await page.close()
       continue
     }
     const claude=page.locator('#limits [data-runtime=claude] .limit-context')
-    await shot('multi')
+    const details=page.locator('#limitDetails')
+    const inspect=async selector=>phone?page.tap(selector):page.click(selector)
+    const snapshot=()=>page.evaluate(()=>[requests,posts,selectedPeer,$('input').dataset.recipient,
+      $('input').value,$('input').selectionStart,$('input').selectionEnd,document.activeElement.id,
+      $('log').scrollTop,history.length,history.state,commandRoute(selectedPeer)])
+    await page.fill('#input','оставить как есть')
+    await page.evaluate(()=>$('input').setSelectionRange(2,6))
+    for(const width of phone?[320,375,430]:[740,1180,1280]){
+      await page.setViewportSize({...viewport,width})
+      for(const theme of ['light','dark']){
+        await page.evaluate(mode=>applyTheme(mode),theme)
+        await layout()
+        const before=await snapshot()
+        assert.equal(before[7],'input')
+        assert((await page.locator('#limits').boundingBox()).height>=44)
+        await inspect('#limits .limit-context')
+        await details.waitFor()
+        assert.equal(await page.getAttribute('#limits','aria-expanded'),'true')
+        assert.equal(await details.locator('tr[aria-current]').getAttribute('data-runtime'),'codex')
+        assert.deepEqual(await details.locator('tbody tr').evaluateAll(rows=>rows.map(r=>r.dataset.runtime)),['codex','claude','opencode'])
+        assert.match(await details.locator('tr[data-runtime=claude]').innerText(),/61%.*52%/s)
+        assert.match(await details.locator('tr[data-runtime=opencode]').innerText(),/Нет данных/)
+        assert.equal(await details.locator('button,input,a,select,[role=button]').count(),0)
+        assert(await details.evaluate(el=>{
+          const r=el.getBoundingClientRect()
+          return r.left>=0&&r.right<=innerWidth+1&&r.top>=$('limits').getBoundingClientRect().bottom&&
+            r.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1
+        }))
+        await shot(theme+'-multi')
+        await inspect('#limitDetails tr[data-runtime=claude] td')
+        assert(await details.isVisible())
+        assert.deepEqual(await snapshot(),before)
+        if(theme==='light')await page.keyboard.press('Escape')
+        else await inspect('#limits .limit-windows')
+        assert(!(await details.isVisible()))
+        assert.deepEqual(await snapshot(),before)
+      }
+    }
+    await page.setViewportSize(viewport)
+    await page.locator('#limits').focus()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Tab')
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'limitDetails')
+    await page.keyboard.press('Escape')
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'limits')
+    await inspect('#limits')
+    const change=rt=>page.evaluate(rt=>{fleet[0].last_active_runtime=rt;return loadSnapshot()},rt)
+    await change('claude')
+    await claude.waitFor()
     await check(44200,'44k/200k',200000,'claude')
-    assert.equal(await page.locator('#limits [data-runtime=opencode] .limit-context').count(),0)
+    assert.equal(await details.locator('tr[aria-current]').getAttribute('data-runtime'),'claude')
+    await change('opencode')
+    await page.waitForSelector('#limits [data-runtime=opencode] .limit-model')
+    await page.waitForFunction(()=>$('limits').textContent.includes('qwen4'))
+    assert.match(await page.innerText('#limits'),/qwen4\s+нет данных/)
+    assert.equal(await page.locator('#limits .limit-context').count(),0)
+    await change('codex')
+    await context.waitFor()
+    await inspect('#log')
+    assert(!(await details.isVisible()))
     if(phone){
       await page.fill('#input','draft')
       await page.evaluate(()=>{
@@ -241,7 +303,7 @@ try{
     await check(215180,'215k/258k')
     await tick(valid) // Compaction is a lower reading, not stale telemetry.
     await check(42180,'42k/258k')
-    await page.evaluate(()=>paintLimits(['codex'],{models:{codex:currentModel}}))
+    await page.evaluate(async()=>{window.override={models:{codex:currentModel}};await loadLimits();delete window.override})
     assert.equal(normalize(await row.innerText()),'GPT-6.3 Astra · Ultra 42k/258k Лимиты: нет данных')
     assert.equal(normalize(await context.getAttribute('title')),'Контекст 42 180 / 258 400')
     await tick({...valid,contextUsed:0}) // Zero after compaction must clear the last known value.
@@ -295,7 +357,6 @@ try{
     await page.evaluate(()=>{activity('turn-end');activity('turn-end')})
     await page.waitForTimeout(375)
     assert.equal(await page.evaluate(()=>requests),beforeTurn+1,'Sealed replay requested limits')
-    await check(44200,'44k/200k',200000,'claude')
     await page.evaluate(async()=>{
       const agent=fleetPeers().find(p=>p.personality==='alpha').runtimes.find(r=>r.runtime==='codex')
       agent.status='stopped'
@@ -303,19 +364,23 @@ try{
     })
     assert.equal(await row.count(),0)
     assert(await claude.isVisible())
+    await check(44200,'44k/200k',200000,'claude')
+    assert.doesNotMatch(await details.locator('[data-runtime=codex]').textContent(),/%/)
     await page.evaluate(async()=>{
       fleetPeers().find(p=>p.personality==='alpha').runtimes.find(r=>r.runtime==='codex').status='live'
       await loadLimits(false)
     })
     await check(50123,'50k/258k')
-    await page.evaluate(()=>{
+    await page.evaluate(async()=>{
       const before=requests
       for(let i=0;i<10;i++)loadLimits(false)
       if(requests!==before)throw Error('render requested limits')
-      paintLimits(['codex','claude'],{codex:[{minutes:300,remaining:8,resetAt:Math.floor(Date.now()/1000)+900}],
-        models:{codex:{model:'sk-should-not-leak-here',effort:'arbitrary'},claude:{model:'../private',effort:'high'}}})
+      window.override={codex:[{minutes:300,remaining:8,resetAt:Math.floor(Date.now()/1000)+900}],
+        models:{codex:{model:'sk-should-not-leak-here',effort:'arbitrary'},claude:{model:'../private',effort:'high'}}}
+      await loadLimits()
+      delete window.override
     })
-    assert.deepEqual(await page.locator('#limits .limit-model').allTextContents(),['High'])
+    assert.deepEqual(await page.locator('#limits .limit-model').allTextContents(),['Codex'])
     assert.match(await page.innerText('#limits'),/5h 8% ↻/)
     await page.evaluate(()=>{window.stall=true;window.oldRequest=loadLimits()})
     await page.waitForFunction(()=>window.resumeRequest)
@@ -333,6 +398,13 @@ try{
     assert.deepEqual(await page.locator('#limits .limit-model').allTextContents(),['second-peer'])
     assert.equal(await page.locator('#limits .limit-context').count(),0)
     await page.evaluate(()=>{fleetPeers().find(p=>p.personality==='beta').runtimes[0].status='stopped';loadLimits(false)})
+    assert.equal(await page.textContent('#limits'),'Лимиты')
+    await inspect('#limits')
+    assert.equal(await details.locator('tr[aria-current]').count(),0)
+    assert.match(await details.innerText(),/Остановлен/)
+    assert.doesNotMatch(await details.innerText(),/%|second-peer|claude|Astra/i)
+    await page.evaluate(()=>window.dispatchEvent(new Event('gate-suspend')))
+    assert.equal(await page.textContent('#limitDetails'),'')
     assert.equal(await page.textContent('#limits'),'')
     assert.deepEqual(errors,[])
     await page.close()

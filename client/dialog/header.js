@@ -22,7 +22,7 @@ function renderChatHeader(peer) {
     mountAvatar($('peerAvatar'),peer);
   }
   const p = fleetPeer(peer);
-  $('chatPeer').dataset.engine=p?.last_active_runtime||p?.default_runtime||'';
+  if(p?.intelligence!=='artificial')$('chatPeer').dataset.engine=p?.last_active_runtime||p?.default_runtime||'';
   $('peerAvatar').style.setProperty('--h',avatarHue(peer));
   pill.title = p && p.description ? p.description : peer; // описание — в подсказку, не в полосу
   $('chatPeer').title=[peer,p?.description].filter(Boolean).join(' — ');

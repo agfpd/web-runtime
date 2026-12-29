@@ -1,16 +1,29 @@
 import { gateLocked, localOnly, pausedTab } from '../connection/gate.js';
 import { fetchJson } from '../connection/transport.js';
 import { esc } from '../dialog/markdown.mjs';
+import { peerActivity } from './activity.js';
+import { peerWork } from './order.mjs';
+import { agentRows, primaryRuntime, quotaWindows } from './quotas.mjs';
 import { glyphFor, runtimeColor } from './runtime.mjs';
 import { fleetPeer } from './snapshot.js';
 import { selectedPeer } from '../navigation/select.js';
+import { liveTurn } from '../turns/state.js';
 import { $ } from '../ui/dom.js';
-export { clearLimits, liveAgents, loadLimits, refreshLimitsAfterTurn };
+export { clearLimits, liveAgents, loadLimits, refreshLimitsAfterTurn, syncLimitView };
 
-let limitEpoch=0,limitKey='',expiry,limitAfterTurn;
+let limitEpoch=0,limitView,expiry,limitAfterTurn;
+function showLimits(on){
+  $('limits').setAttribute('aria-expanded',String(on));
+  $('limitDetails').hidden=!on;
+}
 function clearLimits(){
-  ++limitEpoch;limitKey='';clearTimeout(expiry);clearTimeout(limitAfterTurn);
-  $('limits')?.replaceChildren();
+  ++limitEpoch;limitView=null;clearTimeout(expiry);clearTimeout(limitAfterTurn);
+  if(!$('limits'))return;
+  showLimits(false);
+  $('chatPeer').dataset.engine='';
+  $('limitDetails').replaceChildren();
+  $('limits').replaceChildren();
+  $('limits').removeAttribute('aria-label');
 }
 function refreshLimitsAfterTurn(peer){
   clearTimeout(limitAfterTurn);
@@ -21,8 +34,7 @@ function refreshLimitsAfterTurn(peer){
 function liveAgents(peer){
   const p=fleetPeer(peer);
   if(p?.intelligence!=='artificial')return [];
-  const live=[...new Set((p.runtimes||[]).filter(r=>r.status==='live'&&
-    (r.agent===true||r.agent!==false&&['codex','claude','opencode'].includes(r.runtime))).map(r=>r.runtime))].sort();
+  const live=[...new Set(agentRows(p).filter(r=>r.status==='live').map(r=>r.runtime))].sort();
   const first=live.includes(p.last_active_runtime)?p.last_active_runtime:p.default_runtime;
   return live.includes(first)?[first,...live.filter(rt=>rt!==first)]:live;
 }
@@ -54,56 +66,115 @@ function contextMeter(rt,{used,capacity,title}){
     ' pathLength="100" stroke-dasharray="'+(100*used/capacity)+' 100"/></svg>'+
     '<span>'+compact(used)+'/'+compact(capacity)+'</span></span>';
 }
-function paintLimits(runtimes,data){
-  const fmt=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-  const today=fmt.format(Date.now()).slice(0,5);
-  let next=Infinity;
-  const rows=runtimes.map(rt=>{
-    const values=['claude','codex'].includes(rt)&&Array.isArray(data?.[rt])?data[rt]:[];
-    const {model,effort,context}=limitModel(rt,['codex','claude','opencode'].includes(rt)?data?.models?.[rt]:null);
-    const label=[model,effort].filter(Boolean).join(' · ');
-    const dot=context?'':glyphFor({runtime:rt,status:'live'});
-    const name='<span class="limit-name">'+esc(model||effort)+'</span>'+(model&&effort?'<span> · '+esc(effort)+'</span>':'');
-    const windows=[300,10080].flatMap(minutes=>{
-      const matches=values.filter(w=>w?.minutes===minutes);
-      const w=matches[0];
-      if(matches.length!==1||!Number.isInteger(w.remaining)||w.remaining<0||w.remaining>100||
-         !Number.isSafeInteger(w.resetAt)||w.resetAt*1000<=Date.now()||w.resetAt*1000>Date.now()+minutes*60000+1000)return [];
-      next=Math.min(next,w.resetAt*1000);
-      const date=fmt.format(w.resetAt*1000).replace(',','');
-      return [[minutes===300?'5h':'7d',w.remaining+'%','↻ '+(date.startsWith(today)?date.slice(-5):date)]];
-    });
-    const text=windows.map(parts=>parts.join(' ')).join(' · ')||(context?'Лимиты: нет данных':'нет данных');
-    const slots=windows.map(([period,left,reset])=>'<span class="limit-window">'+period+
-      ' <span>'+esc(left)+'</span> '+esc(reset)+'</span>').join('<span class="limit-sep"> · </span>');
-    const row=document.createElement('span');
-    row.className=context?'limit-row with-context':'limit-row';row.dataset.runtime=rt;
-    row.setAttribute('aria-label',rt+': '+[label,context?.title,text].filter(Boolean).join(', '));
-    row.innerHTML=(label?'':dot)+'<span class="limit-summary">'+
-      (label?'<span class="limit-model" title="'+esc(label)+'">'+dot+name+'</span>':'')+
-      (context?contextMeter(rt,context):'')+'<span class="limit-windows">'+(slots||esc(text))+'</span></span>';
-    return row;
-  });
-  $('limits')?.replaceChildren(...rows);
+const limitClock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+function limitRuntimeName(rt){
+  return rt==='codex'?'Codex':rt==='claude'?'Claude':rt==='opencode'?'OpenCode':rt;
+}
+function limitSummary(rt,data,windows){
+  const {model,effort,context}=limitModel(rt,['codex','claude','opencode'].includes(rt)?data?.models?.[rt]:null);
+  const label=[model,effort].filter(Boolean).join(' · ')||limitRuntimeName(rt);
+  const dot=context?'':glyphFor({runtime:rt,status:'live'},'Текущий');
+  const name='<span class="limit-name">'+esc(model||effort||label)+'</span>'+(model&&effort?'<span> · '+esc(effort)+'</span>':'');
+  const parts=windows.flatMap((w,i)=>w?[[i?'7d':'5h',w.remaining+'%','↻ '+w.reset]]:[]);
+  const text=parts.map(p=>p.join(' ')).join(' · ')||(context?'Лимиты: нет данных':'нет данных');
+  const slots=parts.map(([period,left,reset])=>'<span class="limit-window">'+period+
+    ' <span>'+esc(left)+'</span> '+esc(reset)+'</span>').join('<span class="limit-sep"> · </span>');
+  const row=document.createElement('span');
+  row.className=context?'limit-row with-context':'limit-row';row.dataset.runtime=rt;
+  row.setAttribute('aria-label',rt+': '+[label,context?.title,text].filter(Boolean).join(', '));
+  row.innerHTML='<span class="limit-summary"><span class="limit-model" title="'+esc(label)+'">'+dot+name+'</span>'+
+    (context?contextMeter(rt,context):'')+'<span class="limit-windows">'+(slots||esc(text))+'</span></span>';
+  return row;
+}
+function quotaRow({runtime:rt,status,activity},current,windows){
+  const state=rt===current?'Текущий':status==='live'?(activity==='working'?'В работе':'Доступен'):
+    status==='asleep'?'Спит':status==='booting'?'Запускается':status==='stopped'?'Остановлен':'Неизвестно';
+  const cells=windows.some(Boolean)?windows.map(w=>w?
+    '<td><b>'+w.remaining+'%</b><small>'+esc(w.reset)+'</small></td>':
+    '<td class="no-quota">Нет данных</td>').join(''):'<td class="no-quota" colspan="2">Нет данных</td>';
+  return '<tr data-runtime="'+esc(rt)+'"'+(rt===current?' aria-current="true"':'')+'><th scope="row">'+
+    '<span class="quota-name">'+glyphFor({runtime:rt,status},state)+esc(limitRuntimeName(rt))+'</span><small>'+state+'</small></th>'+cells+'</tr>';
+}
+function paintLimits(){
   clearTimeout(expiry);
-  if(Number.isFinite(next))expiry=setTimeout(()=>paintLimits(runtimes,data),Math.max(1,next-Date.now()));
+  if(!limitView||!$('limits')||gateLocked())return;
+  const {agents,current,data}=limitView;
+  $('chatPeer').dataset.engine=current||'';
+  const now=Date.now(),today=limitClock.format(now).slice(0,5);
+  let next=Infinity,summary;
+  const rows=agents.map(agent=>{
+    const windows=quotaWindows(agent,data,now).map(w=>{
+      if(!w)return null;
+      next=Math.min(next,w.resetAt*1000);
+      const date=limitClock.format(w.resetAt*1000).replace(',','');
+      return {remaining:w.remaining,reset:date.startsWith(today)?date.slice(-5):date};
+    });
+    if(agent.runtime===current)summary=limitSummary(current,data,windows);
+    return quotaRow(agent,current,windows);
+  });
+  const button=$('limits');
+  button.replaceChildren(summary||'Лимиты');
+  button.setAttribute('aria-label','Лимиты по средам'+(summary?'. '+summary.getAttribute('aria-label'):''));
+  $('limitDetails').innerHTML='<table><thead><tr><th scope="col">Лимиты</th><th scope="col">5 часов</th>'+
+    '<th scope="col">7 дней</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+
+    (Number.isFinite(next)?'<p>По данным сеансов · Сброс по МСК</p>':'');
+  if(Number.isFinite(next))expiry=setTimeout(paintLimits,Math.max(1,next-Date.now()));
+}
+// Summary events can pick a different running agent without changing the
+// Fleet membership. Reproject the same scoped response, never send a command.
+function syncLimitView(){
+  if(!limitView||limitView.peer!==selectedPeer||gateLocked())return;
+  const p=fleetPeer(selectedPeer);
+  const agents=agentRows(p);
+  if(!agents.length)return clearLimits();
+  const busy=peerWork(p,peerActivity)?.runtime||liveTurn(selectedPeer)?.runtime;
+  const current=primaryRuntime(p,agents,busy);
+  const layout=JSON.stringify([current,...agents.map(r=>[r.runtime,r.status,r.activity])]);
+  if(layout===limitView.layout)return;
+  Object.assign(limitView,{agents,current,layout});
+  paintLimits();
 }
 async function loadLimits(force=true){
-  const peer=selectedPeer;
-  if(!peer||gateLocked()||pausedTab()||!$('fleetLoad')?.hidden)return clearLimits();
+  const peer=selectedPeer,p=fleetPeer(peer);
+  if(!peer||gateLocked()||pausedTab()||!$('fleetLoad')?.hidden||!agentRows(p).length)return clearLimits();
   const runtimes=liveAgents(peer);
-  const oc=runtimes.includes('opencode')&&fleetPeer(peer)?.runtimes.find(r=>r.runtime==='opencode');
+  const oc=runtimes.includes('opencode')&&p.runtimes.find(r=>r.runtime==='opencode');
   const key=JSON.stringify([peer,oc?.model,...runtimes]);
-  if(key!==limitKey){
-    clearLimits();limitKey=key;paintLimits(runtimes,null);
-  }else if(!force)return;
-  if(!runtimes.some(rt=>rt==='codex'||rt==='claude'||rt==='opencode'))return;
+  if(key!==limitView?.key){
+    if(peer!==limitView?.peer)clearLimits();
+    ++limitEpoch;
+    limitView={peer,key};
+    force=true;
+  }
+  syncLimitView();
+  if(!force||!runtimes.some(rt=>rt==='codex'||rt==='claude'||rt==='opencode'))return;
   clearTimeout(limitAfterTurn);
   const epoch=++limitEpoch;
   const {body,status}=await fetchJson('/api/runtime-limits?peer='+encodeURIComponent(peer),{cache:'no-store'});
   if(epoch!==limitEpoch||selectedPeer!==peer||gateLocked()||pausedTab())return;
-  paintLimits(runtimes,status===200&&body?.peer===peer?body:null);
+  limitView.data=status===200&&body?.peer===peer?body:null;
+  paintLimits();
 }
+// A pointer inspection must not move the caret, dismiss the keyboard or
+// create a navigation entry. Tab/Enter and native scrolling remain available.
+for(const id of ['limits','limitDetails'])$(id).addEventListener('mousedown',e=>{
+  if(document.activeElement===$('input'))e.preventDefault();
+});
+$('limits').onclick=()=>{
+  if(!limitView||gateLocked())return;
+  $('warnList').classList.remove('open');
+  showLimits($('limitDetails').hidden);
+};
+for(const event of ['pointerdown','focusin'])document.addEventListener(event,e=>{
+  if($('limitDetails')?.hidden===false&&!e.target.closest('#limits,#limitDetails'))showLimits(false);
+},true);
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('limitDetails')?.hidden===false){
+    e.preventDefault();e.stopPropagation();
+    if(document.activeElement===$('limitDetails'))$('limits').focus({preventScroll:true});
+    showLimits(false);
+  }
+},true);
 window.addEventListener('gate-suspend',clearLimits);
 document.addEventListener('visibilitychange',()=>{if(pausedTab())clearLimits()});
 setInterval(()=>{if(selectedPeer&&!document.hidden)loadLimits()},60000);

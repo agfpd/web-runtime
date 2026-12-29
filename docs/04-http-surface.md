@@ -843,7 +843,21 @@ Web service environment.
   assistant observation in that session is returned. No effort, context
   size or quota is inferred.
 
-Each live agent keeps its runtime color in the same header. A model
+The chat header shows one live agent at a time. The executing runtime
+takes precedence over recent activity and the default. Press the model
+or its windows to inspect the selected peer's configured agents. This is
+a read-only projection of the same response and Fleet snapshot: no
+switch, wake, new request, focus transfer from the draft or history entry.
+If none are live, only a neutral disclosure remains. Missing observations
+are explicit, never inferred from a different peer, launch or provider.
+The list and header discard expired windows even without another response.
+
+Command and working indicators use the runtime of the activity summary
+in the directory and of the individual turn in the transcript and chat
+header, not the current default. Text remains visible in both themes;
+old actions retain their own colors and unknown sources stay neutral.
+
+A model
 such as **GPT-6.3 Astra · Ultra** appears above the windows. When both
 counts are known, a clockwise ring replaces the runtime dot and shows
 the unrounded fraction. The adjacent figures use whole units below 1000

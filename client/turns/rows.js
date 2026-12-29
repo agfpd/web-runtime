@@ -25,7 +25,7 @@ function renderStepHtml(s, i, tkey, live=false, peer=tkey.split(':')[0]) {
   const flat=!privateStep&&!inline&&!message?.fold;
   const open=privateStep?!!disclosureFor(s):s.open;
   const cls='tcard'+(s.outbound?' outbound':'')+(problem?' unresolved':'')+(v.state==='unknown'?' uncertain':'')+
-    (v.state==='error'||s.isError?' err':v.state==='done'?' done':'')+(open?' open':'')+
+    (v.state==='error'||s.isError?' err':v.state==='done'?' done':v.state==='running'?' running':'')+(open?' open':'')+
     (privateStep?' private':flat?' flat':'');
   // Signed captions use the existing short-lived owner channel. No
   // guessing subjects from arguments or requests for tool details here.

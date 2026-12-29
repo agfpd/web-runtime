@@ -13,6 +13,8 @@ function fixture(){
   const base=Date.now()-20*60_000
   const peers=['blue','red','green','gray'].map(personality=>({personality,intelligence:'artificial',
     last_active_ms:Date.now(),runtimes:[{runtime:'codex',status:'live',activity:'unknown'}]}))
+  Object.assign(peers[0],{default_runtime:'opencode',last_active_runtime:'claude',
+    runtimes:['codex','claude','opencode'].map(runtime=>({runtime,status:'live',activity:'unknown'}))})
   const messages=Array.from({length:24},(_,i)=>({peer:'blue',dir:'out',id:i+1,ts:new Date(base-1000+i).toISOString(),text:'Previous '+i}))
   const rows={
     '/api/meta':{owner:'demo',accessProfile:'console-v1'},
@@ -22,8 +24,8 @@ function fixture(){
   }
   window.EventSource=class extends EventTarget{close(){}}
   window.fetch=async u=>new Response(JSON.stringify(rows[new URL(u,location.href).pathname]||{}))
-  window.busy=()=>summaryStream.dispatchEvent(new MessageEvent('summary',{data:JSON.stringify({
-    peers:peers.slice(0,3).map(({personality:peer},i)=>({peer,runtime:'codex',busy:true,since:new Date(base).toISOString(),
+  window.busy=(runtime='codex')=>summaryStream.dispatchEvent(new MessageEvent('summary',{data:JSON.stringify({
+    peers:peers.slice(0,3).map(({personality:peer},i)=>({peer,runtime:i?'codex':runtime,busy:true,since:new Date(base).toISOString(),
       tool:i===0?'exec_command':undefined,label:'Unverified details'}))
   })}))
   let at=base
@@ -38,6 +40,50 @@ function fixture(){
     for(let i=0;i<30;i++)emit({kind:'tool',tool:'Read',isError:true,input:'Row '+i})
     emit({kind:'tool',tool:'exec_command',callId:'exec'})
   }
+}
+async function checkWorkInk(p){
+  const inks={},row=p.locator('.peer[data-peer=blue]')
+  for(const runtime of ['codex','claude','opencode','']){
+    await p.evaluate(runtime=>{
+      busy(runtime)
+      const turnId='blue:'+runtime
+      emit({turnId,kind:'turn-start',runtime})
+      emit({turnId,kind:'tool',tool:'Shell'})
+    },runtime)
+    if(runtime)assert.equal(await p.locator('#limits .limit-row').getAttribute('data-runtime'),runtime)
+    await p.locator('.turn.live > .thead').click()
+    await p.locator('.turn.live .running').waitFor()
+    for(const theme of ['light','dark']){
+      const {working,sealed,error}=await p.evaluate(theme=>{
+        applyTheme(theme)
+        const css=(sel,pseudo)=>getComputedStyle(document.querySelector(sel),pseudo)
+        const past='.turn[data-turn="blue:long"] '
+        return {
+          working:[css('#chatPeer','::after').color,
+            css('.live .pulse').backgroundColor,css('.live .work-label').color,css('.live .running .thdr').color],
+          sealed:[css(past+'.work-label').color,css(past+'.done .action-icon').color],
+          error:css(past+'.err .thdr').color
+        }
+      },theme)
+      // WebKit need not resolve the theme under display:none. Measure
+      // the actual list on mobile and re-enter the same expanded turn.
+      const hidden=!await row.isVisible()
+      if(hidden){await p.goBack();await row.waitFor()}
+      working.push(...await row.locator('.working,.actionName').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).color)))
+      assert.equal(working.length,6)
+      if(hidden){await row.tap();await p.locator('.turn.live .running').waitFor()}
+      assert.equal(new Set(working).size,1,JSON.stringify(working))
+      assert.equal(sealed[0],sealed[1])
+      assert.notEqual(error,sealed[0])
+      const colors=inks[theme]??={}
+      assert(!Object.values(colors).includes(working[0]))
+      colors[runtime||'unknown']=working[0]
+      assert.equal(colors.codex,sealed[0])
+    }
+    await p.evaluate(runtime=>emit({turnId:'blue:'+runtime,kind:'turn-end',durationMs:100}),runtime)
+    await p.waitForFunction(()=>!document.querySelector('.turn.live'))
+  }
+  return inks
 }
 try{
   for(const keyboard of [false,true]){
@@ -79,6 +125,14 @@ try{
     assert.equal(await p.locator('.turn.collapsed .tcard,.turn .stats').count(),0)
     assert.equal(await p.locator('.tcomment').innerText(),'Public update')
     assert.match(await p.locator('.tcard').innerText(),/подтверждения/)
+    const reading=()=>p.evaluate(()=>[chatLog.scrollTop,$('log').scrollHeight,history.length,
+      $('input').value,$('input').selectionStart,$('input').selectionEnd,document.activeElement.id])
+    const before=await reading()
+    assert(before[0]>0)
+    await p.tap('#limits')
+    await p.tap('#limitDetails tr[data-runtime=claude]')
+    await p.tap('#limits')
+    assert.deepEqual(await reading(),before)
     const height=(await active.boundingBox()).height
     await p.evaluate(()=>emit({kind:'tool-result',callId:'exec',output:'OK'}))
     await p.waitForFunction(()=>document.querySelector('.live .work-label')?.textContent==='Работаю')
@@ -120,10 +174,12 @@ try{
     await p.locator('.turn-answer').waitFor()
     assert.equal(await p.locator('.turn .err').count(),30)
     assert.equal(await p.locator('.turn-answer').count(),1)
+    if(!keyboard)await p.setViewportSize({width:1280,height:812})
+    const ink=await checkWorkInk(p)
     await p.evaluate(()=>summaryStream.dispatchEvent(new Event('error')))
     assert.equal(await p.locator('#peers .working').count(),0)
     assert.deepEqual(errors,[])
-    console.log('PASS',engine,{keyboard,pos})
+    console.log('PASS',engine,{keyboard,pos,ink})
     await p.close()
   }
 }finally{await browser.close()}

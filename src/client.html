@@ -984,7 +984,7 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   .peer .headline .name {font-size:16px;font-weight:600;letter-spacing:-.25px}
   .peer time {margin-left:auto;color:var(--secondary-label);white-space:nowrap;font-size:13px}
   .peer .preview {align-self:flex-start;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;color:var(--secondary-label);font-size:14px;line-height:17px;white-space:normal}
-  .peer .preview.act {color:var(--tint);display:flex;gap:4px}
+  .peer .preview.act {color:var(--work-ink);display:flex;gap:4px}
   .peer .actionName {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .peer .duration {white-space:nowrap;flex:none}
   .peer .status .rdot {flex:none}
@@ -1012,8 +1012,6 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   #healthBtn {background:color-mix(in srgb,var(--label) 6%,var(--bg));font-weight:600}
   #emptySearch:not([hidden]) {flex:1}
   #peers:empty:has(+ #emptySearch:not([hidden])) {display:none}
-  #limits {font:500 12px/16px system-ui;color:var(--secondary-label);text-align:center;grid-column:1/-1;pointer-events:none}
-  #limits:empty {display:none}
   @media(max-height:480px){#legend {padding-block:4px}#legend>.lrow2{margin-top:2px}}
   .peer .badge {min-width:20px;text-align:center;padding:0 6px;line-height:19px}
   .peer .glyphs {margin-right:5px;vertical-align:2px}
@@ -1138,7 +1136,7 @@ body>header.bar,#settings,#peers .peer {padding-inline:var(--rail)}
 .peer .headline .name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .peer .headline time {flex:none}
 .peer .status {min-height:18px;overflow-wrap:anywhere}
-.peer .status .working {flex:none;color:var(--tint)}
+.peer .status .working {flex:none;color:var(--work-ink)}
 .peer .status .runtime {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #settings h2 {margin-bottom:16px}
 #settings section>button:not(#settingsClose):not([hidden]),#fleetDetails {
@@ -1280,7 +1278,7 @@ dialog:not(#settings) button {min-height:var(--tap);min-width:var(--tap);margin:
 #log .turn .work-error {color:var(--stopped)}
 #log .turn .ints {color:var(--muted)}
 #log .turn .verified-title {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
-#chat:has(#log > .turn.live) #chatPeer::after {content:"Работает";color:var(--tint)}
+#chat:has(#log > .turn.live) #chatPeer::after {content:"Работает";color:var(--work-ink);opacity:1}
 #log .turn .stats {color:var(--muted);font:400 12px/20px system-ui; margin-top:4px}
 /* The same paragraph can move from the activity stream to a delivered
    message. Only the latter owns a timestamp and playback controls. */
@@ -1333,7 +1331,8 @@ body:not(.detailed) #log .turn .iap-details {display:none}
 #log .turn .inbody {font:inherit}
 #log .turn .unresolved .thdr {color:var(--label);font-weight:500}
 #log .turn .err .thdr {color:var(--stopped)}
-#log .turn .pulse {height:7px;width:7px;flex:none;background:var(--tint);border-radius:50%;margin-right:2px}
+#log .turn :is(.work-label,.running .thdr,.group-toggle > .action-icon,.done:not(.outbound) .action-icon) {color:var(--work-ink)}
+#log .turn .pulse {height:7px;width:7px;flex:none;background:var(--work-ink);border-radius:50%;margin-right:2px}
 @media (prefers-reduced-motion:no-preference) {
   #log .turn .pulse {animation:pulse 1.5s ease-in-out infinite}
   @keyframes pulse {0%,100%{opacity:.4} 50%{opacity:1}}
@@ -1364,7 +1363,8 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
       grid-area:1/4;max-height:var(--tap);overflow-y:auto;pointer-events:auto;overscroll-behavior:contain
     }
     html.short #peerAvatar {grid-area:1/5}
-    html.short #chips {padding-block:0}
+    html.short #chips {padding-block:0;--tile:var(--tap)}
+    html.short #chips .file-chip {min-height:var(--tap)}
     html.short #composerWrap {padding-top:0}
     html.short #latest {bottom:var(--comp-h)}
   }
@@ -1509,7 +1509,20 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
       }
   }
 }
-#limits:not(:empty) {max-width:100%;justify-self:center;padding:1px 9px;border-radius:12px}
+#limits {
+  appearance:none;border:0;background:none;cursor:pointer;grid-column:1/-1;min-width:0;min-height:var(--tap);
+  font:500 12px/16px system-ui;text-align:center;color:color-mix(in srgb,var(--label) 80%,var(--bg))
+}
+#limits:empty {display:none}
+#limits:focus-visible,#limitDetails:focus-visible {outline:2px solid var(--tint)}
+#limits:not(:empty) {max-width:100%;justify-self:center;padding:2px 12px;border-radius:14px}
+.limit-model::after,#limits:not(:empty):not(:has(.limit-row))::after {
+  content:"";display:inline-block;flex:none;width:6px;height:6px;margin-left:7px;
+  border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)
+}
+#limits[aria-expanded=true] .limit-model::after,#limits[aria-expanded=true]:not(:has(.limit-row))::after {
+  transform:translateY(1px) rotate(225deg)
+}
 .limit-row {display:flex;align-items:center;justify-content:center;gap:5px}
 .limit-row .rdot {display:inline-block}
 .limit-model .rdot {margin-right:5px}
@@ -1521,10 +1534,29 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 }
 .context-ring {width:14px;height:14px;flex:none}
 .context-track {stroke:var(--label);stroke-opacity:.22}
-.limit-context,.limit-context>* {pointer-events:none}
-@media (hover:hover) and (pointer:fine) {
-  #limits .limit-context,#limits .limit-model {pointer-events:auto}
+
+/* A disclosure, not a picker: no controls inside the table, no change
+   to the size of the measured chat header or to the scrollable log. */
+#chatHeader:has(#limitDetails:not([hidden])) {z-index:4}
+#limitDetails {
+  --muted:color-mix(in srgb,var(--label) 70%,var(--bg2));
+  position:absolute;top:100%;inset-inline:0;margin-inline:auto;pointer-events:auto;
+  width:min(352px,100% - 2 * var(--rail));max-height:max(var(--tap),var(--visible) - var(--head-h) - var(--comp-h) - 4px);
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;z-index:1;
+  padding:4px 12px;border-radius:17px;background:var(--bg2);color:var(--label);
+  font:500 13px/17px system-ui;box-shadow:0 4px 16px #0004,inset 0 0 0 1px var(--separator)
 }
+#limitDetails table {width:100%;table-layout:fixed;border-collapse:collapse;text-align:center;font-variant-numeric:tabular-nums}
+#limitDetails :is(th,td) {padding-block:7px;overflow-wrap:anywhere}
+#limitDetails :is(th,b) {font-weight:620}
+#limitDetails th:first-child {text-align:left;width:35%}
+#limitDetails :is(tbody tr,p) {border-top:1px solid color-mix(in srgb,var(--label) 13%,transparent)}
+#limitDetails :is(small,p,.no-quota) {color:var(--muted);font:400 12px/16px system-ui}
+#limitDetails small {display:block;font-variant-numeric:tabular-nums}
+#limitDetails p {text-align:center;padding-block:6px}
+#limitDetails .quota-name {display:flex;align-items:center;gap:6px}
+#limitDetails th small {margin-left:16px}
+#limitDetails [aria-current] th small {color:var(--label);font-weight:550}
 #edgeGuide {
   position:fixed;inset:0;margin:0;transform:none;width:100%;height:100%;
   max-height:none;max-width:none;border:0;border-radius:0;background:#101822;color:white;
@@ -1616,7 +1648,7 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 .arg-name,.arg-value {display:block;overflow-wrap:anywhere;word-break:normal}
 .arg-name {color:var(--secondary-label);font-size:11px;margin-top:5px}
 .arg-value {min-height:1em;white-space:break-spaces}
-.shell-line {display:block;color:var(--tint);font-weight:600;margin-bottom:6px}
+.shell-line {display:block;color:var(--work-ink);font-weight:600;margin-bottom:6px}
 .shell-line .arg-value {display:inline}
 #log pre.io:has(.argv) {max-height:clamp(180px,calc(var(--visible) * .46),420px)}
 
@@ -1687,7 +1719,8 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   #peerAvatar {width:40px;height:40px;font-size:18px;color:white;background:linear-gradient(155deg,hsl(var(--h) 82% 68%),hsl(calc(var(--h) + 22) 74% 49%))}
   #chatPeer {text-transform:capitalize;line-height:20px;margin-right:auto;max-height:60px;overflow:auto}
   #chatPeer::after {display:block;content:attr(data-engine);color:color-mix(in srgb,var(--label) 68%,transparent);font:400 12px/16px system-ui;text-transform:none}
-  #limits:not(:empty) {font-size:12px;max-width:44%}
+  #limits:not(:empty) {font-size:12px;max-width:44%;margin-block:-2px}
+  #limitDetails {margin-right:var(--gutter)}
   #warnList {top:68px;width:min(var(--lane),95%);max-height:45vh}
   #log {gap:6px;padding-block:calc(var(--head-h) + 10px) calc(var(--comp-h) + 12px);
     scroll-padding-block:calc(var(--head-h) + 10px) calc(var(--comp-h) + 12px);scrollbar-width:thin;scrollbar-color:var(--separator) transparent;
@@ -1811,8 +1844,10 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
         <button id="back" title="Back to chats and settings" aria-label="Back to chats and settings"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12L15 20" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="unreadTotal"></span></button>
         <span id="peerAvatar"></span>
         <button type="button" id="chatPeer" aria-haspopup="dialog" aria-controls="peerPush" data-link="Agent">—</button>
-        <span id="peerWarn" title=""></span><span id="limits"></span>
+        <span id="peerWarn" title=""></span>
+        <button type="button" id="limits" aria-controls="limitDetails" aria-expanded="false"></button>
       </div>
+      <section id="limitDetails" lang="ru" aria-label="Лимиты по средам" tabindex="0" hidden></section>
       <div id="warnList"></div>
     </div>
     <button id="latest" hidden aria-label="Jump to latest message">↓</button><div id="log" role="region" aria-label="Chat history"><div id="empty">select a peer to chat</div></div>
@@ -2430,12 +2465,23 @@ window.addEventListener('gate-resume',()=>{
 // (claude оранжевый, codex синий — направление Артура; opencode коричневый), ЗАЛИВКА = статус
 // (заполнен — работает, контур — спит, тусклый — остановлен). Не только цвет:
 // форма и tooltip несут то же значение (HIG: не полагаться на цвет одиночно).
-const RUNTIME_COLOR = {
-  claude: 'rgb(255,149,0)', codex: 'rgb(0,136,255)', telegram: 'rgb(90,200,250)',
-  web: 'rgb(191,90,242)', notifier: 'rgb(142,142,147)', voicetalk: 'rgb(48,209,88)',
-  opencode: 'rgb(172,142,104)',
+// Bright dots are not text colours. Use matching inks with contrast even
+// on the tinted selected row; a missing execution source stays neutral.
+const neutralRuntime = {dot:'rgb(142,142,147)',ink:'light-dark(#4b4b52,#c6c6cc)'};
+const runtimePalette = {
+  claude:    {dot:'rgb(255,149,0)',  ink:'light-dark(#8a3c00,#ffac48)'},
+  codex:     {dot:'rgb(0,136,255)',  ink:'light-dark(#004f9e,#60b5ff)'},
+  opencode:  {dot:'rgb(172,142,104)',ink:'light-dark(#5b4631,#d6b58d)'},
+  telegram:  {dot:'rgb(90,200,250)', ink:'light-dark(#00566c,#76d7ff)'},
+  web:       {dot:'rgb(191,90,242)', ink:'light-dark(#6e2e94,#d6a1fa)'},
+  voicetalk: {dot:'rgb(48,209,88)',  ink:'light-dark(#005923,#65e387)'},
+  notifier:  neutralRuntime,
 };
-function runtimeColor(rt) { return RUNTIME_COLOR[rt] || 'rgb(142,142,147)'; }
+function runtimePaint(rt) {
+  return typeof rt==='string'&&Object.hasOwn(runtimePalette,rt)?runtimePalette[rt]:neutralRuntime;
+}
+function runtimeColor(rt) { return runtimePaint(rt).dot; }
+function runtimeInk(rt) { return runtimePaint(rt).ink; }
 // «live» = сессия ПОДНЯТА, а не «в ходе» (Fleet API docs/15: статус и активность
 // не сливаются). «working» — только по runtimes[].activity === 'working'; idle —
 // «awake · idle»; unknown — так и говорим; ОТСУТСТВИЕ activity — «нет заявления»,
@@ -2458,11 +2504,11 @@ function peerWarnings(p) {
   for (const rt of (p && p.runtimes) || []) for (const w of runtimeWarnings(rt)) out.push(rt.runtime + ': ' + w);
   return out;
 }
-function glyphFor(rt) {
+function glyphFor(rt,description) {
   const color = runtimeColor(rt.runtime);
   const cls = 'rdot ' + (rt.status === 'live' ? 'r-live' : rt.status === 'stopped' ? 'r-stopped' : 'r-asleep');
   const warns = runtimeWarnings(rt);
-  const title = esc(rt.runtime) + ' — ' + runtimeStateWord(rt) +
+  const title = description ? esc(description) : esc(rt.runtime) + ' — ' + runtimeStateWord(rt) +
     (typeof rt.model === 'string' && rt.model ? ' · ' + esc(rt.model) : '') +
     (warns.length ? esc('\n⚠ ' + warns.join('\n⚠ ')) : '');
   return '<span class="' + cls + '" style="--rt:' + color + '" title="' + title + '"></span>';
@@ -2641,7 +2687,7 @@ function mountAvatar(container,id) {
 
 function peerRowHtml(p,m) {
   const id=p.personality, s=peerWork(p,peerActivity);
-  const glyphs=(p.runtimes||[]).map(glyphFor).join('');
+  const glyphs=(p.runtimes||[]).map(r=>glyphFor(r)).join('');
   const unread=unreadCount(id);
   const initials=id.split('-').filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase();
   let hue=0;
@@ -2665,7 +2711,7 @@ function peerRowHtml(p,m) {
     '<span class="col"><span class="headline"><span class="name">'+esc(id[0].toUpperCase()+id.slice(1))+'</span>'+warnMark(p)+
     (needsDeliveryCheck(id)?'<span class="badge" aria-label="Check delivery">!</span>':'')+
     '<time>'+(s?.busy?'сейчас':chatStamp(active))+'</time></span>'+
-    '<span class="body"><span class="lines"><span class="status">'+glyphs+
+    '<span class="body"><span class="lines"'+(s?.busy?' style="--work-ink:'+runtimeInk(s.runtime)+'"':'')+'><span class="status">'+glyphs+
     '<span class="runtime">'+esc(runtime||'')+'</span>'+(s?.tool?working:'')+'</span>'+
     '<span class="preview '+(s?.busy?'act':'last')+'">'+preview+'</span></span>'+
     (unread?'<span class="badge">'+unread+'</span>':'')+'</span></span></div>';
@@ -2674,7 +2720,7 @@ function peerRowHtml(p,m) {
 function renderRuntimeRows() {
   if (!$('fleetDetails').open) return;
   $('runtimeRows').innerHTML=fleetPeers().filter(p=>!isSystemPeer(p)&&!isHumanPeer(p)).map(p=>
-    '<div>'+esc(p.personality)+(p.runtimes||[]).map(glyphFor).join('')+
+    '<div>'+esc(p.personality)+(p.runtimes||[]).map(r=>glyphFor(r)).join('')+
     '<small>'+esc([p.last_active_runtime,p.last_active_ms?fmtAgo(p.last_active_ms):''].filter(Boolean).join(' · '))+'</small></div>'
   ).join('');
 }
@@ -4259,6 +4305,9 @@ function renderLog(keepScroll,reuse) {
   const turnsShown = peerTurns(sel).filter(
     t => !(typeof cutoff === 'number' && t.startedAt < cutoff), // сессионный вид
   );
+  // Start, rebind and chat selection all enter here. The header's
+  // :has(.turn.live) removes the indicator on the final in-place patch.
+  $('chatPeer').style.setProperty('--work-ink',runtimeInk(turnsShown.find(t=>t.live)?.runtime));
   // Порядок — единым чистым правилом (ledgerOrder: хронология событий), запиненным тестом.
   const items = workBlocks(ledgerOrder(rows, turnsShown));
   // Message order is stable even when turns arrive late. Keep exact matches
@@ -4369,7 +4418,7 @@ function renderChatHeader(peer) {
     mountAvatar($('peerAvatar'),peer);
   }
   const p = fleetPeer(peer);
-  $('chatPeer').dataset.engine=p?.last_active_runtime||p?.default_runtime||'';
+  if(p?.intelligence!=='artificial')$('chatPeer').dataset.engine=p?.last_active_runtime||p?.default_runtime||'';
   $('peerAvatar').style.setProperty('--h',avatarHue(peer));
   pill.title = p && p.description ? p.description : peer; // описание — в подсказку, не в полосу
   $('chatPeer').title=[peer,p?.description].filter(Boolean).join(' — ');
@@ -4468,10 +4517,47 @@ function restoreComposer(name) {
   autosize();
   if (d?.start != null) input.setSelectionRange(d.start, d.end);
 }
-let limitEpoch=0,limitKey='',expiry,limitAfterTurn;
+// This is a read-only view of the configured endpoints, not a send route.
+// Retain the existing live model display on pre-discovery Fleet versions.
+function agentRows(p){
+  if(p?.intelligence!=='artificial'||!Array.isArray(p.runtimes))return [];
+  return p.runtimes.filter(r=>typeof r?.runtime==='string'&&r.runtime&&
+    (r.agent===true||r.agent===undefined&&['codex','claude','opencode'].includes(r.runtime)));
+}
+function primaryRuntime(p,agents,busy){
+  const live=agents.filter(r=>r.status==='live');
+  const working=live.filter(r=>r.activity==='working');
+  if(live.some(r=>r.runtime===busy&&r.activity!=='idle'))return busy;
+  const candidates=working.length?working:live;
+  return candidates.find(r=>r.runtime===p.last_active_runtime)?.runtime??
+    candidates.find(r=>r.runtime===p.default_runtime)?.runtime??candidates[0]?.runtime;
+}
+
+// Keep the two slots distinct even when only one of them is known.
+function quotaWindows(agent,data,now){
+  const rt=agent.runtime;
+  const rows=agent.status==='live'&&['codex','claude'].includes(rt)&&Array.isArray(data?.[rt])?data[rt]:[];
+  return [300,10080].map(minutes=>{
+    const matches=rows.filter(w=>w?.minutes===minutes);
+    const w=matches[0];
+    if(matches.length===1&&Number.isInteger(w.remaining)&&w.remaining>=0&&w.remaining<=100&&
+       Number.isSafeInteger(w.resetAt)&&w.resetAt*1000>now&&w.resetAt*1000<=now+minutes*60000+1000)return w;
+    return null;
+  });
+}
+let limitEpoch=0,limitView,expiry,limitAfterTurn;
+function showLimits(on){
+  $('limits').setAttribute('aria-expanded',String(on));
+  $('limitDetails').hidden=!on;
+}
 function clearLimits(){
-  ++limitEpoch;limitKey='';clearTimeout(expiry);clearTimeout(limitAfterTurn);
-  $('limits')?.replaceChildren();
+  ++limitEpoch;limitView=null;clearTimeout(expiry);clearTimeout(limitAfterTurn);
+  if(!$('limits'))return;
+  showLimits(false);
+  $('chatPeer').dataset.engine='';
+  $('limitDetails').replaceChildren();
+  $('limits').replaceChildren();
+  $('limits').removeAttribute('aria-label');
 }
 function refreshLimitsAfterTurn(peer){
   clearTimeout(limitAfterTurn);
@@ -4482,8 +4568,7 @@ function refreshLimitsAfterTurn(peer){
 function liveAgents(peer){
   const p=fleetPeer(peer);
   if(p?.intelligence!=='artificial')return [];
-  const live=[...new Set((p.runtimes||[]).filter(r=>r.status==='live'&&
-    (r.agent===true||r.agent!==false&&['codex','claude','opencode'].includes(r.runtime))).map(r=>r.runtime))].sort();
+  const live=[...new Set(agentRows(p).filter(r=>r.status==='live').map(r=>r.runtime))].sort();
   const first=live.includes(p.last_active_runtime)?p.last_active_runtime:p.default_runtime;
   return live.includes(first)?[first,...live.filter(rt=>rt!==first)]:live;
 }
@@ -4515,56 +4600,115 @@ function contextMeter(rt,{used,capacity,title}){
     ' pathLength="100" stroke-dasharray="'+(100*used/capacity)+' 100"/></svg>'+
     '<span>'+compact(used)+'/'+compact(capacity)+'</span></span>';
 }
-function paintLimits(runtimes,data){
-  const fmt=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-  const today=fmt.format(Date.now()).slice(0,5);
-  let next=Infinity;
-  const rows=runtimes.map(rt=>{
-    const values=['claude','codex'].includes(rt)&&Array.isArray(data?.[rt])?data[rt]:[];
-    const {model,effort,context}=limitModel(rt,['codex','claude','opencode'].includes(rt)?data?.models?.[rt]:null);
-    const label=[model,effort].filter(Boolean).join(' · ');
-    const dot=context?'':glyphFor({runtime:rt,status:'live'});
-    const name='<span class="limit-name">'+esc(model||effort)+'</span>'+(model&&effort?'<span> · '+esc(effort)+'</span>':'');
-    const windows=[300,10080].flatMap(minutes=>{
-      const matches=values.filter(w=>w?.minutes===minutes);
-      const w=matches[0];
-      if(matches.length!==1||!Number.isInteger(w.remaining)||w.remaining<0||w.remaining>100||
-         !Number.isSafeInteger(w.resetAt)||w.resetAt*1000<=Date.now()||w.resetAt*1000>Date.now()+minutes*60000+1000)return [];
-      next=Math.min(next,w.resetAt*1000);
-      const date=fmt.format(w.resetAt*1000).replace(',','');
-      return [[minutes===300?'5h':'7d',w.remaining+'%','↻ '+(date.startsWith(today)?date.slice(-5):date)]];
-    });
-    const text=windows.map(parts=>parts.join(' ')).join(' · ')||(context?'Лимиты: нет данных':'нет данных');
-    const slots=windows.map(([period,left,reset])=>'<span class="limit-window">'+period+
-      ' <span>'+esc(left)+'</span> '+esc(reset)+'</span>').join('<span class="limit-sep"> · </span>');
-    const row=document.createElement('span');
-    row.className=context?'limit-row with-context':'limit-row';row.dataset.runtime=rt;
-    row.setAttribute('aria-label',rt+': '+[label,context?.title,text].filter(Boolean).join(', '));
-    row.innerHTML=(label?'':dot)+'<span class="limit-summary">'+
-      (label?'<span class="limit-model" title="'+esc(label)+'">'+dot+name+'</span>':'')+
-      (context?contextMeter(rt,context):'')+'<span class="limit-windows">'+(slots||esc(text))+'</span></span>';
-    return row;
-  });
-  $('limits')?.replaceChildren(...rows);
+const limitClock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+function limitRuntimeName(rt){
+  return rt==='codex'?'Codex':rt==='claude'?'Claude':rt==='opencode'?'OpenCode':rt;
+}
+function limitSummary(rt,data,windows){
+  const {model,effort,context}=limitModel(rt,['codex','claude','opencode'].includes(rt)?data?.models?.[rt]:null);
+  const label=[model,effort].filter(Boolean).join(' · ')||limitRuntimeName(rt);
+  const dot=context?'':glyphFor({runtime:rt,status:'live'},'Текущий');
+  const name='<span class="limit-name">'+esc(model||effort||label)+'</span>'+(model&&effort?'<span> · '+esc(effort)+'</span>':'');
+  const parts=windows.flatMap((w,i)=>w?[[i?'7d':'5h',w.remaining+'%','↻ '+w.reset]]:[]);
+  const text=parts.map(p=>p.join(' ')).join(' · ')||(context?'Лимиты: нет данных':'нет данных');
+  const slots=parts.map(([period,left,reset])=>'<span class="limit-window">'+period+
+    ' <span>'+esc(left)+'</span> '+esc(reset)+'</span>').join('<span class="limit-sep"> · </span>');
+  const row=document.createElement('span');
+  row.className=context?'limit-row with-context':'limit-row';row.dataset.runtime=rt;
+  row.setAttribute('aria-label',rt+': '+[label,context?.title,text].filter(Boolean).join(', '));
+  row.innerHTML='<span class="limit-summary"><span class="limit-model" title="'+esc(label)+'">'+dot+name+'</span>'+
+    (context?contextMeter(rt,context):'')+'<span class="limit-windows">'+(slots||esc(text))+'</span></span>';
+  return row;
+}
+function quotaRow({runtime:rt,status,activity},current,windows){
+  const state=rt===current?'Текущий':status==='live'?(activity==='working'?'В работе':'Доступен'):
+    status==='asleep'?'Спит':status==='booting'?'Запускается':status==='stopped'?'Остановлен':'Неизвестно';
+  const cells=windows.some(Boolean)?windows.map(w=>w?
+    '<td><b>'+w.remaining+'%</b><small>'+esc(w.reset)+'</small></td>':
+    '<td class="no-quota">Нет данных</td>').join(''):'<td class="no-quota" colspan="2">Нет данных</td>';
+  return '<tr data-runtime="'+esc(rt)+'"'+(rt===current?' aria-current="true"':'')+'><th scope="row">'+
+    '<span class="quota-name">'+glyphFor({runtime:rt,status},state)+esc(limitRuntimeName(rt))+'</span><small>'+state+'</small></th>'+cells+'</tr>';
+}
+function paintLimits(){
   clearTimeout(expiry);
-  if(Number.isFinite(next))expiry=setTimeout(()=>paintLimits(runtimes,data),Math.max(1,next-Date.now()));
+  if(!limitView||!$('limits')||gateLocked())return;
+  const {agents,current,data}=limitView;
+  $('chatPeer').dataset.engine=current||'';
+  const now=Date.now(),today=limitClock.format(now).slice(0,5);
+  let next=Infinity,summary;
+  const rows=agents.map(agent=>{
+    const windows=quotaWindows(agent,data,now).map(w=>{
+      if(!w)return null;
+      next=Math.min(next,w.resetAt*1000);
+      const date=limitClock.format(w.resetAt*1000).replace(',','');
+      return {remaining:w.remaining,reset:date.startsWith(today)?date.slice(-5):date};
+    });
+    if(agent.runtime===current)summary=limitSummary(current,data,windows);
+    return quotaRow(agent,current,windows);
+  });
+  const button=$('limits');
+  button.replaceChildren(summary||'Лимиты');
+  button.setAttribute('aria-label','Лимиты по средам'+(summary?'. '+summary.getAttribute('aria-label'):''));
+  $('limitDetails').innerHTML='<table><thead><tr><th scope="col">Лимиты</th><th scope="col">5 часов</th>'+
+    '<th scope="col">7 дней</th></tr></thead><tbody>'+rows.join('')+'</tbody></table>'+
+    (Number.isFinite(next)?'<p>По данным сеансов · Сброс по МСК</p>':'');
+  if(Number.isFinite(next))expiry=setTimeout(paintLimits,Math.max(1,next-Date.now()));
+}
+// Summary events can pick a different running agent without changing the
+// Fleet membership. Reproject the same scoped response, never send a command.
+function syncLimitView(){
+  if(!limitView||limitView.peer!==selectedPeer||gateLocked())return;
+  const p=fleetPeer(selectedPeer);
+  const agents=agentRows(p);
+  if(!agents.length)return clearLimits();
+  const busy=peerWork(p,peerActivity)?.runtime||liveTurn(selectedPeer)?.runtime;
+  const current=primaryRuntime(p,agents,busy);
+  const layout=JSON.stringify([current,...agents.map(r=>[r.runtime,r.status,r.activity])]);
+  if(layout===limitView.layout)return;
+  Object.assign(limitView,{agents,current,layout});
+  paintLimits();
 }
 async function loadLimits(force=true){
-  const peer=selectedPeer;
-  if(!peer||gateLocked()||pausedTab()||!$('fleetLoad')?.hidden)return clearLimits();
+  const peer=selectedPeer,p=fleetPeer(peer);
+  if(!peer||gateLocked()||pausedTab()||!$('fleetLoad')?.hidden||!agentRows(p).length)return clearLimits();
   const runtimes=liveAgents(peer);
-  const oc=runtimes.includes('opencode')&&fleetPeer(peer)?.runtimes.find(r=>r.runtime==='opencode');
+  const oc=runtimes.includes('opencode')&&p.runtimes.find(r=>r.runtime==='opencode');
   const key=JSON.stringify([peer,oc?.model,...runtimes]);
-  if(key!==limitKey){
-    clearLimits();limitKey=key;paintLimits(runtimes,null);
-  }else if(!force)return;
-  if(!runtimes.some(rt=>rt==='codex'||rt==='claude'||rt==='opencode'))return;
+  if(key!==limitView?.key){
+    if(peer!==limitView?.peer)clearLimits();
+    ++limitEpoch;
+    limitView={peer,key};
+    force=true;
+  }
+  syncLimitView();
+  if(!force||!runtimes.some(rt=>rt==='codex'||rt==='claude'||rt==='opencode'))return;
   clearTimeout(limitAfterTurn);
   const epoch=++limitEpoch;
   const {body,status}=await fetchJson('/api/runtime-limits?peer='+encodeURIComponent(peer),{cache:'no-store'});
   if(epoch!==limitEpoch||selectedPeer!==peer||gateLocked()||pausedTab())return;
-  paintLimits(runtimes,status===200&&body?.peer===peer?body:null);
+  limitView.data=status===200&&body?.peer===peer?body:null;
+  paintLimits();
 }
+// A pointer inspection must not move the caret, dismiss the keyboard or
+// create a navigation entry. Tab/Enter and native scrolling remain available.
+for(const id of ['limits','limitDetails'])$(id).addEventListener('mousedown',e=>{
+  if(document.activeElement===$('input'))e.preventDefault();
+});
+$('limits').onclick=()=>{
+  if(!limitView||gateLocked())return;
+  $('warnList').classList.remove('open');
+  showLimits($('limitDetails').hidden);
+};
+for(const event of ['pointerdown','focusin'])document.addEventListener(event,e=>{
+  if($('limitDetails')?.hidden===false&&!e.target.closest('#limits,#limitDetails'))showLimits(false);
+},true);
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&$('limitDetails')?.hidden===false){
+    e.preventDefault();e.stopPropagation();
+    if(document.activeElement===$('limitDetails'))$('limits').focus({preventScroll:true});
+    showLimits(false);
+  }
+},true);
 window.addEventListener('gate-suspend',clearLimits);
 document.addEventListener('visibilitychange',()=>{if(pausedTab())clearLimits()});
 setInterval(()=>{if(selectedPeer&&!document.hidden)loadLimits()},60000);
@@ -5231,7 +5375,7 @@ function renderStepHtml(s, i, tkey, live=false, peer=tkey.split(':')[0]) {
   const flat=!privateStep&&!inline&&!message?.fold;
   const open=privateStep?!!disclosureFor(s):s.open;
   const cls='tcard'+(s.outbound?' outbound':'')+(problem?' unresolved':'')+(v.state==='unknown'?' uncertain':'')+
-    (v.state==='error'||s.isError?' err':v.state==='done'?' done':'')+(open?' open':'')+
+    (v.state==='error'||s.isError?' err':v.state==='done'?' done':v.state==='running'?' running':'')+(open?' open':'')+
     (privateStep?' private':flat?' flat':'');
   // Signed captions use the existing short-lived owner channel. No
   // guessing subjects from arguments or requests for tool details here.
@@ -5466,7 +5610,8 @@ function renderTurnHtml(block) {
     (block.lastWork?'<span class="tinfo">'+info+'</span>':'')+actionChevron+'</div>';
   let body=collapsed?'':(block.startsTurn?renderInboundHtml(t):'')+actionRows(t,block);
   if(!collapsed&&block.lastWork&&!t.live&&t.tokens)body+='<div class="stats">'+esc(t.runtime||'')+' · '+fmtTokens(t.tokens)+'</div>';
-  return '<div class="turn'+(active?' live':'')+(collapsed?' collapsed':'')+'" data-turn="'+esc(t.key)+'" data-block="'+esc(block.ref)+'">'+
+  return '<div class="turn'+(active?' live':'')+(collapsed?' collapsed':'')+'" data-turn="'+esc(t.key)+'" data-block="'+esc(block.ref)+'"'+
+    ' style="--work-ink:'+runtimeInk(t.runtime)+'">'+
     head+(body?'<div class="tlist">'+body+'</div>':'')+'</div>';
 }
 // END ACTION HISTORY
@@ -5609,7 +5754,7 @@ function handleActivity(e) {
     // ТОЛЬКО для событий без id: ход с НОВЫМ id — новый ход, а не замещение чужого.
     const prev = known || (!e.turnId ? liveTurn(peer) : null);
     if (!startLiveTurn(fresh,prev)) return;
-    if (peer === selectedPeer) renderLog(!followTail);
+    if (peer === selectedPeer) {syncLimitView();renderLog(!followTail)}
     return;
   }
   // Событие запечатанного хода = реплей уже показанной истории — молча гасим.
@@ -5703,6 +5848,7 @@ function handleActivity(e) {
       refreshLimitsAfterTurn(peer);
     }
     t.live = false;
+    if(peer===selectedPeer)syncLimitView();
     t.durationMs = e.durationMs;
     if (e.tokens) t.tokens = e.tokens;
     if(Number.isSafeInteger(e.finalSeq)&&e.finalSeq>0&&ordered&&e.finalSeq<e.seq){
@@ -6277,6 +6423,7 @@ function peerActivity(peer){return activitySummary[peer]}
 function refreshActivityLabels(){Object.values(activitySummary).forEach(currentLabel)}
 function resetPanel(){
   activitySummary=Object.create(null);
+  syncLimitView();
   if($('peers'))renderPeers();
 }
 function clearLabels(){
@@ -6341,6 +6488,7 @@ function connectActivitySummary() {
         activitySummary[s.peer]=Object.freeze(s);
         currentLabel(s);
       }
+      syncLimitView();
       renderPeers();
     } catch {}
   });

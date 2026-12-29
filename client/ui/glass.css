@@ -118,7 +118,7 @@ body>header.bar,#settings,#peers .peer {padding-inline:var(--rail)}
 .peer .headline .name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .peer .headline time {flex:none}
 .peer .status {min-height:18px;overflow-wrap:anywhere}
-.peer .status .working {flex:none;color:var(--tint)}
+.peer .status .working {flex:none;color:var(--work-ink)}
 .peer .status .runtime {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #settings h2 {margin-bottom:16px}
 #settings section>button:not(#settingsClose):not([hidden]),#fleetDetails {

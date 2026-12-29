@@ -3,7 +3,7 @@ import { esc } from '../dialog/markdown.mjs';
 import { peerActivity } from './activity.js';
 import { peerCompare, peerWork } from './order.mjs';
 import { peerPreview } from './previews.js';
-import { glyphFor, peerWarnings, runtimeColor } from './runtime.mjs';
+import { glyphFor, peerWarnings, runtimeColor, runtimeInk } from './runtime.mjs';
 import { fleetPeers, isHumanPeer, isSystemPeer } from './snapshot.js';
 import { scheduleWarm } from '../history/warm.js';
 import { selectPeer, selectedPeer } from '../navigation/select.js';
@@ -111,7 +111,7 @@ function mountAvatar(container,id) {
 
 function peerRowHtml(p,m) {
   const id=p.personality, s=peerWork(p,peerActivity);
-  const glyphs=(p.runtimes||[]).map(glyphFor).join('');
+  const glyphs=(p.runtimes||[]).map(r=>glyphFor(r)).join('');
   const unread=unreadCount(id);
   const initials=id.split('-').filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase();
   let hue=0;
@@ -135,7 +135,7 @@ function peerRowHtml(p,m) {
     '<span class="col"><span class="headline"><span class="name">'+esc(id[0].toUpperCase()+id.slice(1))+'</span>'+warnMark(p)+
     (needsDeliveryCheck(id)?'<span class="badge" aria-label="Check delivery">!</span>':'')+
     '<time>'+(s?.busy?'сейчас':chatStamp(active))+'</time></span>'+
-    '<span class="body"><span class="lines"><span class="status">'+glyphs+
+    '<span class="body"><span class="lines"'+(s?.busy?' style="--work-ink:'+runtimeInk(s.runtime)+'"':'')+'><span class="status">'+glyphs+
     '<span class="runtime">'+esc(runtime||'')+'</span>'+(s?.tool?working:'')+'</span>'+
     '<span class="preview '+(s?.busy?'act':'last')+'">'+preview+'</span></span>'+
     (unread?'<span class="badge">'+unread+'</span>':'')+'</span></span></div>';
@@ -144,7 +144,7 @@ function peerRowHtml(p,m) {
 function renderRuntimeRows() {
   if (!$('fleetDetails').open) return;
   $('runtimeRows').innerHTML=fleetPeers().filter(p=>!isSystemPeer(p)&&!isHumanPeer(p)).map(p=>
-    '<div>'+esc(p.personality)+(p.runtimes||[]).map(glyphFor).join('')+
+    '<div>'+esc(p.personality)+(p.runtimes||[]).map(r=>glyphFor(r)).join('')+
     '<small>'+esc([p.last_active_runtime,p.last_active_ms?fmtAgo(p.last_active_ms):''].filter(Boolean).join(' · '))+'</small></div>'
   ).join('');
 }

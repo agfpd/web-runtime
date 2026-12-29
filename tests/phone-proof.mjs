@@ -83,10 +83,14 @@ try{
   })) throw Error('Low landscape viewport lost log, focus or composer')
   if(process.argv[6]!=='baseline' && !await page.evaluate(()=>{
     const limits=document.querySelector('#limits')
-    const clocks=[300,10080].map(minutes=>({minutes,remaining:99,resetAt:Math.floor(Date.now()/1000)+minutes*60}))
-    paintLimits(['codex','claude','opencode'],{codex:clocks,claude:clocks})
-    limits.scrollTop=limits.scrollHeight
-    return limits.children.length===3 && limits.scrollTop+limits.clientHeight>=limits.scrollHeight-1 &&
+    const agent=fleetPeer(selectedPeer)
+    agent.runtimes.push({runtime:'claude',status:'asleep',agent:true},{runtime:'opencode',status:'stopped',agent:true})
+    loadLimits(false)
+    limits.click()
+    const list=document.querySelector('#limitDetails')
+    list.scrollTop=list.scrollHeight
+    return list.querySelectorAll('tbody tr').length===3 && list.scrollTop+list.clientHeight>=list.scrollHeight-1 &&
+      list.getBoundingClientRect().bottom<=visualViewport.height+visualViewport.offsetTop &&
       limits.scrollWidth<=limits.clientWidth && getComputedStyle(limits).pointerEvents==='auto' &&
       document.querySelector('#log').clientHeight>=44
   })) throw Error('Landscape limits unavailable or obscuring history')

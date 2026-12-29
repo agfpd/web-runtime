@@ -2,6 +2,7 @@ import { refreshing } from '../connection/refresh.js';
 import { recoverChat, recoveryFailed } from '../connection/streams.js';
 import { esc } from '../dialog/markdown.mjs';
 import { fmtTs, renderMessage } from '../dialog/messages.js';
+import { runtimeInk } from '../fleet/runtime.mjs';
 import { messagesFor } from './journal.js';
 import { ledgerOrder } from './order.mjs';
 import { hasHistory, hasOlderHistory, historyCutoff, historyFailed, isHistoryLoading, loadOlder, olderError, scheduleOutputRefresh, sessionStartsFor, showingOlder } from './pages.js';
@@ -86,6 +87,9 @@ function renderLog(keepScroll,reuse) {
   const turnsShown = peerTurns(sel).filter(
     t => !(typeof cutoff === 'number' && t.startedAt < cutoff), // сессионный вид
   );
+  // Start, rebind and chat selection all enter here. The header's
+  // :has(.turn.live) removes the indicator on the final in-place patch.
+  $('chatPeer').style.setProperty('--work-ink',runtimeInk(turnsShown.find(t=>t.live)?.runtime));
   // Порядок — единым чистым правилом (ledgerOrder: хронология событий), запиненным тестом.
   const items = workBlocks(ledgerOrder(rows, turnsShown));
   // Message order is stable even when turns arrive late. Keep exact matches

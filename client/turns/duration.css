@@ -32,6 +32,6 @@
 .arg-name,.arg-value {display:block;overflow-wrap:anywhere;word-break:normal}
 .arg-name {color:var(--secondary-label);font-size:11px;margin-top:5px}
 .arg-value {min-height:1em;white-space:break-spaces}
-.shell-line {display:block;color:var(--tint);font-weight:600;margin-bottom:6px}
+.shell-line {display:block;color:var(--work-ink);font-weight:600;margin-bottom:6px}
 .shell-line .arg-value {display:inline}
 #log pre.io:has(.argv) {max-height:clamp(180px,calc(var(--visible) * .46),420px)}

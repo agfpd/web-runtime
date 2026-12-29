@@ -5,11 +5,21 @@
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { glyphFor, peerWarnings } from '../client/fleet/runtime.mjs'
+import { glyphFor, peerWarnings, runtimeColor, runtimeInk } from '../client/fleet/runtime.mjs'
 
 // Legend, system indicators and the warning mark are wired by the assembled page.
 const html = readFileSync(new URL('../src/client.html', import.meta.url), 'utf8')
 const title = (rt: Parameters<typeof glyphFor>[0]) => /title="([^"]*)"/.exec(glyphFor(rt))![1]
+
+test('work palette: no inferred runtime and no lookup through the prototype', () => {
+  const known = ['codex', 'claude', 'opencode'].map(runtimeInk)
+  expect(new Set(known).size).toBe(known.length)
+  expect(known).not.toContain(runtimeInk())
+  for (const rt of ['unknown', '', 'constructor', '__proto__', 'toString']) {
+    expect(runtimeInk(rt)).toBe(runtimeInk())
+    expect(runtimeColor(rt)).toBe(runtimeColor('notifier'))
+  }
+})
 
 describe('runtime dot label — liveness ≠ activity', () => {
   test('live + working → "working"', () => {

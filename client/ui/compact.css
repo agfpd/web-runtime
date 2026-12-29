@@ -15,7 +15,8 @@
       grid-area:1/4;max-height:var(--tap);overflow-y:auto;pointer-events:auto;overscroll-behavior:contain
     }
     html.short #peerAvatar {grid-area:1/5}
-    html.short #chips {padding-block:0}
+    html.short #chips {padding-block:0;--tile:var(--tap)}
+    html.short #chips .file-chip {min-height:var(--tap)}
     html.short #composerWrap {padding-top:0}
     html.short #latest {bottom:var(--comp-h)}
   }

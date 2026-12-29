@@ -2,6 +2,7 @@ import { continuousTab, gateLocked } from '../connection/gate.js';
 import { allowed, meta } from '../connection/profile.js';
 import { watchSource } from '../connection/retries.js';
 import { renderPeers } from './directory.js';
+import { syncLimitView } from './limits.js';
 import { PULSE_LIMIT, applyMode, detailLease, detailMode, detailRequest, modeVisible, readMode } from '../turns/details.js';
 import { $ } from '../ui/dom.js';
 export { clearLabels, connectActivitySummary, hasPeerActivity, isSummarySource, peerActivity, refreshActivityLabels, resetPanel, stopActivitySummary };
@@ -14,6 +15,7 @@ function peerActivity(peer){return activitySummary[peer]}
 function refreshActivityLabels(){Object.values(activitySummary).forEach(currentLabel)}
 function resetPanel(){
   activitySummary=Object.create(null);
+  syncLimitView();
   if($('peers'))renderPeers();
 }
 function clearLabels(){
@@ -78,6 +80,7 @@ function connectActivitySummary() {
         activitySummary[s.peer]=Object.freeze(s);
         currentLabel(s);
       }
+      syncLimitView();
       renderPeers();
     } catch {}
   });

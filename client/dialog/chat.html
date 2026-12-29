@@ -22,8 +22,10 @@
         <button id="back" title="Back to chats and settings" aria-label="Back to chats and settings"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4L7 12L15 20" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="unreadTotal"></span></button>
         <span id="peerAvatar"></span>
         <button type="button" id="chatPeer" aria-haspopup="dialog" aria-controls="peerPush" data-link="Agent">—</button>
-        <span id="peerWarn" title=""></span><span id="limits"></span>
+        <span id="peerWarn" title=""></span>
+        <button type="button" id="limits" aria-controls="limitDetails" aria-expanded="false"></button>
       </div>
+      <section id="limitDetails" lang="ru" aria-label="Лимиты по средам" tabindex="0" hidden></section>
       <div id="warnList"></div>
     </div>
     <button id="latest" hidden aria-label="Jump to latest message">↓</button><div id="log" role="region" aria-label="Chat history"><div id="empty">select a peer to chat</div></div>

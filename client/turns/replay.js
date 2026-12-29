@@ -1,5 +1,5 @@
 import { gateLocked } from '../connection/gate.js';
-import { refreshLimitsAfterTurn } from '../fleet/limits.js';
+import { refreshLimitsAfterTurn, syncLimitView } from '../fleet/limits.js';
 import { turnAnchorFrom } from '../history/events.mjs';
 import { maxMsgIdFor } from '../history/journal.js';
 import { followTail } from '../history/position.js';
@@ -54,7 +54,7 @@ function handleActivity(e) {
     // ТОЛЬКО для событий без id: ход с НОВЫМ id — новый ход, а не замещение чужого.
     const prev = known || (!e.turnId ? liveTurn(peer) : null);
     if (!startLiveTurn(fresh,prev)) return;
-    if (peer === selectedPeer) renderLog(!followTail);
+    if (peer === selectedPeer) {syncLimitView();renderLog(!followTail)}
     return;
   }
   // Событие запечатанного хода = реплей уже показанной истории — молча гасим.
@@ -148,6 +148,7 @@ function handleActivity(e) {
       refreshLimitsAfterTurn(peer);
     }
     t.live = false;
+    if(peer===selectedPeer)syncLimitView();
     t.durationMs = e.durationMs;
     if (e.tokens) t.tokens = e.tokens;
     if(Number.isSafeInteger(e.finalSeq)&&e.finalSeq>0&&ordered&&e.finalSeq<e.seq){
