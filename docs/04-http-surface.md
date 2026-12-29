@@ -275,11 +275,17 @@ loopback-only; this does not exercise browser rendering or Cloudflare Access.
 ## Voice (веха 3)
 
 Provider discovery: `<IAPEER_ROOT>/voice-provider.json` (voice-connect registration
-slot); `WEB_RUNTIME_VOICE_ENDPOINT` overrides. No provider → 503 + the client hides
-mic/speaker affordances. Recording arrives in the browser's native container
-(webm/opus in Chrome, mp4 in Safari — MediaRecorder emits no ogg anywhere); whisper
-accepts both; the transcript is sent to the peer as `🎤 [voice] <text>` (telegram
-parity). STT failure degrades to attaching the recording as a file. TTS returns
+slot); `WEB_RUNTIME_VOICE_ENDPOINT` overrides. No provider → 503; the direct
+console also hides the mic and speaker if provider discovery fails.
+In the paired app, request MP4/AAC or WebM/Opus explicitly before falling
+back to container-only support. Record for up to 2 minutes or 8 MiB. Tap
+the microphone to begin, then the check mark to transcribe and send.
+The provider must return HTTP 200 with a JSON transcript (`{"text":"…"}`)
+or plain text. The peer receives one ordinary `🎤 [voice] <text>` reply,
+including the selected quote if present, never the recording or a typed
+draft. Leaving the chat or hiding the app during capture or transcription
+cancels the operation. Failure does not submit a message, attach audio
+or retry. After submission, normal message receipt rules apply. TTS returns
 `.ogg`/Opus (sync facade, text ≤ `WEB_RUNTIME_TTS_LIMIT`, default 2000).
 
 ## History

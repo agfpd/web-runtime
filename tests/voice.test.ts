@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { MessageHub, startConsoleServer } from '../src/server.ts'
-import { resolveVoiceProvider } from '../src/voice.ts'
+import { resolveVoiceProvider, voiceStt } from '../src/voice.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'web-runtime-voice-'))
 const root = join(tmp, '.iapeer')
@@ -27,6 +27,74 @@ describe('resolveVoiceProvider', () => {
     expect(p.version).toBe('0.3.1')
     const o = resolveVoiceProvider({ ...env, WEB_RUNTIME_VOICE_ENDPOINT: 'http://127.0.0.1:9999/x' } as NodeJS.ProcessEnv)!
     expect(o.endpoint).toBe('http://127.0.0.1:9999')
+  })
+})
+
+describe('STT provider boundary', () => {
+  // Use the real multipart bridge, never a registered service. A transcript
+  // may become an owner message; a provider diagnostic must never become one.
+  async function recognize(response: Response, container = 'webm') {
+    const received: unknown[] = []
+    const facade = Bun.serve({
+      hostname: '127.0.0.1', port: 0,
+      async fetch(req) {
+        // Bun's multipart reader infers video/* from the filename; inspect the wire type.
+        const type = (await req.clone().text()).match(/^Content-Type: (.*)$/im)?.[1]
+        const form = await req.formData()
+        const file = form.get('file') as File
+        received.push([req.method, new URL(req.url).pathname, file.name, type,
+          await file.text(), form.get('language'), form.get('prompt')])
+        return response
+      },
+    })
+    try {
+      const file = new File(['synthetic'], 'voice.' + container, { type: 'audio/' + container })
+      const result = await voiceStt(file, { lang: 'ru', prompt: 'hint' }, {
+        ...env, WEB_RUNTIME_VOICE_ENDPOINT: 'http://127.0.0.1:' + facade.port,
+      })
+      expect(received).toEqual([['POST', '/v1/audio/transcriptions', file.name, file.type, 'synthetic', 'ru', 'hint']])
+      return result
+    } finally { facade.stop(true) }
+  }
+
+  test('accepts the JSON and plain text contracts, not just JSON-looking words', async () => {
+    const text = 'Обычный текст [привет]\n«Да», 42'
+    expect(await recognize(Response.json({ text: ' ' + text + '\n' }), 'mp4')).toEqual({ ok: true, text })
+    for (const value of ['42', '"Привет"', '[шум] голос']) {
+      const body = new Response(' ' + value + '\n', { headers: { 'content-type': 'text/plain; charset=utf-8' } })
+      expect(await recognize(body)).toEqual({ ok: true, text: value })
+    }
+  })
+
+  test('rejects malformed and non-transcript JSON, including errors with a text field', async () => {
+    for (const body of [
+      '{"text":', '{}', 'null', '"phrase"', '[{"text":"phrase"}]', '{"text":123}', '{"text":" "}',
+      '{"error":{"message":"diagnostic"}}', '{"error":"diagnostic","text":"phrase"}', '{"ok":false,"text":"phrase"}',
+    ]) {
+      const result = await recognize(new Response(body, { headers: { 'content-type': 'application/json; charset=utf-8' } }))
+      expect(result).toMatchObject({ ok: false, status: 502 })
+    }
+  })
+
+  test('rejects HTML, JSON envelopes passed through as text and non-final responses', async () => {
+    for (const response of [
+      new Response('Login', { headers: { 'content-type': 'text/html' } }),
+      new Response(' <!DOCTYPE html><title>Login</title>'),
+      Response.json({ text: '<html>Login</html>' }),
+      new Response('{"error":{"message":"diagnostic"}}'),
+      Response.json({ text: '{"error":"diagnostic","text":"phrase"}' }),
+      new Response('{"text":'),
+      Response.json({ text: 'not finished' }, { status: 202 }),
+      new Response('not speech', { headers: { 'content-type': 'application/octet-stream' } }),
+    ]) {
+      expect(await recognize(response)).toMatchObject({ ok: false, status: 502 })
+    }
+  })
+
+  test('never propagates provider error bodies to the HTTP response or logs', async () => {
+    const result = await recognize(Response.json({ error: { message: 'private diagnostic' } }, { status: 500 }))
+    expect(result).toMatchObject({ ok: false, status: 502 })
+    expect(JSON.stringify(result)).not.toContain('private diagnostic')
   })
 })
 

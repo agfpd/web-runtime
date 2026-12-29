@@ -17,8 +17,6 @@
     --live: rgb(52,199,89);
     --asleep: rgb(142,142,147);
     --stopped: rgb(255,0,59);
-    --in-bubble: #e9e9eb;
-    --in-bubble-text: #000;
     /* Darkened from raw systemBlue for ≥4.5:1 with the white bubble text (п.12). */
     --out-bubble: rgb(0,95,204);
     --out-bubble-text: #fff;
@@ -42,8 +40,6 @@
     --live: rgb(48,209,88);
     --asleep: rgb(142,142,147);
     --stopped: rgb(255,69,58);
-    --in-bubble: #26262a;
-    --in-bubble-text: #fff;
     --out-bubble: rgb(10,110,235);
     --out-bubble-text: #fff;
     --bar-bg: rgba(28,28,30,.55);
@@ -64,8 +60,6 @@
       --live: rgb(48,209,88);
       --asleep: rgb(142,142,147);
       --stopped: rgb(255,69,58);
-      --in-bubble: #26262a;
-      --in-bubble-text: #fff;
       --out-bubble: rgb(10,110,235);
       --out-bubble-text: #fff;
       --bar-bg: rgba(28,28,30,.55);

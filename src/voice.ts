@@ -90,6 +90,23 @@ export async function voiceTts(
 
 export type SttResult = { ok: true; text: string; engine?: string } | { ok: false; status: number; error: string }
 
+// The browser may submit a transcript as the owner's words. JSON parse
+// failure must never select the plain-text contract or expose diagnostics.
+function transcript(media: string | undefined, raw: string): string | undefined {
+  let text = raw.trim()
+  if (media === 'application/json') {
+    let body: unknown
+    try { body = JSON.parse(raw) } catch { return }
+    if (!body || typeof body !== 'object' || !('text' in body) ||
+        typeof body.text !== 'string' || Object.keys(body).length !== 1) return
+    text = body.text.trim()
+  } else if (media !== 'text/plain') return
+  // A text-mode recognizer behind the facade can pass through an error page
+  // or an object envelope even inside {text}. Leave ordinary speech alone.
+  if (/^<(?:!doctype\s+html|html|head|body)\b/i.test(text) || /^(?:\{\s*["}]|\[\s*\{)/.test(text)) return
+  return text
+}
+
 export async function voiceStt(
   file: File,
   opts: { lang?: string; prompt?: string } = {},
@@ -105,20 +122,19 @@ export async function voiceStt(
     const res = await fetch(`${provider.endpoint}${provider.sttPath}`, {
       method: 'POST',
       body: form,
+      redirect: 'error',
       signal: AbortSignal.timeout(VOICE_TIMEOUT_MS),
     })
-    const raw = await res.text()
-    if (!res.ok) return { ok: false, status: 502, error: `stt failed: ${res.status} ${raw.slice(0, 300)}`.trim() }
-    let text = raw.trim()
-    try {
-      const parsed = JSON.parse(raw) as { text?: unknown }
-      if (typeof parsed.text === 'string') text = parsed.text.trim()
-    } catch {
-      // plain-text response_format — use as-is
+    if (res.status !== 200) {
+      await res.body?.cancel()
+      return { ok: false, status: 502, error: 'stt failed: HTTP ' + res.status }
     }
+    const media = res.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+    const text = transcript(media, await res.text())
+    if (text === undefined) return { ok: false, status: 502, error: 'invalid stt response' }
     if (!text) return { ok: false, status: 502, error: 'stt returned empty text' }
     return { ok: true, text }
-  } catch (err) {
-    return { ok: false, status: 502, error: `voice provider unreachable: ${err instanceof Error ? err.message : String(err)}` }
+  } catch {
+    return { ok: false, status: 502, error: 'stt request failed' }
   }
 }

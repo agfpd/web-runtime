@@ -104,7 +104,7 @@ function dispatchDraft({peer,original,quote,epoch,files,route},confirmed=false){
   showSendError('');
   $('input').value='';replaceDraftFiles([]);replaceQuote('');
   renderChips();autosize();updateSendState();showOwnAttempt(pending);rememberComposer();
-  return submitAttempt(pending,{method:'POST',headers,body},originalFiles).finally(()=>releaseSubmitted(photos));
+  return submitAttempt(pending,{method:'POST',headers,body},{originalFiles}).finally(()=>releaseSubmitted(photos));
 }
 let confirmation=null;
 function hasConfirmation(){return !!confirmation}
@@ -132,5 +132,6 @@ function updateSendState(){
   $('sendBtn').classList.toggle('ready',ready);
   $('attachBtn').disabled=localOnly()||!selectedPeer||isRecording();
   $('cmdBtn').disabled=$('attachBtn').disabled||draftFiles.length>0||!!draftQuote;
-  $('micBtn').disabled=$('cmdBtn').disabled;
+  $('micBtn').disabled=$('attachBtn').disabled||draftFiles.length>0;
+  $('clearQuote').disabled=isRecording();
 }

@@ -146,9 +146,7 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   #peerWarn.on {grid-area:2/1/3/-1;text-align:center;min-height:24px}
   #log {gap:7px;padding-inline:10px}
   #log .msg {font-size:16px;line-height:1.32;padding:7px 11px 5px;border-radius:17px}
-  #log .msg.in {background:color-mix(in srgb,var(--label) 11%,var(--bg));border-bottom-left-radius:6px}
   #log .msg.out {border-bottom-right-radius:6px}
-  #log .msg.in:not(.prose)+.in:not(.prose) {margin-top:-5px;border-top-left-radius:6px}
   #log .msg.out:not(.receipt-issue)+.out:not(.receipt-issue) {margin-top:-5px;border-top-right-radius:6px}
   #log .msg .mmeta {text-align:right;font-size:11.5px;margin-top:1px;line-height:15px;opacity:.88}
   #log .receipt-issue {display:flex;flex-wrap:wrap;gap:4px}
@@ -187,13 +185,10 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
     contain:layout;position:relative;font:400 16px/21.4px system-ui,sans-serif;
     padding:4px 10px 7px;max-width:calc(100% - 34px);overflow-wrap:anywhere;word-break:normal
   }
-  #log .msg.in {border-bottom-left-radius:8px;background:color-mix(in srgb,var(--label) 10%,var(--bg))}
-  #log .msg.in:not(.prose)+.in:not(.prose) {border-top-left-radius:8px}
-  #log .msg:not(.grouped,.prose):is(.in,.out)::before {
-    content:"";position:absolute;bottom:0;left:-5px;background:inherit;width:16px;height:15px;
+  #log .msg.out:not(.grouped)::before {
+    content:"";position:absolute;bottom:0;right:-5px;transform:scaleX(-1);background:inherit;width:16px;height:15px;
     clip-path:path("M5 0 C5 8 5 11 0 15 Q8 15 16 10 L8 0 Z")
   }
-  #log .msg.out:not(.grouped)::before{left:auto;right:-5px;transform:scaleX(-1)}
   #log .msg .mmeta {font-size:10.5px;line-height:13px;opacity:1;font-variant-numeric:tabular-nums}
   #log .msg.out .mmeta {color:#ffffffcf}
   #log .msg.in .mmeta {color:color-mix(in srgb,var(--label) 62%,var(--bg))}

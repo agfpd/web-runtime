@@ -1,5 +1,5 @@
 import { album, photos } from '../attachments/album.js';
-import { boundFiles, documentAttachment, grantedFiles, pendingMedia, unavailableFile } from '../attachments/cards.js';
+import { boundFiles, grantedFiles, pendingMedia, unavailableFile } from '../attachments/cards.js';
 import { photoSizeOf } from '../attachments/staging.js';
 import { replyParts } from '../composer/quote.mjs';
 import { feature, full } from '../connection/profile.js';
@@ -38,9 +38,11 @@ function renderMessage(m, fresh, attempt, recipient) {
   const media=attempt?.files||m.files?.length||m.photos?.length||m.attachments?.length||unavailable.length;
   const compact=!media&&!m.topic;
   const files=grantedFiles(m);
-  const prose=m.dir==='in'&&(!media||unavailable.length||files.some(documentAttachment));
-  const source=m.dir==='in'&&m.runtime&&m.runtime!=='web';
-  const speak=feature('tts') && m.dir==='in' && !!m.text?.trim();
+  // The speaker owns the reading lane. Resolving a preview, falling back
+  // to a file or adding a document must never change its caption width.
+  const prose=m.dir==='in';
+  const source=prose&&m.runtime&&m.runtime!=='web';
+  const speak=feature('tts') && prose && !!m.text?.trim();
   const d=new Date(m.ts);
   const time=Number.isFinite(d.getTime())?String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
   const checks=confirmed?'<svg class="confirmed" role="img" aria-label="Confirmed by server, not a read receipt" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><title>Confirmed by server, not a read receipt</title><path d="M1 5l3 3 6-7M7 7l1 1 6-7"/></svg>':attempt?'<svg class="sending-check" role="img" aria-label="Sending, not confirmed" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5l3 3 6-7"/></svg>':'';

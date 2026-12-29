@@ -12,7 +12,7 @@ import { receiptScope } from '../receipts/vault.js';
 import { applyMode } from '../turns/details.js';
 import { $ } from '../ui/dom.js';
 import { scheduleViewport } from '../ui/viewport.js';
-import { cancelRecording } from '../voice/record.js';
+import { interruptRecording } from '../voice/record.js';
 import { stopSpeech } from '../voice/speech.js';
 
 function suspend(){
@@ -22,7 +22,7 @@ function suspend(){
   suspendNotices();
   applyMode(null);
   closePending();
-  cancelRecording();
+  interruptRecording();
   clearConfirmation();
   if($('confirmControl')?.open)$('confirmControl').close();
   closeDraftPhoto();
@@ -43,7 +43,7 @@ document.addEventListener('visibilitychange',()=>{
   if(!document.hidden)return;
   if(!continuousTab())return suspend();
   // Never keep the microphone recording after the user leaves the tab.
-  cancelRecording();
+  interruptRecording();
   stopSpeech();
 });
 $('lab-logout').addEventListener('click',suspend,true);

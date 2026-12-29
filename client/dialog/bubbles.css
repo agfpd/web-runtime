@@ -2,7 +2,6 @@
     .msg.fresh { animation: appear .18s ease-out; }
     @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
   }
-  .msg.in  { align-self: flex-start; background: var(--in-bubble); color: var(--in-bubble-text); border-bottom-left-radius: 5px; }
   .msg.out { align-self: flex-end; background: var(--out-bubble); color: var(--out-bubble-text); border-bottom-right-radius: 5px; }
   body.local-view :is(button,a,[role=button],summary,.peer,.thead,.thdr,video,audio) {pointer-events:none}
   body.local-view.local-chat-only #sidebar {display:none}

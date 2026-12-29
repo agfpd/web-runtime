@@ -89,7 +89,7 @@ async function stageUpload(p,opts,original,controller,valid){
     }
   }
 }
-async function submitAttempt(p,opts,originalFiles=false) {
+async function submitAttempt(p,opts,{originalFiles=false,requireVisit=false}={}) {
   const scope=receiptScope,valid=receiptGuard(p,scope);
   if(hasVault()){
     try{await sealAttempt(p)}
@@ -100,6 +100,12 @@ async function submitAttempt(p,opts,originalFiles=false) {
       return;
     }
     if(!$('input') || !hasAttempt(p))return;
+    // A spoken reply must still be in the same visible chat after the
+    // asynchronous vault write. There is no deferred voice send.
+    if(requireVisit&&!valid()){
+      setVerdict(p,{peer:p.peer,chatId:p.chatId,status:'rejected',error:'Не отправлено: голосовое сообщение прервано'});
+      return;
+    }
     if(gateLocked()){p.status='rejected';repaintAttempt(p);return}
   }
   opts.headers['X-Chat-ID']=p.chatId;

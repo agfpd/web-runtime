@@ -61,7 +61,6 @@
   #log .msg {max-width:min(100% - 30px,clamp(394px,66%,59ch));font-size:16px}
   #log .msg.with-album {--album-width:min(85%,410px)}
   #log .msg.grouped:not(.prose) {margin-bottom:-4px}
-  #log .msg.in {background:color-mix(in srgb,var(--label) 13%,var(--bg))}
   #log .msg:has(.md pre,.md table) {max-width:100%}
   #log .turn {max-width:100%}
   #log .with-album::before {display:none}

@@ -39,8 +39,6 @@
     --live: rgb(52,199,89);
     --asleep: rgb(142,142,147);
     --stopped: rgb(255,0,59);
-    --in-bubble: #e9e9eb;
-    --in-bubble-text: #000;
     /* Darkened from raw systemBlue for ≥4.5:1 with the white bubble text (п.12). */
     --out-bubble: rgb(0,95,204);
     --out-bubble-text: #fff;
@@ -64,8 +62,6 @@
     --live: rgb(48,209,88);
     --asleep: rgb(142,142,147);
     --stopped: rgb(255,69,58);
-    --in-bubble: #26262a;
-    --in-bubble-text: #fff;
     --out-bubble: rgb(10,110,235);
     --out-bubble-text: #fff;
     --bar-bg: rgba(28,28,30,.55);
@@ -86,8 +82,6 @@
       --live: rgb(48,209,88);
       --asleep: rgb(142,142,147);
       --stopped: rgb(255,69,58);
-      --in-bubble: #26262a;
-      --in-bubble-text: #fff;
       --out-bubble: rgb(10,110,235);
       --out-bubble-text: #fff;
       --bar-bg: rgba(28,28,30,.55);
@@ -319,7 +313,6 @@
     .msg.fresh { animation: appear .18s ease-out; }
     @keyframes appear { from { opacity: 0; } to { opacity: 1; } }
   }
-  .msg.in  { align-self: flex-start; background: var(--in-bubble); color: var(--in-bubble-text); border-bottom-left-radius: 5px; }
   .msg.out { align-self: flex-end; background: var(--out-bubble); color: var(--out-bubble-text); border-bottom-right-radius: 5px; }
   body.local-view :is(button,a,[role=button],summary,.peer,.thead,.thdr,video,audio) {pointer-events:none}
   body.local-view.local-chat-only #sidebar {display:none}
@@ -422,10 +415,11 @@
   #recTime { font-variant-numeric: tabular-nums; color: var(--label); }
   .rec-hint { flex: 1; }
   #recSend, #recCancel {
-    background: var(--chip-bg); border: none; border-radius: 12px; min-width: 44px; min-height: 36px;
+    background: var(--chip-bg); border: none; border-radius: 12px; min-width: var(--tap); min-height: var(--tap);
     cursor: pointer; font-size: 15px; color: var(--label);
   }
   #recSend { background: var(--accent); color: #fff; }
+  #recSend:disabled, #clearQuote:disabled { opacity: .45; cursor: default; }
   .spk {
     background: none; border: none; cursor: pointer; padding: 2px 6px;
     margin: -2px 0; opacity: .7; color: inherit; min-width: 26px; min-height: 22px;
@@ -753,9 +747,7 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   #peerWarn.on {grid-area:2/1/3/-1;text-align:center;min-height:24px}
   #log {gap:7px;padding-inline:10px}
   #log .msg {font-size:16px;line-height:1.32;padding:7px 11px 5px;border-radius:17px}
-  #log .msg.in {background:color-mix(in srgb,var(--label) 11%,var(--bg));border-bottom-left-radius:6px}
   #log .msg.out {border-bottom-right-radius:6px}
-  #log .msg.in:not(.prose)+.in:not(.prose) {margin-top:-5px;border-top-left-radius:6px}
   #log .msg.out:not(.receipt-issue)+.out:not(.receipt-issue) {margin-top:-5px;border-top-right-radius:6px}
   #log .msg .mmeta {text-align:right;font-size:11.5px;margin-top:1px;line-height:15px;opacity:.88}
   #log .receipt-issue {display:flex;flex-wrap:wrap;gap:4px}
@@ -794,13 +786,10 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
     contain:layout;position:relative;font:400 16px/21.4px system-ui,sans-serif;
     padding:4px 10px 7px;max-width:calc(100% - 34px);overflow-wrap:anywhere;word-break:normal
   }
-  #log .msg.in {border-bottom-left-radius:8px;background:color-mix(in srgb,var(--label) 10%,var(--bg))}
-  #log .msg.in:not(.prose)+.in:not(.prose) {border-top-left-radius:8px}
-  #log .msg:not(.grouped,.prose):is(.in,.out)::before {
-    content:"";position:absolute;bottom:0;left:-5px;background:inherit;width:16px;height:15px;
+  #log .msg.out:not(.grouped)::before {
+    content:"";position:absolute;bottom:0;right:-5px;transform:scaleX(-1);background:inherit;width:16px;height:15px;
     clip-path:path("M5 0 C5 8 5 11 0 15 Q8 15 16 10 L8 0 Z")
   }
-  #log .msg.out:not(.grouped)::before{left:auto;right:-5px;transform:scaleX(-1)}
   #log .msg .mmeta {font-size:10.5px;line-height:13px;opacity:1;font-variant-numeric:tabular-nums}
   #log .msg.out .mmeta {color:#ffffffcf}
   #log .msg.in .mmeta {color:color-mix(in srgb,var(--label) 62%,var(--bg))}
@@ -884,9 +873,6 @@ body:not(.detailed) .tcard.private .thdr:not(.iap-toggle) {cursor:default}
   .bound-file[aria-busy]>svg {border:2px solid;border-right-color:transparent;border-radius:50%;animation:video-wait 1s linear infinite}
   .bound-file[aria-busy]>svg>* {display:none}
 }
-#log .msg.in.prose.with-album {width:auto;max-width:100%}
-#log .msg.in.prose.with-album>.album {max-width:var(--album-width)}
-#log .msg.in.prose.with-album>:is(.mtext:not(:empty),.mmeta) {padding:0}
 .out.with-album>:is(.file-card,.bound-file) {margin-inline:10px;max-width:calc(100% - 20px)}
 #log .optimistic:has(>.bound-file) .cancel-upload:not(.photo-remove) {position:static;margin-top:5px}
 .movieSlot {overflow:hidden}
@@ -1572,9 +1558,13 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 #edgeMetrics {white-space:pre-line;font:16px/1.5 system-ui}
 #edgeCheck {min-height:44px;color:var(--tint);background:var(--bg2);margin-bottom:12px}
 #log :is(.msg,.iap-files).with-album {--album-width:min(82%,410px)}
-#log .msg.with-album {position:relative;width:var(--album-width);padding:0;overflow:hidden}
-.iap-files>.album {max-width:var(--album-width);margin-top:6px}
-.iap-files>.album:has(>.open-photo:only-child) {width:fit-content}
+/* Only owner bubbles hug their content. For replies and inline files the
+   media has its own envelope; captions and metadata stay on the text axis. */
+#log .msg.out.with-album {position:relative;width:var(--album-width);padding:0;overflow:hidden}
+:is(.msg.in,.iap-files)>.album {max-width:var(--album-width)}
+:is(.msg.in,.iap-files)>.album:has(>.open-photo:only-child) {width:fit-content}
+.msg.in>.album {border-radius:15px;overflow:hidden}
+.iap-files>.album {margin-top:6px}
 .iap-files>.mmeta:empty {display:none}
 #log .with-album:before {display:none}
 .album {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;background:var(--bg)}
@@ -1590,7 +1580,7 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 .album .open-photo.missing-thumb:not(:has(.local-cover))::before {content:'Открыть фото';position:absolute;inset:0;display:grid;place-items:center;line-height:1.3}
 /* A single still is not an album crop. Keep the caption lane independent
    of the image and use the stable viewport, not the keyboard's height. */
-#log .msg.with-album:has(> .album > .open-photo:only-child) {
+#log .msg.out.with-album:has(> .album > .open-photo:only-child) {
   width:fit-content;max-width:var(--album-width);border-start-start-radius:0;border-start-end-radius:0
 }
 .album:has(> .open-photo:only-child) {display:flex;--still-height:min(400px,46vh)}
@@ -1604,8 +1594,8 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 :is(.msg,.iap-files):not(.optimistic) .album > .open-photo:only-child img.photo {object-fit:scale-down}
 .album .movieSlot {background:#242936}
 .album button:focus-visible {outline:3px solid var(--tint);outline-offset:-3px}
-#log .with-album>.mtext:not(:empty) {display:block;padding:6px 10px 0}
-#log .with-album>.mmeta {padding:0 10px 5px;margin-top:3px}
+#log .out.with-album>.mtext:not(:empty) {display:block;padding:6px 10px 0}
+#log .out.with-album>.mmeta {padding:0 10px 5px;margin-top:3px}
 #log .with-album.photo-time>.mmeta {
   position:absolute;right:6px;bottom:6px;pointer-events:none;margin:0;padding:2px 7px;
   font:500 11px/15px system-ui;white-space:nowrap;color:white;background:#101018b8;border-radius:12px;opacity:1
@@ -1637,7 +1627,7 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
     position:absolute;right:7px;bottom:4px;padding:0;margin:0;white-space:nowrap;
     font:400 10.5px/13px system-ui;font-variant-numeric:tabular-nums
   }
-#log .with-album>.att {padding-inline:10px}
+#log .out.with-album>.att {padding-inline:10px}
 @media (pointer:coarse),(max-width:720px) {
   #log .prose .sourceToggle {min-width:var(--tap);min-height:var(--tap);text-align:left;vertical-align:middle}
   #log .has-speech .spk {
@@ -1729,7 +1719,6 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   #log .msg {max-width:min(100% - 30px,clamp(394px,66%,59ch));font-size:16px}
   #log .msg.with-album {--album-width:min(85%,410px)}
   #log .msg.grouped:not(.prose) {margin-bottom:-4px}
-  #log .msg.in {background:color-mix(in srgb,var(--label) 13%,var(--bg))}
   #log .msg:has(.md pre,.md table) {max-width:100%}
   #log .turn {max-width:100%}
   #log .with-album::before {display:none}
@@ -1905,12 +1894,12 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
       </div>
       <div id="island" class="bar">
       <div id="chips"></div>
-      <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>
+      <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint" role="status"></span><button id="recSend" title="Распознать и отправить" aria-label="Распознать и отправить">✓</button><button id="recCancel" title="Отменить" aria-label="Отменить">✕</button></div>
       <div id="composer">
         <button id="attachBtn" class="iconbtn" title="attach files" aria-label="attach files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="12" y1="5.5" x2="12" y2="18.5"/><line x1="5.5" y1="12" x2="18.5" y2="12"/></svg><svg class="clipIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><path d="M20 13l-7 7A6.5 6.5 0 0 1 4 11l8-8a4.5 4.5 0 0 1 6.4 6.4L10 18a2.5 2.5 0 0 1-3.5-3.5l7-7"/></svg></button>
         <button id="cmdBtn" class="iconbtn" title="peer commands" aria-label="commands">/</button>
         <div id="inputLens"><textarea autocomplete="off" id="input" aria-label="Message" rows="1" placeholder="Message" title="Enter — send, Shift+Enter — newline, / — commands"></textarea></div>
-        <button id="micBtn" class="iconbtn" title="voice message" aria-label="voice message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg></button>
+        <button id="micBtn" class="iconbtn" title="Записать голосовое сообщение" aria-label="Записать голосовое сообщение"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><line x1="12" y1="17.5" x2="12" y2="21"/><line x1="8.5" y1="21" x2="15.5" y2="21"/></svg></button>
         <button id="sendBtn" class="sendbtn" title="send" aria-label="send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5.5"/><polyline points="6.5 11 12 5.5 17.5 11"/></svg></button>
       </div>
       </div>
@@ -3581,9 +3570,11 @@ function renderMessage(m, fresh, attempt, recipient) {
   const media=attempt?.files||m.files?.length||m.photos?.length||m.attachments?.length||unavailable.length;
   const compact=!media&&!m.topic;
   const files=grantedFiles(m);
-  const prose=m.dir==='in'&&(!media||unavailable.length||files.some(documentAttachment));
-  const source=m.dir==='in'&&m.runtime&&m.runtime!=='web';
-  const speak=feature('tts') && m.dir==='in' && !!m.text?.trim();
+  // The speaker owns the reading lane. Resolving a preview, falling back
+  // to a file or adding a document must never change its caption width.
+  const prose=m.dir==='in';
+  const source=prose&&m.runtime&&m.runtime!=='web';
+  const speak=feature('tts') && prose && !!m.text?.trim();
   const d=new Date(m.ts);
   const time=Number.isFinite(d.getTime())?String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
   const checks=confirmed?'<svg class="confirmed" role="img" aria-label="Confirmed by server, not a read receipt" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><title>Confirmed by server, not a read receipt</title><path d="M1 5l3 3 6-7M7 7l1 1 6-7"/></svg>':attempt?'<svg class="sending-check" role="img" aria-label="Sending, not confirmed" viewBox="0 0 15 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5l3 3 6-7"/></svg>':'';
@@ -3962,7 +3953,7 @@ async function stageUpload(p,opts,original,controller,valid){
     }
   }
 }
-async function submitAttempt(p,opts,originalFiles=false) {
+async function submitAttempt(p,opts,{originalFiles=false,requireVisit=false}={}) {
   const scope=receiptScope,valid=receiptGuard(p,scope);
   if(hasVault()){
     try{await sealAttempt(p)}
@@ -3973,6 +3964,12 @@ async function submitAttempt(p,opts,originalFiles=false) {
       return;
     }
     if(!$('input') || !hasAttempt(p))return;
+    // A spoken reply must still be in the same visible chat after the
+    // asynchronous vault write. There is no deferred voice send.
+    if(requireVisit&&!valid()){
+      setVerdict(p,{peer:p.peer,chatId:p.chatId,status:'rejected',error:'Не отправлено: голосовое сообщение прервано'});
+      return;
+    }
     if(gateLocked()){p.status='rejected';repaintAttempt(p);return}
   }
   opts.headers['X-Chat-ID']=p.chatId;
@@ -6951,7 +6948,7 @@ function dispatchDraft({peer,original,quote,epoch,files,route},confirmed=false){
   showSendError('');
   $('input').value='';replaceDraftFiles([]);replaceQuote('');
   renderChips();autosize();updateSendState();showOwnAttempt(pending);rememberComposer();
-  return submitAttempt(pending,{method:'POST',headers,body},originalFiles).finally(()=>releaseSubmitted(photos));
+  return submitAttempt(pending,{method:'POST',headers,body},{originalFiles}).finally(()=>releaseSubmitted(photos));
 }
 let confirmation=null;
 function hasConfirmation(){return !!confirmation}
@@ -6979,7 +6976,8 @@ function updateSendState(){
   $('sendBtn').classList.toggle('ready',ready);
   $('attachBtn').disabled=localOnly()||!selectedPeer||isRecording();
   $('cmdBtn').disabled=$('attachBtn').disabled||draftFiles.length>0||!!draftQuote;
-  $('micBtn').disabled=$('cmdBtn').disabled;
+  $('micBtn').disabled=$('attachBtn').disabled||draftFiles.length>0;
+  $('clearQuote').disabled=isRecording();
 }
 // Preflight only. Never allocate a raster here, and never follow an
 // offset into compressed data to guess a missing size.
@@ -9144,6 +9142,23 @@ $('viewer').onclose=e=>{
   const save=$('savePhoto');
   if(save){save.removeAttribute('href');save.hidden=true;save.textContent=''}
 };
+// Bare audio/mp4 does not imply AAC. Some recorders put Opus into
+// that container, while our paired upload accepts Opus only in WebM.
+function recordingFormats(Recorder,direct){
+  const aac='audio/mp4;codecs=mp4a.40.2',opus='audio/webm;codecs=opus';
+  const types=direct?['audio/ogg;codecs=opus',opus,'audio/webm',aac,'audio/mp4']
+                    :[aac,opus,'audio/mp4','audio/webm'];
+  if(!Recorder.isTypeSupported)return ['audio/mp4'];
+  return types.filter(t=>Recorder.isTypeSupported(t));
+}
+function recorderMatches(requested,reported){
+  if(!reported)return true;
+  const [container,...params]=reported.toLowerCase().split(';').map(s=>s.trim());
+  if(container!==requested.split(';')[0])return false;
+  const codec=params.find(p=>p.startsWith('codecs='))?.slice(7).replaceAll('"','');
+  if(!codec)return true;
+  return container==='audio/mp4'?/^mp4a(?:\.\d+)*$/.test(codec):codec==='opus';
+}
 async function loadVoiceHealth() {
   try {
     const { status, body } = await fetchJson('/api/voice/health');
@@ -9157,17 +9172,20 @@ function voiceHint(text){
   document.querySelector('#recBar .rec-hint').textContent=text;
 }
 function activeVoice(r){
-  return recording===r && selected(r.peer,r.epoch) && !document.hidden &&
-    document.body.style.visibility!=='hidden' && !!$('lab-logout');
+  return recording===r && !gateLocked() && !document.hidden && selected(r.peer,r.epoch) &&
+    r.family===receiptScope && (full||!window.gateVerifiedFamily||r.family===window.gateVerifiedFamily) &&
+    !draftFiles.length && draftQuote===r.quote && $('input').value===r.original;
 }
 function releaseTracks(r){
-  clearInterval(r.timer);clearTimeout(r.timeout);
+  clearInterval(r.timer);
   for(const track of r.stream?.getTracks()||[])track.stop();
+  r.stream=null;
 }
 function cancelRecording(reason){
   const r=recording;
   if(!r)return;
   recording=null;
+  clearTimeout(r.timeout);
   r.abort.abort();
   if(r.mr && r.mr.state!=='inactive'){try{r.mr.stop()}catch{}}
   releaseTracks(r);
@@ -9175,72 +9193,103 @@ function cancelRecording(reason){
   r.chunks.length=0;
   if(!$('input'))return;
   updateSendState();
-  if(reason && selected(r.peer,r.epoch))showSendError(reason);
+  if(reason && selected(r.peer,r.epoch))showSendError('Не отправлено: '+reason);
+}
+function interruptRecording(){
+  cancelRecording('голосовое сообщение прервано');
+}
+function startEncoder(r,formats){
+  for(const mime of formats){
+    let mr;
+    try{
+      mr=new MediaRecorder(r.stream,{mimeType:mime});
+      mr.ondataavailable=ev=>{
+        if(recording!==r||r.mr!==mr||!ev.data?.size)return;
+        if(!recorderMatches(mime,ev.data.type))return cancelRecording('формат записи не поддерживается');
+        r.size+=ev.data.size;
+        if(r.size>8388608)return cancelRecording('запись больше 8 МБ');
+        r.chunks.push(ev.data);
+      };
+      mr.onerror=()=>{if(recording===r&&r.mr===mr)cancelRecording('ошибка записи')};
+      mr.onstop=()=>{
+        if(recording!==r||r.mr!==mr)return;
+        releaseTracks(r);
+        clearTimeout(r.timeout);
+        if(r.submit && activeVoice(r))transcribe(r);
+        else interruptRecording();
+      };
+      r.mr=mr;
+      mr.start(500);
+      r.mime=mime;
+      return true;
+    }catch(e){
+      // Retry only an unsupported format, synchronously on the same
+      // stream, before any recording has begun. Never retry an upload.
+      if(e.name!=='NotSupportedError'||mr&&mr.state!=='inactive')throw e;
+    }
+  }
+  return false;
 }
 async function startRecording(e){
-  if(!e.isTrusted||!window.isSecureContext||window.top!==window||recording||hasConfirmation()||
-    draftFiles.length||document.hidden||!selected(selectedPeer,generation))return;
-  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){showSendError('Microphone unavailable in this browser');return}
-  const mime=(full?['audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/webm','audio/mp4']:['audio/mp4','audio/webm;codecs=opus','audio/webm']).find(t=>MediaRecorder.isTypeSupported(t));
-  if(!mime){showSendError('MP4 or WebM recording required');return}
+  if(!e.isTrusted||recording||hasConfirmation()||draftFiles.length||document.hidden||
+    gateLocked()||!selected(selectedPeer,generation))return;
+  if(!window.isSecureContext||window.top!==window||!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){
+    showSendError('Запись голоса недоступна в этом браузере');return;
+  }
   hideMenu();showSendError('');
-  const r=recording={peer:selectedPeer,epoch:generation,mime,chunks:[],size:0,abort:new AbortController()};
+  const r=recording={peer:selectedPeer,epoch:generation,family:receiptScope,
+    quote:draftQuote,original:$('input').value,chunks:[],size:0,abort:new AbortController()};
   updateSendState();$('recTime').textContent='0:00';$('recSend').disabled=true;
-  document.body.classList.add('recording');voiceHint('Microphone…');
+  document.body.classList.add('recording');voiceHint('Микрофон…');
   try{
+    const formats=recordingFormats(MediaRecorder,full);
+    if(!formats.length)return cancelRecording('формат записи не поддерживается');
     r.stream=await navigator.mediaDevices.getUserMedia({audio:true});
-    if(!activeVoice(r)){releaseTracks(r);if(recording===r)cancelRecording();return}
-    const mr=r.mr=new MediaRecorder(r.stream,{mimeType:mime});
-    mr.ondataavailable=ev=>{
-      if(recording!==r||!ev.data?.size)return;
-      r.size+=ev.data.size;
-      if(r.size>8388608){cancelRecording('Recording too large · not sent');return}
-      r.chunks.push(ev.data);
-    };
-    mr.onerror=()=>{if(recording===r)cancelRecording('Recording failed · not sent')};
-    mr.onstop=()=>{
-      releaseTracks(r);
-      if(r.submit && activeVoice(r))transcribe(r);
-      else if(recording===r)cancelRecording('Recording stopped · not sent');
-    };
-    mr.start(500);
-    $('recSend').disabled=false;voiceHint('Recording…');
+    if(!activeVoice(r)){releaseTracks(r);if(recording===r)interruptRecording();return}
+    if(!startEncoder(r,formats))return cancelRecording('формат записи не поддерживается');
+    $('recSend').disabled=false;voiceHint('Идёт запись');
     r.start=performance.now();
     r.timer=setInterval(()=>{
       if(recording!==r)return;
       const n=Math.floor((performance.now()-r.start)/1000);
       $('recTime').textContent=Math.floor(n/60)+':'+String(n%60).padStart(2,'0');
     },250);
-    r.timeout=setTimeout(()=>{if(recording===r)cancelRecording('2 min limit reached · not sent')},120000);
-  }catch{
-    if(recording===r)cancelRecording('Microphone denied or unavailable · not sent');
-    else releaseTracks(r);
+    r.timeout=setTimeout(()=>{if(recording===r)cancelRecording('лимит записи — 2 минуты')},120000);
+  }catch(e){
+    if(recording!==r)return releaseTracks(r);
+    cancelRecording(r.stream?'ошибка записи':e.name==='NotAllowedError'?'нет доступа к микрофону':'микрофон недоступен');
   }
 }
 async function transcribe(r){
-  const mp4=r.mime.startsWith('audio/mp4');
-  const audio=new Blob(r.chunks,{type:r.mime.includes('ogg')?'audio/ogg':mp4?'audio/mp4':'audio/webm'});
+  const type=r.mime.split(';')[0],mp4=type==='audio/mp4';
+  const audio=new Blob(r.chunks,{type});
   r.chunks.length=0;
-  if(!audio.size){cancelRecording('Empty recording · not sent');return}
-  voiceHint('Transcribing…');
-  r.timeout=setTimeout(()=>r.abort.abort(new DOMException('Deadline','TimeoutError')),full?60000:155000);
+  if(!audio.size)return cancelRecording('запись пуста');
+  voiceHint('Распознаю…');
+  r.timeout=setTimeout(()=>{if(recording===r)cancelRecording('истекло время распознавания')},full?60000:155000);
   try{
     const form=new FormData();
-    form.append('peer',r.peer);form.append('file',audio,full?(mp4?'voice.m4a':r.mime.includes('ogg')?'voice.ogg':'voice.weba'):mp4?'voice.mp4':'voice.webm');
-    const {status,body}=await fetchJson('/api/voice/stt',{method:'POST',headers:{...ownerHeaders(r.peer),'X-Chat-ID':crypto.randomUUID()},signal:r.abort.signal,body:form});
-    if(!activeVoice(r)||r.abort.signal.aborted)throw Error();
+    form.append('peer',r.peer);
+    form.append('file',audio,full?(mp4?'voice.m4a':type==='audio/ogg'?'voice.ogg':'voice.weba'):mp4?'voice.mp4':'voice.webm');
+    const {status,body}=await fetchJson('/api/voice/stt',{method:'POST',redirect:'error',headers:{...ownerHeaders(r.peer),'X-Chat-ID':crypto.randomUUID()},signal:r.abort.signal,body:form});
+    if(recording!==r)return;
+    if(!activeVoice(r))return interruptRecording();
+    if(status===422)return cancelRecording('не удалось прочитать запись');
     if(status!==200||body?.ok!==true||typeof body.text!=='string'||!body.text.trim())throw Error();
-    const message='🎤 [voice] '+body.text.trim();
+    const answer='🎤 [voice] '+body.text.trim(),message=composeReply(answer,r.quote);
     cancelRecording();
     const error=invalidText(message);
-    const pending=!error&&beginAttempt(r.peer,message,[]);
+    const pending=!error&&beginAttempt(r.peer,message,[],!!r.quote);
+    // A separately typed draft is not part of the microphone gesture.
+    // Keep it and its quote intact, even when using the desktop mic.
+    if(r.quote&&!r.original){replaceQuote('');updateSendState();rememberComposer()}
     if(!pending){
-      rememberComposer();recoverDraft(r.peer,message,[],error||'Not sent · keep this draft');return;
+      recoverDraft(r.peer,answer,[],error||'Not sent · keep this draft',r.quote);return;
     }
     showOwnAttempt(pending);
     await submitAttempt(pending,{method:'POST',headers:{...ownerHeaders(r.peer),'Content-Type':'application/json'},
-      body:JSON.stringify({peer:r.peer,message})});
-  }catch{if(recording===r)cancelRecording('Transcription failed · not sent')}
+      body:JSON.stringify({peer:r.peer,message})},{requireVisit:true});
+  }catch{if(recording===r)cancelRecording('не удалось распознать речь')}
 }
 // A second tap at the send position after clearing the draft is not
 // a microphone gesture. Keyboard/assistive activation has detail zero.
@@ -9253,11 +9302,15 @@ $('micBtn').onclick=e=>{
 $('recCancel').onclick=()=>cancelRecording();
 $('recSend').onclick=e=>{
   const r=recording;
-  if(!e.isTrusted||!r||!activeVoice(r)||r.submit||r.mr?.state!=='recording')return;
-  if(performance.now()-r.start>=120000){cancelRecording('2 min limit reached · not sent');return}
+  if(!e.isTrusted||!r||r.submit||r.mr?.state!=='recording')return;
+  if(!activeVoice(r))return interruptRecording();
+  if(performance.now()-r.start>=120000)return cancelRecording('лимит записи — 2 минуты');
   r.submit=true;$('recSend').disabled=true;
-  try{r.mr.stop();releaseTracks(r)}catch{cancelRecording('Recording failed · not sent')}
+  clearTimeout(r.timeout);
+  r.timeout=setTimeout(()=>{if(recording===r)cancelRecording('ошибка записи')},8000);
+  try{r.mr.stop();releaseTracks(r)}catch{cancelRecording('ошибка записи')}
 };
+window.addEventListener('gate-local',interruptRecording);
 document.addEventListener('keydown',e=>{if(e.key==='Escape')cancelRecording()});
 function suspend(){
   cancelPress();
@@ -9266,7 +9319,7 @@ function suspend(){
   suspendNotices();
   applyMode(null);
   closePending();
-  cancelRecording();
+  interruptRecording();
   clearConfirmation();
   if($('confirmControl')?.open)$('confirmControl').close();
   closeDraftPhoto();
@@ -9287,7 +9340,7 @@ document.addEventListener('visibilitychange',()=>{
   if(!document.hidden)return;
   if(!continuousTab())return suspend();
   // Never keep the microphone recording after the user leaves the tab.
-  cancelRecording();
+  interruptRecording();
   stopSpeech();
 });
 $('lab-logout').addEventListener('click',suspend,true);

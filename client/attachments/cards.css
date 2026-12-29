@@ -51,9 +51,6 @@
   .bound-file[aria-busy]>svg {border:2px solid;border-right-color:transparent;border-radius:50%;animation:video-wait 1s linear infinite}
   .bound-file[aria-busy]>svg>* {display:none}
 }
-#log .msg.in.prose.with-album {width:auto;max-width:100%}
-#log .msg.in.prose.with-album>.album {max-width:var(--album-width)}
-#log .msg.in.prose.with-album>:is(.mtext:not(:empty),.mmeta) {padding:0}
 .out.with-album>:is(.file-card,.bound-file) {margin-inline:10px;max-width:calc(100% - 20px)}
 #log .optimistic:has(>.bound-file) .cancel-upload:not(.photo-remove) {position:static;margin-top:5px}
 .movieSlot {overflow:hidden}
