@@ -5225,7 +5225,7 @@ function renderStepHtml(s, i, tkey, live=false, peer=tkey.split(':')[0]) {
   }
   const v=actionView(s,live);
   const problem=unresolvedAction(s,v.state);
-  const privateStep=!!s.detailId;
+  const privateStep=!!s.detailId&&(!s.outbound||signedIap(s));
   const message=s.outbound&&!hasDeliveredReply(s,tkey)?iapContent(s,s.open):null;
   const inline=!privateStep&&!s.outbound&&(s.input!=null||s.output!=null);
   const flat=!privateStep&&!inline&&!message?.fold;
@@ -5351,17 +5351,25 @@ function actionRows(t,block){
   }).join('');
 }
 
+// ownerActions describes the server, not a browser's authority. Only
+// the paired profile has a signer between the browser and the endpoint.
+function signedIap(s){
+  return meta?.accessProfile==='gate-v1'&&/^[a-f0-9]{32}$/.test(s.messageId);
+}
 // Public short messages need no detail request. Only an explicit read
 // may create a slot for a private or long message, never a folded row.
 function iapContent(s,open){
   const text=(s.outbound?s.input:s.body)||'';
   const truncated=s.outbound?s.inputTruncated:s.bodyTruncated;
+  const signed=signedIap(s);
+  const restricted=/^\[restricted\]$/i.test(text);
   const fold=!!(s.legacyIap||truncated||text.length>180||text.split('\n').length>4||
-    s.messageId&&(!text||/^\[restricted\]$/i.test(text)));
+    signed&&(!text||restricted));
   if(fold&&!open)return {fold,html:''};
-  let html=text?'<div class="inbody">'+esc(text)+'</div>':'';
+  let html=restricted?'<div class="intrunc">Нет доступа к сообщению.</div>':
+    text?'<div class="inbody">'+esc(text)+'</div>':'';
   if(truncated)html+='<div class="intrunc">Показана часть сообщения</div>';
-  if(fold&&s.messageId)html=iapSlot(s,html);
+  if(fold&&signed)html=iapSlot(s.messageId,restricted?'':html);
   if(!html&&s.outbound)html='<div class="intrunc">Исходное сообщение не записано.</div>';
   return {fold,html};
 }
@@ -5861,12 +5869,9 @@ function alignMessage(){
   chatLog.scrollTop+=Math.round(node.getBoundingClientRect().top-iapPin.y);
   notePosition();return true;
 }
-function iapSlot(s,preview){
-  const id=s.messageId;
-  if(!/^[0-9a-f]{32}$/.test(id))return preview;
-  const restricted=!preview||/^\[restricted\]$/i.test(s.outbound?s.input:s.body);
+function iapSlot(id,preview){
   return '<div class="iap-slot" data-iap-id="'+id+'">'+
-    (restricted?'<button type="button" class="iap-read">Открыть и прочитать</button>':preview)+'</div>';
+    (preview||'<button type="button" class="iap-read">Открыть и прочитать</button>')+'</div>';
 }
 function iapActive(d){
   return iapBodies.get(d.id)===d&&d.slot.isConnected&&d.slot.matches(iapSlots)&&
@@ -5942,7 +5947,8 @@ async function fetchIap(d){
     ambiguous:'Нет однозначного совпадения.',restricted:'Нет доступа к сообщению.',limit:'Достигнут лимит поиска сообщений.'})[result.unavailable]:null;
   keepIapPosition(d.slot,()=>{
     d.node.className=complete?'iap-full inbody open':'intrunc';
-    d.node.textContent=complete?result.input:why||(d.status===404?'Сообщение недоступно. Обновите историю.':'Сообщение недоступно. Сверните и снова раскройте ход.');
+    d.node.textContent=complete?result.input:why||'Сообщение недоступно.';
+    if(complete&&!d.slot.contains(d.node))d.slot.replaceChildren(d.node);
   });
 }
 // Queue order is DOM order, not arrival order. At each free channel
@@ -6010,7 +6016,10 @@ function reconcileIap(){
     if(d.pending)iapQueue.push(d);
     if(d.slot!==slot){
       d.slot=slot;d.preview=Array.from(slot.childNodes);
-      slot.replaceChildren(d.node);
+      // Keep the public projection in place while reading. Only a
+      // complete, matching signed body can displace it, never a 404.
+      if(d.caption||d.node.classList.contains('iap-full')||!slot.querySelector('.inbody'))
+        slot.replaceChildren(d.node);
     }
   }
   for(const d of iapBodies.values())if(!keep.has(d.id))dropIap(d);

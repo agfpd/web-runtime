@@ -262,6 +262,11 @@ esac
       burst(){append(...Array.from({length:60},(_,i)=>shell('node sample-'+i+'.mjs','ok')),tokens(60123))},
       end,
       receipt(message){append(send('demo','web',message));end()},
+      preview(message){
+        append(send('reviewer','codex',message),inbound('reviewer','codex',message),
+          send('reviewer','codex','launch.env NO_DISCLOSURE'))
+        end()
+      },
       inbound(message){child.stdin.write(envelope('alpha','codex',message))}
     }
     return {origin,stages,delivery,shutdown}

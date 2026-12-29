@@ -7,17 +7,26 @@ import {runLab} from './history-lab.mjs'
 
 const [pkg,pw,engine,out]=process.argv.slice(2)
 const fixtureKey=process.env.H26_SIGNED==='1'?randomBytes(32):null
-await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act,reload,shot,delivery,origin})=>{
+await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({browser,page,next,act,reload,shot,delivery,origin})=>{
   const requested=[]
   if(fixtureKey){
     // The browser never receives a key. Sign only this fixture's synthetic
     // peer, verify the response from its real loopback Web, never fabricate IO.
     const url=origin+'/api/tool-detail'
+    const family=randomBytes(16).toString('hex')
+    await page.addInitScript(family=>{window.gateReady=true;window.gateVerifiedFamily=family},family)
+    await page.route(origin+'/api/meta',async route=>{
+      const profile=await (await route.fetch()).json()
+      assert.equal(profile.ownerActions,1)
+      await route.fulfill({json:{...profile,accessProfile:'gate-v1',sessionFamily:family}})
+    })
     const hash=s=>createHash('sha256').update(s).digest('hex')
     const mac=parts=>createHmac('sha256',fixtureKey).update(parts.join('\n')).digest('hex')
     await page.route(url,async route=>{
       const req=route.request(),body=req.postData()
       assert.equal(req.method(),'POST')
+      assert.equal(req.headers()['x-session-family'],family)
+      assert.equal(req.headers()['x-action-view'],'1')
       assert.equal(JSON.parse(body).peer,'alpha')
       requested.push(JSON.parse(body).detailId)
       const nonce=randomBytes(16).toString('hex'),ts=Math.floor(Date.now()/1000)
@@ -33,6 +42,7 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
       }
       await route.fulfill({status:res.status,body:data,contentType:'application/json',headers:{'cache-control':'no-store'}})
     })
+    await reload()
   }
   const log=page.locator('#log')
   const answer=log.locator('.turn-answer')
@@ -158,4 +168,38 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
   await shot('delivery-before-terminal')
   await reload()
   await separate()
+
+  if(fixtureKey){
+    // Same Web, different transport: a direct tab has no signing route.
+    const preview='Public <img> '+('short sentence. '.repeat(30))
+    await delivery.begin('Check preview.','Checking preview.')
+    delivery.preview(preview)
+    await page.waitForFunction(preview=>!liveTurn('alpha')&&peerTurns('alpha').at(-1).steps
+      .some(s=>s.outbound&&s.input===preview),preview)
+    const direct=await browser.newPage({viewport:page.viewportSize(),serviceWorkers:'block'})
+    await direct.route(/^https?:/,r=>new URL(r.request().url()).origin===origin?r.continue():r.abort())
+    direct.setDefaultTimeout(8000)
+    const posts=[]
+    direct.on('request',r=>{if(r.url()===origin+'/api/tool-detail')posts.push(r.method())})
+    for(let i=0;i<2;i++){
+      if(i)await direct.reload()
+      else await direct.goto(origin)
+      if(await direct.evaluate(()=>selectedPeer!=='alpha'))await direct.locator('.peer[data-peer=alpha]').click()
+      await direct.waitForFunction(()=>hasHistory('alpha')&&!isHistoryLoading('alpha')&&usableDetail())
+      const {key,opaque}=await direct.evaluate(()=>{
+        const t=peerTurns('alpha').at(-1)
+        return {key:t.key,opaque:full&&meta.ownerActions===1&&t.steps.filter(s=>s.messageId).length===3}
+      })
+      assert(opaque,'The direct browser must receive the same opaque server handles')
+      const turn=direct.locator('.turn[data-turn="'+key+'"]')
+      await turn.locator('.thead').click()
+      for(const button of await turn.locator('.iap-toggle').all())await button.click()
+      assert.deepEqual(await turn.locator('.inbody').allTextContents(),[preview,preview])
+      assert.equal(await turn.locator('img,.iap-slot,.iap-read,.iap-details,.outbound.private').count(),0)
+      assert.match((await turn.allTextContents()).join(''),/Нет доступа к сообщению/)
+      assert.doesNotMatch((await turn.allTextContents()).join(''),/Обновите историю|NO_DISCLOSURE/)
+      assert.deepEqual(posts,[])
+    }
+    await direct.close()
+  }
 })

@@ -388,6 +388,7 @@ async function runCommand(extraArgs: string[]): Promise<void> {
       return last.length ? last[0].id : 0
     },
     witness:(...args)=>dialog.iap.witness(...args),
+    ensureInput:(...args)=>dialog.iap.ensure(...args),
     onTurnComplete: turn => {
       turns.append(turn)
       logEvt('turn.recorded', { peer: turn.peer, steps: turn.steps.length, ms: turn.durationMs, afterId: turn.afterId })

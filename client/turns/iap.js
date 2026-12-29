@@ -45,12 +45,9 @@ function alignMessage(){
   chatLog.scrollTop+=Math.round(node.getBoundingClientRect().top-iapPin.y);
   notePosition();return true;
 }
-function iapSlot(s,preview){
-  const id=s.messageId;
-  if(!/^[0-9a-f]{32}$/.test(id))return preview;
-  const restricted=!preview||/^\[restricted\]$/i.test(s.outbound?s.input:s.body);
+function iapSlot(id,preview){
   return '<div class="iap-slot" data-iap-id="'+id+'">'+
-    (restricted?'<button type="button" class="iap-read">Открыть и прочитать</button>':preview)+'</div>';
+    (preview||'<button type="button" class="iap-read">Открыть и прочитать</button>')+'</div>';
 }
 function iapActive(d){
   return iapBodies.get(d.id)===d&&d.slot.isConnected&&d.slot.matches(iapSlots)&&
@@ -126,7 +123,8 @@ async function fetchIap(d){
     ambiguous:'Нет однозначного совпадения.',restricted:'Нет доступа к сообщению.',limit:'Достигнут лимит поиска сообщений.'})[result.unavailable]:null;
   keepIapPosition(d.slot,()=>{
     d.node.className=complete?'iap-full inbody open':'intrunc';
-    d.node.textContent=complete?result.input:why||(d.status===404?'Сообщение недоступно. Обновите историю.':'Сообщение недоступно. Сверните и снова раскройте ход.');
+    d.node.textContent=complete?result.input:why||'Сообщение недоступно.';
+    if(complete&&!d.slot.contains(d.node))d.slot.replaceChildren(d.node);
   });
 }
 // Queue order is DOM order, not arrival order. At each free channel
@@ -194,7 +192,10 @@ function reconcileIap(){
     if(d.pending)iapQueue.push(d);
     if(d.slot!==slot){
       d.slot=slot;d.preview=Array.from(slot.childNodes);
-      slot.replaceChildren(d.node);
+      // Keep the public projection in place while reading. Only a
+      // complete, matching signed body can displace it, never a 404.
+      if(d.caption||d.node.classList.contains('iap-full')||!slot.querySelector('.inbody'))
+        slot.replaceChildren(d.node);
     }
   }
   for(const d of iapBodies.values())if(!keep.has(d.id))dropIap(d);

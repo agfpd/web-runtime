@@ -97,28 +97,61 @@ export function verifyIapInput(b:DialogInterval,user:Line,completed:Line,turnId:
   }catch{return}
 }
 
-// Pair exactly one user carrier with its typed item, in either order.
-// A different user input or task always displaces the previous candidate.
+// A batch can contain all user records before their typed items (or the
+// reverse), even across polls. Join on the entire normalized submission,
+// not a position in the batch or a delivery ID copied into another text.
+// This is candidate selection only. The witness still checks the receipt
+// against both original lines and their physical offsets.
+type Half={line:Line;key?:string}
+type Waiting={start:number;expires:number;half?:Half}
+const pairSpan=4*1024*1024
+const pairAgeMs=30_000
+const pairLimit=128
+
 export class InputPairs {
-  private user?:Line
-  private completed?:{line:Line;key:string}
+  private pending=new Map<string,Waiting>()
+  private end=0
   private turn?:string
   constructor(private dialog:DialogInterval,private emit:InputWitness){}
-  reset(turn?:string){this.user=undefined;this.completed=undefined;this.turn=turn}
+  reset(turn?:string){this.pending.clear();this.end=this.dialog.from;this.turn=turn}
   observe(row:any,pos:{offset:number;end:number}|undefined,key?:string){
     if(!this.turn)return
-    const p=row.payload,turn=this.turn
-    if(row.type==='response_item'&&p?.type==='message'&&p.role==='user'){
-      const text=p.content?.[0]?.text
-      if(!pos||typeof text!=='string'||!text.includes('[iapeer deliveryId='))return this.reset(turn)
-      this.user={row,...pos}
-    }else if(row.type==='event_msg'&&p?.type==='item_completed'&&p.item?.type==='UserMessage'){
-      if(!pos||!key)return this.reset(turn)
-      this.completed={line:{row,...pos},key}
-    }else return
-    const {user,completed}=this
-    if(!user||!completed)return
-    this.reset(turn)
-    this.emit(this.dialog,user,completed.line,turn,completed.key)
+    const turn=this.turn
+    if(!pos||!offset(pos.offset)||!offset(pos.end)||pos.offset<this.end||pos.end<=pos.offset||
+       pos.end>this.dialog.observedTo)return this.reset(turn)
+    this.end=pos.end
+    // Offset order bounds total retained transcript bytes, not just the
+    // number of messages. A stalled poll cannot pair stale halves later.
+    const now=performance.now()
+    for(const [text,entry] of this.pending){
+      if(now<entry.expires&&pos.end-entry.start<=pairSpan)break
+      this.pending.delete(text)
+    }
+    const p=row?.payload,i=p?.item
+    const user=row?.type==='response_item'&&p?.type==='message'&&p.role==='user'
+    if(!user&&!(row?.type==='event_msg'&&p?.type==='item_completed'&&i?.type==='UserMessage'))return
+    const content=user?p.content:i.content,raw=content?.[0]?.text
+    if(typeof raw!=='string'||raw.length>maxReceipt||pos.end-pos.offset>pairSpan)return
+    const text=normalize(raw)
+    if(!uuid(/<\/iap>\n\[iapeer deliveryId=([0-9a-f-]{36})\]$/.exec(text)?.[1])||
+       /^\[iapeer (?:assessment|continuation) v1 id=/.test(text))return
+    const valid=Array.isArray(content)&&content.length===1&&content[0].type===(user?'input_text':'text')&&
+      (user?(p.thread_id==null||p.thread_id===this.dialog.threadId)&&(p.turn_id==null||p.turn_id===turn):
+        !!key&&p.thread_id===this.dialog.threadId&&p.turn_id===turn&&uuid(i.id)&&uuid(i.client_id)&&
+        !(i.client_id.startsWith('0d1a')&&i.client_id[14]==='8'))
+    const prior=this.pending.get(text)
+    const line={row,offset:pos.offset,end:pos.end}
+    if(!prior){
+      if(this.pending.size>=pairLimit)this.pending.delete(this.pending.keys().next().value!)
+      this.pending.set(text,{start:pos.offset,expires:now+pairAgeMs,half:valid?{line,key:user?undefined:key}:undefined})
+      return
+    }
+    // A duplicate half or an excluded carrier (including Web) makes this
+    // one submission ambiguous. Never borrow a neighbour to resolve it.
+    const half=prior.half
+    if(!valid||!half||user===(half.key===undefined)){prior.half=undefined;return}
+    this.pending.delete(text)
+    if(user)this.emit(this.dialog,line,half.line,turn,half.key!)
+    else this.emit(this.dialog,half.line,line,turn,key!)
   }
 }

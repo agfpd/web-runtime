@@ -322,3 +322,68 @@ for(const queued of [false,true])test('dialog transport: approved pair → live 
     expect(restart.links.get(peer,t.id,'cause',{...inbound,attachments:[...files].reverse()})).toBeUndefined()
   }finally{live.stop();db.close()}
 }))
+
+test('resumed supervised thread: a pinned cause and four queued steers survive live, cold attach, old work and GC',()=>lab(async s=>{
+  const first={...s.b,epoch:uuid(),to:s.b.observedTo,endedAt:Date.now()}
+  s.append(event('task_started',{turn_id:uuid()}))
+  const second={...s.b,epoch:uuid(),from:first.to,to:s.b.observedTo,endedAt:Date.now()}
+  s.b.from=second.to
+  s.append(event('task_started'))
+  mkdirSync(join(s.run,'acceptance'))
+  const deliveries=[]
+  const ref={rollout:s.path,rolloutKey:s.b.fileKey,rolloutId:threadId}
+  for(let i=0;i<5;i++){
+    const id=uuid(),from=i<3?'owner':'another',runtime=i<3?'telegram':'codex'
+    const files=i<2?'<attachments>/not-public/'+i+'.jpg</attachments>\n':''
+    const text='<iap from="'+from+'" runtime="'+runtime+'">\n'+files+'<msg>event '+i+'</msg>\n</iap>\n[iapeer deliveryId='+id+']'
+    const u=user(text),offset=s.b.observedTo
+    s.append({type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text}]}},item(u))
+    write(join(s.run,'acceptance',id+'.json'),{id,status:'delivered',identity,home:join(s.home,'.codex'),cwd:s.home,
+      token:'1 start1',message:text,snapshot:{...ref,offsets:[[s.path,offset]],historyOffset:0,
+        dialog:{identity,generation:s.b.generation,epoch:s.b.epoch,hostToken:s.b.hostToken}},
+      codexInput:i?ref:{...ref,inputOffset:offset,turnId:turn_id}})
+    deliveries.push(id)
+  }
+  const agent=uuid()
+  s.append(item({type:'AgentMessage',phase:'final_answer',content:[{type:'Text',text:'answer'}],id:agent}),event('task_complete'))
+  const b=s.binding()
+  const seal=(gap=false)=>s.persist([first,{...second,from:second.from+(gap?1:0)},
+    {...s.b,to:s.b.observedTo,endedAt:Date.now()}],null)
+  seal()
+  const db=new Database(':memory:'),old=new Database(':memory:'),cold=new Database(':memory:')
+  try{
+    const live=new IapRecovery(db,s.env)
+    const events=createRichReader(s.path,'codex',false,undefined,false,b,undefined,live.witness)!.poll()
+    const received=events.filter(e=>e.kind==='inbound-step')
+    expect(received.length).toBe(5)
+    const keys=received.map(row=>row.inputKey!)
+    await Promise.all(keys.map(k=>live.waiting(k)))
+    expect(keys.every(k=>live.links.hasInput(k))).toBe(true)
+    const legacy=received.map(({inputKey,boundary,kind,...s})=>s)
+    const {at,...cause}=legacy[0]!
+    const t:StoredTurn={peer,id:peer+':1',runtime:'codex',startedAt:at!,endedAt:Date.now(),
+      afterId:0,inbound:cause,steps:legacy.slice(1).map(s=>({...s,kind:'inbound'})),tokens:null,durationMs:1}
+    const recover=async()=>{
+      const rr=new IapRecovery(old,s.env,(_p,_thread,_turn,id)=>id===agent?1:undefined)
+      rr.recover([t])
+      await rr.ready(peer)
+      return rr.links
+    }
+    seal(true)
+    const partial=await recover()
+    expect(keys.map(k=>partial.hasInput(k))).toEqual([true,false,false,false,false])
+    seal()
+    const restored=await recover()
+    expect(keys.every(k=>restored.hasInput(k))).toBe(true)
+    const attach=new IapRecovery(cold,s.env)
+    for(const k of keys.slice(2))attach.ensure(b,k)
+    await Promise.all(keys.map(k=>attach.waiting(k)))
+    expect(keys.map(k=>attach.links.hasInput(k))).toEqual([false,false,true,true,true])
+    rmSync(join(s.run,'acceptance'),{recursive:true})
+    const restart=new IapRecovery(old,s.env)
+    expect(restart.links.needs(t)).toBe(false)
+    expect(restart.links.get(peer,t.id,'cause',cause)?.source.delivery).toBe(deliveries[0])
+    expect(t.steps.map((row,i)=>row.kind==='inbound'&&restart.links.get(peer,t.id,'h'+i,row)?.source.delivery)).toEqual(deliveries.slice(1))
+    expect(restart.links.get(peer,t.id,'h0',legacy[1]!)?.source.attachments).toEqual(['/not-public/1.jpg'])
+  }finally{db.close();old.close();cold.close()}
+}))

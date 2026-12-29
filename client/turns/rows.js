@@ -1,4 +1,5 @@
 import { inboundFilesHtml } from '../attachments/cards.js';
+import { meta } from '../connection/profile.js';
 import { esc } from '../dialog/markdown.mjs';
 import { fmtTs } from '../dialog/messages.js';
 import { runtimeColor } from '../fleet/runtime.mjs';
@@ -18,7 +19,7 @@ function renderStepHtml(s, i, tkey, live=false, peer=tkey.split(':')[0]) {
   }
   const v=actionView(s,live);
   const problem=unresolvedAction(s,v.state);
-  const privateStep=!!s.detailId;
+  const privateStep=!!s.detailId&&(!s.outbound||signedIap(s));
   const message=s.outbound&&!hasDeliveredReply(s,tkey)?iapContent(s,s.open):null;
   const inline=!privateStep&&!s.outbound&&(s.input!=null||s.output!=null);
   const flat=!privateStep&&!inline&&!message?.fold;
@@ -144,17 +145,25 @@ function actionRows(t,block){
   }).join('');
 }
 
+// ownerActions describes the server, not a browser's authority. Only
+// the paired profile has a signer between the browser and the endpoint.
+function signedIap(s){
+  return meta?.accessProfile==='gate-v1'&&/^[a-f0-9]{32}$/.test(s.messageId);
+}
 // Public short messages need no detail request. Only an explicit read
 // may create a slot for a private or long message, never a folded row.
 function iapContent(s,open){
   const text=(s.outbound?s.input:s.body)||'';
   const truncated=s.outbound?s.inputTruncated:s.bodyTruncated;
+  const signed=signedIap(s);
+  const restricted=/^\[restricted\]$/i.test(text);
   const fold=!!(s.legacyIap||truncated||text.length>180||text.split('\n').length>4||
-    s.messageId&&(!text||/^\[restricted\]$/i.test(text)));
+    signed&&(!text||restricted));
   if(fold&&!open)return {fold,html:''};
-  let html=text?'<div class="inbody">'+esc(text)+'</div>':'';
+  let html=restricted?'<div class="intrunc">Нет доступа к сообщению.</div>':
+    text?'<div class="inbody">'+esc(text)+'</div>':'';
   if(truncated)html+='<div class="intrunc">Показана часть сообщения</div>';
-  if(fold&&s.messageId)html=iapSlot(s,html);
+  if(fold&&signed)html=iapSlot(s.messageId,restricted?'':html);
   if(!html&&s.outbound)html='<div class="intrunc">Исходное сообщение не записано.</div>';
   return {fold,html};
 }

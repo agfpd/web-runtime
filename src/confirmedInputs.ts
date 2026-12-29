@@ -19,13 +19,13 @@ export type SpeechAnchor=(peer:string,thread:string,turn:string,item:string,at:n
 
 // Call only with a validated readDialog interval. Recheck the binding
 // after the asynchronous read before committing any result.
-export async function confirmedInputs(b:DialogInterval,guard:()=>void,speech?:SpeechAnchor){
+export async function confirmedInputs(b:DialogInterval,guard:()=>void,speech?:SpeechAnchor,prefix:DialogInterval[]=[]){
   const fd=await open(b.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   const scopes=new Map<string,Evidence>()
   const calls=new Map<string,number>()
   const hits=new Map<string,ConfirmedInput>()
   const repeated=new Set<string>()
-  const index=new QueuedInputs(b)
+  const index=new QueuedInputs(b,prefix)
   const queued:Parameters<InputWitness>[]=[]
   let pending=false,stable=false
   function confirm(...args:Parameters<InputWitness>){
@@ -47,6 +47,9 @@ export async function confirmedInputs(b:DialogInterval,guard:()=>void,speech?:Sp
     const scope=new CodexScope(b.threadId,b)
     const parse=nativeParser('codex',undefined,undefined,b.threadId,scope)!
     const pairs=new InputPairs(b,confirm)
+    // The restart prefix proves only absence of another occurrence.
+    // Never feed a row outside this interval to activity or receipt lookup.
+    if(prefix.length)await index.prime(fd,guard)
     let turn:string|undefined,at=b.from
     for await(const lines of batches(fd,b.observedTo,guard,b.from)){
       for(const line of lines){
@@ -104,6 +107,7 @@ export async function confirmedInputs(b:DialogInterval,guard:()=>void,speech?:Sp
     stable=start.size===end.size&&start.mtimeMs===end.mtimeMs&&start.ctimeMs===end.ctimeMs
     if(turn)delete scopes.get(turn)!.nativeSteps
     if(stable)for(const args of queued.splice(0))confirm(...args)
+    else if(queued.length)pending=true
     const inputs=[...hits.values()].filter(hit=>!repeated.has(hit.turn))
     for(const hit of inputs)Object.assign(hit,scopes.get(hit.turn))
     return {inputs,pending}

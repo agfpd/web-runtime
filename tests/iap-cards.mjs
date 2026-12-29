@@ -22,7 +22,8 @@ function fixture(){
     {kind:'inbound',...incoming,fromIntelligence:'natural',body:'Peer <img> message',messageId:'6'.repeat(32)},
     {kind:'inbound',from:'demo',fromRuntime:'telegram',body:'Owner text',messageId:'7'.repeat(32)},
     {...sent,label:'demo · telegram',input:'Owner reply',outcome:'accepted',messageId:'8'.repeat(32)},
-    {...sent,input:'Peer reply',outcome:'queued',messageId:'9'.repeat(32)}
+    {...sent,input:'Peer reply',outcome:'queued',messageId:'9'.repeat(32)},
+    {kind:'inbound',...incoming,messageId:'a'.repeat(32)}
   ]
   const inbound={...incoming,body:'[Restricted]',messageId:'1'.repeat(32)}
   const old={peer:'blue',id:'blue:old',startedAt:10,afterId:0,inbound,steps}
@@ -54,6 +55,7 @@ function fixture(){
     calls.push(id)
     if(q.revision!=='7'.repeat(32)||q.peer!=='blue'||opts.headers['X-Session-Family']!==family||
        opts.headers['X-Action-View']!=='1')return new Response(null,{status:403})
+    if(id==='a'||window.missing)return new Response(null,{status:404})
     if(window.hold)await new Promise(resolve=>window.release=resolve)
     const input=id==='3'?JSON.stringify({arguments:{personality:'charlie',message:'Signed 2 '+long}}):'Signed '+id+' '+long
     return reply({...q,tool:'IAP',input})
@@ -91,8 +93,8 @@ try{
     const button=i=>cards.nth(i).locator('button.iap-toggle')
     const calls=()=>p.evaluate(()=>window.calls)
     const text=await p.evaluate(()=>longBody)
-    assert.equal(await cards.count(),9)
-    assert.equal(await turn.locator('button.iap-toggle[aria-expanded=false]').count(),5)
+    assert.equal(await cards.count(),10)
+    assert.equal(await turn.locator('button.iap-toggle[aria-expanded=false]').count(),6)
     assert.equal(await turn.locator('.iap-slot,img').count(),0)
     const visible=['Peer <img> message','Owner text','Owner reply','Peer reply']
     assert.deepEqual(await turn.locator('.inbody').allTextContents(),visible)
@@ -203,12 +205,20 @@ try{
       overlap(mode)
     },mode)
     assert.equal(await p.evaluate(()=>String(getSelection())),'Signed 2')
-    assert.equal(await cards.count(),9)
+    assert.equal(await cards.count(),10)
     assert.equal(await button(1).getAttribute('aria-expanded'),'true')
     assert.equal(await cards.nth(1).locator('.iap-details').getAttribute('aria-expanded'),'true')
     assert.equal(await signed.textContent(),'Signed 2 '+text)
     assert.deepEqual(await turn.locator('.inbody:not(.iap-full)').allTextContents(),visible)
     assert.deepEqual(await calls(),requests,'No re-fetch on history overlap')
+    await button(9).tap()
+    await p.waitForFunction(()=>calls.at(-1)==='a'&&!iapRunning)
+    assert.equal(await cards.nth(9).locator('.inbody').textContent(),text)
+    assert.equal(await cards.nth(9).locator('img,.intrunc').count(),0)
+    await p.evaluate(()=>window.missing=true)
+    await button(4).tap()
+    await p.waitForFunction(()=>calls.at(-1)==='4'&&!iapRunning)
+    assert.equal(await cards.nth(4).locator('.intrunc').textContent(),'Сообщение недоступно.')
     assert.deepEqual(errors,[])
     console.log(engine,mode,'PASS IAP: per-card disclosure, anchor, receipt, expiry, revoke, late response')
     await p.close()

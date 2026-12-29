@@ -3,9 +3,9 @@
 // witnessed prefix, including inputs the display parser would suppress.
 import {createHash} from 'node:crypto'
 import {constants} from 'node:fs'
-import {lstat,open} from 'node:fs/promises'
+import {lstat,open,type FileHandle} from 'node:fs/promises'
 import {CodexScope} from './codexScope.ts'
-import type {DialogInterval} from './dialogBinding.ts'
+import {sameDialog,type DialogInterval} from './dialogBinding.ts'
 import type {InputWitness} from './iapProof.ts'
 import {batches} from './primary.ts'
 
@@ -15,26 +15,57 @@ const maxBytes=192*1024*1024
 const digest=(s:string)=>createHash('sha256').update(s,'utf16le').digest('hex')
 const normalize=(s:string)=>s.replace(/\r/g,'').trim()
 const fingerprint=({row,offset,end}:Line)=>offset+':'+end+':'+digest(JSON.stringify(row))
-const completeRoot=(b:DialogInterval)=>b.from===0&&Number.isSafeInteger(b.observedTo)&&
-  b.observedTo>0&&b.observedTo<=maxBytes&&(b.to==null||b.to===b.observedTo)
+// readDialog validates each descriptor and its root header separately.
+// On resume, only contiguous, closed grants for this exact same root
+// can supply the missing prefix. They confer vetoes, never positive input.
+export function queuedPrefix(b:DialogInterval,intervals:readonly DialogInterval[]){
+  if(b.from===0)return []
+  const prior:DialogInterval[]=[]
+  let end=0
+  for(const row of intervals){
+    if(sameDialog(row,b))break
+    if(row.fileKey!==b.fileKey||row.observedTo===row.from)continue
+    if(row.peer!==b.peer||row.identity!==b.identity||row.cwd!==b.cwd||row.path!==b.path||
+       row.directory!==b.directory||row.threadId!==b.threadId||row.from!==end||
+       row.to!==row.observedTo||row.to<=end||row.to>b.from)return
+    end=row.to
+    prior.push(row)
+  }
+  if(end===b.from)return prior
+}
+export function samePrefix(a:DialogInterval[],b?:DialogInterval[]){
+  return !!b&&a.length===b.length&&a.every((v,i)=>sameDialog(v,b[i])&&v.to===b[i]!.to)
+}
+const completeRoot=(b:DialogInterval,prefix:DialogInterval[])=>Number.isSafeInteger(b.observedTo)&&
+  b.observedTo>b.from&&b.observedTo<=maxBytes&&(b.to==null||b.to===b.observedTo)&&
+  samePrefix(prefix,queuedPrefix(b,prefix))
 
 /** Negative evidence only. Call confirms AFTER the complete scan and only
  * for the exact two lines already checked by verifyIapInput as unpinned.
  * Retain offsets and commitments, never transcript text or tool output. */
 export class QueuedInputs {
   private scope:CodexScope
-  private turns=new Set<string>()
+  private turns=new Map<string,number>()
   private pairs=new Map<string,Pair|null>()
   private turn?:string
   private at=0
   private limit:number
-  constructor(b:DialogInterval){
+  constructor(private b:DialogInterval,prefix:DialogInterval[]=[]){
     this.scope=new CodexScope(b.threadId,b)
-    this.limit=completeRoot(b)?b.observedTo:0
+    this.limit=completeRoot(b,prefix)?b.observedTo:0
+  }
+  async prime(fd:FileHandle,guard:()=>void){
+    if(!this.limit||!this.b.from)return
+    for await(const lines of batches(fd,this.b.from,guard)){
+      for(const line of lines){
+        if(!this.limit)return
+        this.observe(JSON.parse(line),this.at,this.at+Buffer.byteLength(line)+1)
+      }
+    }
   }
   observe(row:any,offset:number,end:number){
     if(!this.limit)return
-    if(offset!==this.at||!Number.isSafeInteger(end)||end<=offset||end>this.limit||
+    if(offset<this.b.from&&end>this.b.from||offset!==this.at||!Number.isSafeInteger(end)||end<=offset||end>this.limit||
        end-offset>16*1024*1024+1||!this.index(row,offset,end))this.limit=0
     this.at=end
   }
@@ -47,7 +78,7 @@ export class QueuedInputs {
     const event=row.type==='event_msg'
     if(event&&p.type==='task_started'){
       if(!accepted||!p.turn_id||this.turns.has(p.turn_id)||this.turns.size>=65536)return false
-      this.turns.add(p.turn_id)
+      this.turns.set(p.turn_id,offset)
       this.turn=p.turn_id
       return true
     }
@@ -90,7 +121,8 @@ export class QueuedInputs {
     return true
   }
   confirms(user:Line,completed:Line,turn:string):boolean{
-    if(!this.limit||this.at!==this.limit)return false
+    if(!this.limit||this.at!==this.limit||(this.turns.get(turn)??-1)<this.b.from||
+       user.offset<this.b.from||completed.offset<this.b.from)return false
     const text=user.row?.payload?.content?.[0]?.text
     const id=typeof text==='string'&&/\[iapeer deliveryId=([0-9a-f-]{36})\]$/.exec(normalize(text))?.[1]
     const pair=id?this.pairs.get(id):undefined
@@ -100,16 +132,16 @@ export class QueuedInputs {
 
 // Live path only. The caller rechecks the dialog grant after the async
 // scan. A growing or rewritten file during the read is not one snapshot.
-export async function uniqueQueuedInput(b:DialogInterval,user:Line,completed:Line,turn:string):Promise<boolean>{
-  if(!completeRoot(b))return false
+export async function readQueue(b:DialogInterval,prefix:DialogInterval[]=[]){
+  if(!completeRoot(b,prefix))return
   const pin={...b}
   try{
     const fd=await open(pin.path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
     try{
       const before=await fd.stat({bigint:true})
       if(!before.isFile()||before.nlink!==1n||before.size<pin.observedTo||
-         before.dev+':'+before.ino!==pin.fileKey)return false
-      const queue=new QueuedInputs(pin)
+         before.dev+':'+before.ino!==pin.fileKey)return
+      const queue=new QueuedInputs(pin,prefix)
       let at=0
       for await(const lines of batches(fd,pin.observedTo,()=>{})){
         for(const line of lines){
@@ -119,9 +151,8 @@ export async function uniqueQueuedInput(b:DialogInterval,user:Line,completed:Lin
         }
       }
       const after=await lstat(pin.path,{bigint:true})
-      return after.isFile()&&before.dev===after.dev&&before.ino===after.ino&&
-        before.size===after.size&&before.mtimeNs===after.mtimeNs&&before.ctimeNs===after.ctimeNs&&
-        queue.confirms(user,completed,turn)
+      if(after.isFile()&&before.dev===after.dev&&before.ino===after.ino&&
+        before.size===after.size&&before.mtimeNs===after.mtimeNs&&before.ctimeNs===after.ctimeNs)return queue
     }finally{await fd.close()}
-  }catch{return false}
+  }catch{return}
 }

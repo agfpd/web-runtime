@@ -1,9 +1,10 @@
-import {afterEach,beforeEach,expect,test} from 'bun:test'
+import {afterEach,beforeEach,expect,spyOn,test} from 'bun:test'
 import {randomUUID} from 'node:crypto'
 import {chmodSync,mkdirSync,mkdtempSync,renameSync,rmSync,symlinkSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {verifyIapInput} from '../src/iapProof.ts'
+import {InputPairs,verifyIapInput} from '../src/iapProof.ts'
+import {createRichReader} from '../src/activity.ts'
 import {confirmedInputs} from '../src/confirmedInputs.ts'
 import {statSync} from 'node:fs'
 import {dirname} from 'node:path'
@@ -73,6 +74,105 @@ test('bounded proof scan joins both carriers in this turn, not a neighbour or a 
   start.row.payload.turn_id=randomUUID()
   writeFileSync(b.path,bytes())
   expect((await scan()).inputs).toHaveLength(0)
+})
+
+test('interleaved mid-turn deliveries in either order keep their own receipts across polls and on recovery',async()=>{
+  const {b,start,user,completed,r,turn}=fixture()
+  const carrier=()=>{
+    const id=randomUUID(),text=r.message.replace(r.id,id)
+    const u=structuredClone(user.row),c=structuredClone(completed.row)
+    u.payload.content[0].text=c.payload.item.content[0].text=text
+    c.payload.item.id=randomUUID()
+    c.payload.item.client_id=randomUUID()
+    return {id,text,u,c}
+  }
+  // Even identical envelopes have independent native deliveries. The
+  // copied trailer on a different submission must not consume B's item.
+  const a=carrier(),d=carrier(),c=carrier(),e=carrier()
+  const copy=structuredClone(d.u)
+  copy.payload.content[0].text='other seed\n\n'+d.text
+  const meta=line('session_meta',{cwd:b.cwd,id:b.threadId,session_id:b.threadId,source:'vscode',
+    originator:'codex-tui',thread_source:'user'},0).row
+  const first=[meta,start.row,a.u,d.u,c.c,e.c,copy]
+  const rows=[...first,d.c,e.u,c.u,a.c]
+  const bytes=rows.map(x=>JSON.stringify(x)+'\n')
+  const offset=(n:number)=>Buffer.byteLength(bytes.slice(0,n).join(''))
+  mkdirSync(b.cwd)
+  mkdirSync(dirname(b.path),{recursive:true})
+  writeFileSync(b.path,bytes.join(''))
+  const stat=statSync(b.path)
+  b.from=0;b.observedTo=offset(first.length);delete b.to;delete b.endedAt
+  b.fileKey=r.snapshot.rolloutKey=r.codexInput.rolloutKey=stat.dev+':'+stat.ino
+  r.snapshot.offsets=[[b.path,offset(1)]]
+  const expected=[a,d,c,e]
+  for(const {id,text,u} of expected){
+    const codexInput={...r.codexInput,inputOffset:offset(rows.indexOf(u))}
+    writeFileSync(join(root,'acceptance',id+'.json'),JSON.stringify({...r,id,message:text,codexInput}),{mode:0o600})
+  }
+  const live=new Map<string,string>()
+  const reader=createRichReader(b.path,'codex',false,undefined,false,b,undefined,(pin,u,i,t,key)=>{
+    const proof=verifyIapInput(pin,u,i,t)
+    if(proof&&typeof proof!=='string')live.set(proof.deliveryId,key)
+  })!
+  const events=reader.poll()
+  expect(live.size).toBe(0)
+  b.observedTo=stat.size
+  events.push(...reader.poll())
+  expect(events.filter(e=>e.kind==='inbound-step')).toHaveLength(4)
+  expect([...live.keys()]).toEqual([d.id,e.id,c.id,a.id])
+  const {inputs}=await confirmedInputs(b,()=>{})
+  expect(inputs).toHaveLength(4)
+  for(const {id,c} of expected)expect(inputs.find(i=>i.delivery===id)).toMatchObject({
+    item:c.payload.item.id,inputKey:live.get(id),turn,
+  })
+})
+
+test('a copied, suppressed or duplicate half cannot complete another input or cross a turn',()=>{
+  const {b,user,completed,turn}=fixture()
+  b.observedTo=1024*1024
+  let count=0,pos=b.from
+  const pairs=new InputPairs(b,()=>count++)
+  const add=(row:any,key?:string)=>{
+    const offset=pos
+    pos+=Buffer.byteLength(JSON.stringify(row))+1
+    pairs.observe(row,{offset,end:pos},key)
+  }
+  const web=structuredClone(completed.row)
+  web.payload.item.client_id='0d1a0000-0000-8000-8000-000000000000'
+  const continuation=structuredClone(user.row),service=structuredClone(completed.row)
+  continuation.payload.content[0].text=service.payload.item.content[0].text=
+    '[iapeer continuation v1 id='+randomUUID()+']\n\n'+user.row.payload.content[0].text
+  pairs.reset(turn)
+  add(user.row);add(web,'web');add(completed.row,'candidate')
+  pairs.reset(turn)
+  add(completed.row);add(user.row);add(completed.row,'candidate')
+  pairs.reset(turn)
+  add(continuation);add(service,'continuation')
+  add(user.row);add(user.row);add(completed.row,'candidate')
+  pairs.reset(turn)
+  add(completed.row,'candidate');pairs.reset(randomUUID());add(user.row)
+  expect(count).toBe(0)
+  pairs.reset(turn)
+  add(user.row);add(completed.row,'candidate')
+  expect(count).toBe(1)
+})
+
+test('a stalled poll and an oversized gap expire unmatched carriers',()=>{
+  const {b,user,completed,turn}=fixture()
+  b.observedTo=8*1024*1024
+  let count=0
+  const pairs=new InputPairs(b,()=>count++)
+  const clock=spyOn(performance,'now').mockReturnValue(1)
+  try{
+    pairs.reset(turn)
+    pairs.observe(user.row,user)
+    clock.mockReturnValue(60_001)
+    pairs.observe(completed.row,completed,'late')
+    pairs.reset(turn)
+    pairs.observe(user.row,user)
+    pairs.observe(completed.row,{offset:b.observedTo-1000,end:b.observedTo},'distant')
+    expect(count).toBe(0)
+  }finally{clock.mockRestore()}
 })
 
 test('verified pair returns the exact final envelope, never the seed or a quoted envelope',()=>{

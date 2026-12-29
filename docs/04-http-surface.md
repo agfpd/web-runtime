@@ -754,6 +754,10 @@ For managed Codex, Web checks the input and typed user item in the same
 supervised interval against the exact delivered host receipt without a
 manual resolution, including the original submission and native position. A queued
 receipt with no position also requires an unambiguous complete root scan.
+On resume, every byte back to zero must be covered by contiguous closed
+intervals of the same supervisor-bound root. Previous intervals can only
+veto a duplicate: the turn, both carriers and the receipt still have to
+belong to the receiving interval. Batch order does not identify deliveries.
 Web retains a private binding in dialog.sqlite (delivery, native identities,
 content commitment and ordered attachment references). Older activity
 without native input IDs also needs independent evidence from that turn:
@@ -770,6 +774,9 @@ message IDs. It validates the selected recipient, slot and opaque grant;
 only the recorded recipient spool entry with matching bytes may be served.
 Neither outgoing tool arguments nor an envelope quoted in text can grant
 a file. Displaying a party grants no rights to open or control its chat.
+
+On a direct console connection no signed IAP body is requested. A failed
+read through a paired gateway cannot displace an available public preview.
 
 In Detailed mode the paired gateway may pass a separate opaque
 `messageId` on the incoming cause, later incoming messages and outgoing

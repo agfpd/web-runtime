@@ -4,7 +4,7 @@ import {appendFileSync,mkdtempSync,rmSync,statSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import type {DialogInterval} from '../src/dialogBinding.ts'
-import {QueuedInputs,uniqueQueuedInput} from '../src/iapQueue.ts'
+import {QueuedInputs,readQueue,queuedPrefix,samePrefix} from '../src/iapQueue.ts'
 
 let root:string
 beforeEach(()=>{root=mkdtempSync(join(tmpdir(),'iap-queue-'))})
@@ -38,7 +38,7 @@ function fixture(){
       return {row:JSON.parse(line),offset,end:at}
     })
     const u=lines[rows.indexOf(user)],i=lines[rows.indexOf(item)]
-    const check=()=>uniqueQueuedInput(b,u,i,turn)
+    const check=async()=>!!(await readQueue(b))?.confirms(u,i,turn)
     const replay=()=>{
       const queue=new QueuedInputs(b)
       for(const line of lines)queue.observe(line.row,line.offset,line.end)
@@ -110,4 +110,32 @@ test('only the original full records at the exact byte positions count; no posit
   writeFileSync(b.path,lines.map(x=>JSON.stringify(x.row)+'\n').join(''))
   b.fileKey='1:1'
   expect(await check()).toBe(false)
+})
+
+test('resume grants are contiguous and negative only; an earlier delivery copy still vetoes queue proof',async()=>{
+  const {meta,start,user,item,turn,layout,event}=fixture()
+  for(const copy of [false,true]){
+    const other=randomUUID()
+    const before=[meta,event('task_started',{turn_id:other}),...(copy?[structuredClone(user)]:[]),
+      event('task_complete',{turn_id:other})]
+    const {b,u,i,lines}=layout([...before,start,user,item])
+    const cut=lines[before.length].offset
+    const prior={...b,epoch:randomUUID(),observedTo:cut,to:cut,endedAt:1}
+    b.from=cut
+    const chain=queuedPrefix(b,[prior,b])
+    expect(chain).toEqual([prior])
+    expect(samePrefix(chain!,[{...prior,generation:randomUUID()}])).toBe(false)
+    expect(await readQueue(b)).toBeUndefined()
+    expect((await readQueue(b,chain))?.confirms(u,i,turn)).toBe(!copy)
+    for(const change of [{from:1},{to:cut-1,observedTo:cut-1},{to:undefined},{cwd:'elsewhere'},
+      {peer:'other'},{path:'other'},{threadId:other},{directory:'other'},{fileKey:'3:4'}]){
+      const bad={...prior,...change}
+      expect(queuedPrefix(b,[bad,b])).toBeUndefined()
+      expect(await readQueue(b,[bad])).toBeUndefined()
+    }
+    // No task or carrier from the prefix can be promoted, even when its
+    // submission was unique. A new start must be inside the receiving epoch.
+    const off=u.offset
+    expect((await readQueue({...b,from:off},[{...prior,observedTo:off,to:off}]))?.confirms(u,i,turn)).toBe(false)
+  }
 })

@@ -1614,6 +1614,7 @@ type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> :
 
 export interface ActivityEngineOptions {
   witness?:InputWitness
+  ensureInput?:(interval:DialogInterval,key:string)=>void
   env?: NodeJS.ProcessEnv
   log?: (evt: string, fields: Record<string, unknown>) => void
   /** Per-peer gate (the /activity console toggle). */
@@ -1645,6 +1646,7 @@ export class ActivityEngine {
   private listPeers: () => string[]
   private lastMessageId: (peer: string) => number
   private witness?:InputWitness
+  private ensureInput?:ActivityEngineOptions['ensureInput']
   private onTurnComplete: ((turn: StoredTurn) => void) | null
   private ownerPersonality: string
   private lastRecordedTurnEnd: (peer: string) => number
@@ -1665,6 +1667,7 @@ export class ActivityEngine {
     this.lastMessageId = opts.lastMessageId ?? (() => 0)
     this.onTurnComplete = opts.onTurnComplete ?? null
     this.witness=opts.witness
+    this.ensureInput=opts.ensureInput
     this.ownerPersonality = opts.ownerPersonality ?? ''
     this.lastRecordedTurnEnd = opts.lastRecordedTurnEnd ?? (() => 0)
   }
@@ -2143,6 +2146,8 @@ export class ActivityEngine {
     if (raw.kind === 'inbound-step') {
       const route = this.routeInboundStep(watcher, raw)
       if (route === 'drop') return
+      const interval=watcher.reader?.codex?.dialog
+      if(interval&&raw.inputKey)try{this.ensureInput?.(interval,raw.inputKey)}catch{}
       const { kind: _k, boundary: _b, at, ...inb } = raw
       if (route === 'cause') {
         // Причина хода, пойманная ридером раньше скана: та же шапка, тот же вид.
