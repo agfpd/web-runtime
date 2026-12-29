@@ -4,7 +4,7 @@ import { renderLog } from '../history/reconcile.js';
 import { selectedPeer } from '../navigation/select.js';
 import { removeCard } from './pending.js';
 import { checkPending } from './probe.js';
-import { pendingById, pendingRecords, queueAttempt } from './queue.js';
+import { pendingById, pendingRecord, pendingRecords, queueAttempt } from './queue.js';
 import { matches } from './reconcile.js';
 import { $ } from '../ui/dom.js';
 export { blockVault, discardAttempt, discardSavedCard, hasVault, openVault, receiptScope, restorePending, savePending, sealAttempt, storageWarning, vaultBlocked };
@@ -48,8 +48,7 @@ async function sealAttempt(p,replace=false){
   const {prefix,key}=vault;
   const name=prefix+p.chatId, enc=new TextEncoder();
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const {peer,chatId,text,files,at,status}=p;
-  const raw=enc.encode(JSON.stringify({peer,chatId,text,files,at,status}));
+  const raw=enc.encode(JSON.stringify(pendingRecord(p)));
   const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(name)},key,raw);
   const packed=new Uint8Array(12+cipher.byteLength);
   packed.set(iv);packed.set(new Uint8Array(cipher),12);
@@ -110,7 +109,7 @@ async function restorePending(scope,rows,current=()=>true) {
   const historyRows=rows.length?journalMessages():[];
   for(const p of rows.sort((a,b)=>a.at-b.at)){
     if(historyRows.some(m=>matches(m,p))){discardAttempt(p);continue}
-    queueAttempt({peer:p.peer,chatId:p.chatId,text:p.text,files:Number(p.files)||0,at:p.at,
+    queueAttempt({...pendingRecord(p),files:Number(p.files)||0,
       status:p.status==='rejected'?'rejected':'unknown'});
   }
   if(vault && migrated)try{sessionStorage.removeItem(pendingKey)}catch{storageWarning()}

@@ -8,6 +8,7 @@ import { ledgerOrder } from './order.mjs';
 import { hasHistory, hasOlderHistory, historyCutoff, historyFailed, isHistoryLoading, loadOlder, olderError, scheduleOutputRefresh, sessionStartsFor, showingOlder } from './pages.js';
 import { preserveReading, resetReading, syncReading } from './position.js';
 import { ledgerMessages } from './projection.js';
+import { scheduleRead } from './unread.js';
 import { selectedPeer } from '../navigation/select.js';
 import { pendingMarkup } from '../receipts/pending.js';
 import { attachLocalPhotos, groupRow, hasSentCovers, keepTiles } from '../receipts/tail.js';
@@ -30,6 +31,7 @@ function rememberPaintedBlock(node,html){paintedBlocks.set(node,html)}
 function paintedMarkup(node){return paintedRows.get(node)||paintedBlocks.get(node)}
 
 function renderLog(keepScroll,reuse) {
+  scheduleRead();
   // A structural render already consumes all accepted activity, including
   // a turn finished just before its message, rebind or peer switch.
   cancelTurnPaint();

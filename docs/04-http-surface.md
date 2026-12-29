@@ -957,6 +957,29 @@ completed turns using the existing session page then older pages up to the
 known boundary (limited to retained history). The message stream has a
 separate cursor. Neither reconciliation runs on an ordinary tab switch.
 
+### Quoted replies and unread navigation (0.22.78)
+
+Select text in one reply or public turn comment and choose **Ответить**.
+The excerpt belongs to this peer's in-memory draft. Removing it leaves the
+typed answer intact. Sending submits one ordinary message, with a labeled
+quote (each line prefixed by `> `) and a separate answer. Neither part
+is a slash command. The combined text is subject to the normal length and
+delivery checks. No new write endpoint or automatic retry is involved.
+
+The numbered arrow points to the first missed reply in transcript order.
+The separate down arrow goes to the tail. Counts track unique incoming
+message IDs, not work steps, receipts or the owner's messages. A push
+can land after a missed reply: only rows whose start is visible in the
+active chat are cleared. These are local UI hints, not read receipts.
+Installed paired apps retain numeric replay coordinates for the current
+login only (stream head and up to 500 missed IDs, no text or peer names).
+Recovery after discard depends on available storage and retained replay.
+
+On an installed app, a confirmed browser subscription without a matching
+server registration offers a shortcut to notification settings. Reconnecting
+requires an explicit action. Preview permission is separate. Network errors
+and missing browser subscriptions are not evidence of a lost registration.
+
 ### Prepared first screens (0.22.57)
 
 Only a visible, online paired client with a verified session, the 40/12

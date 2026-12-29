@@ -1,4 +1,4 @@
-import { draftFiles, showSendError } from './drafts.js';
+import { draftFiles, draftQuote, showSendError } from './drafts.js';
 import { autosize } from './input.js';
 import { updateSendState } from './send.js';
 import { generation, selected } from './visit.js';
@@ -55,7 +55,7 @@ function hideMenu() {
 function showCommands(all=false) {
   hideMenu();
   const input=$('input'), prefix=input.value.trimStart();
-  if (!selectedPeer || draftFiles.length || (!all && (!prefix.startsWith('/') || /\s/.test(prefix)))) return;
+  if (!selectedPeer || draftFiles.length || draftQuote || (!all && (!prefix.startsWith('/') || /\s/.test(prefix)))) return;
   const menu=$('slashMenu');
   const epoch=generation;
   if(!commands) {
@@ -72,7 +72,7 @@ function showCommands(all=false) {
     item.innerHTML='<span class="cmd">'+esc(cmd)+'</span><span class="hint">'+esc(hint)+'</span>';
     item.addEventListener('mousedown',e=>e.preventDefault());
     item.onclick=()=>{
-      if(epoch!==generation || !commands?.has(cmd) || draftFiles.length) return;
+      if(epoch!==generation || !commands?.has(cmd) || draftFiles.length || draftQuote) return;
       const prev=input.value;
       hideMenu();
       const partial=prev.startsWith('/')&&!/\s/.test(prev)&&[...commands.keys()].some(c=>c.startsWith(prev));

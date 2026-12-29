@@ -1,7 +1,7 @@
 import { bootstrap } from '../app/bootstrap.js';
 import { copyPhotoSize, pauseSubmittedFiles } from '../attachments/staging.js';
 import { loadCommands } from '../composer/commands.js';
-import { recoverDraft, showSendError } from '../composer/drafts.js';
+import { recoverAttempt, showSendError } from '../composer/drafts.js';
 import { renderPeers } from '../fleet/directory.js';
 import { followTail } from '../history/position.js';
 import { selectedPeer } from '../navigation/select.js';
@@ -33,7 +33,7 @@ function reconcilePending(m) {
   savePending();
   return true;
 }
-function beginAttempt(peer,text,files) {
+function beginAttempt(peer,text,files,quoted=false) {
   if(vaultBlocked()){
     showSendError('Not sent · device storage unavailable. Keep this draft.');
     return null;
@@ -43,7 +43,7 @@ function beginAttempt(peer,text,files) {
     void bootstrap();
     return null;
   }
-  const p = {peer,text,files:files.length,originalFiles:files,at:Date.now(),chatId:crypto.randomUUID(),status:'sending'};
+  const p = {peer,text,quoted,files:files.length,originalFiles:files,at:Date.now(),chatId:crypto.randomUUID(),status:'sending'};
   queueAttempt(p);
   if (!savePending()) {
     dropAttempt(p);
@@ -65,7 +65,7 @@ function setVerdict(p,body) {
       discardAttempt(p);
       dropAttempt(p);
       savePending();renderPeers();paintPending(false);
-      recoverDraft(p.peer,p.text,files,message);
+      recoverAttempt(p,files,message);
       return true;
     }
     if(p.peer===selectedPeer && p.text.trimStart().startsWith('/'))loadCommands(p.peer);

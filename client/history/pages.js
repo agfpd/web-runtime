@@ -6,6 +6,7 @@ import { hasRecovery, recoverChat, seedRecovery, streamEpoch } from '../connecti
 import { fetchJson, readGeneration } from '../connection/transport.js';
 import { snapshotAllowed } from '../fleet/snapshot.js';
 import { recordPage, refreshOutputRows } from './journal.js';
+import { inbox } from './inbox.mjs';
 import { ledgerMessages } from './projection.js';
 import { renderLog } from './reconcile.js';
 import { scheduleWarm } from './warm.js';
@@ -71,6 +72,7 @@ function adoptHistory(peer,page){
 
 function mergeMessages(list) {
   return recordPage(list,m=>{
+    inbox.receive(m);
     if (hasPending() && reconcilePending(m) && selectedPeer===m.peer) queueMicrotask(()=>renderLog(true));
   });
 }
@@ -108,6 +110,7 @@ async function loadRecent() {
   // cursor without downloading every chat before one is selected.
   const { status, body } = await fetchJson(meta?.messagePage===40?'/api/messages?limit=1':'/api/messages?limit=300');
   if (status !== 200 || !Array.isArray(body.messages)) return;
+  inbox.seed(body.messages);
   // A late prefetch can win the race with SSE. The stream will then
   // discard that id as already merged, so repaint an open chat here.
   const peer=selectedPeer;

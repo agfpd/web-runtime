@@ -6,17 +6,15 @@ import { peerPreview } from './previews.js';
 import { glyphFor, peerWarnings, runtimeColor, runtimeInk } from './runtime.mjs';
 import { fleetPeers, isHumanPeer, isSystemPeer } from './snapshot.js';
 import { scheduleWarm } from '../history/warm.js';
+import { inbox } from '../history/inbox.mjs';
 import { selectPeer, selectedPeer } from '../navigation/select.js';
 import { needsDeliveryCheck } from '../receipts/queue.js';
 import { $, phoneLayout } from '../ui/dom.js';
 import { ICON_SEARCH } from '../ui/icons.js';
-export { avatarHue, clearUnread, markUnread, mountAvatar, renderPeers, unreadCount };
+export { avatarHue, mountAvatar, renderPeers, unreadCount };
 
-const unreadByPeer=Object.create(null);
 let peerFilter='';
-function unreadCount(peer){return unreadByPeer[peer]||0}
-function markUnread(peer){unreadByPeer[peer]=unreadCount(peer)+1}
-function clearUnread(peer){delete unreadByPeer[peer]}
+function unreadCount(peer){return inbox.count(peer)}
 
 function fmtAgo(epochMs) {
   const s = Math.max(0, Math.floor((Date.now() - epochMs) / 1000));
@@ -211,7 +209,7 @@ for(const id of ['peers','sidebar'])$(id).addEventListener('scroll',()=>{
   if(rowPress&&($('peers').scrollTop!==rowPress.list||$('sidebar').scrollTop!==rowPress.side))cancelRow();
 },{passive:true});
 function renderPeers() {
-  const total=Object.values(unreadByPeer).reduce((a,b)=>a+b,0);
+  const total=fleetPeers().reduce((sum,p)=>sum+unreadCount(p.personality),0);
   $('unreadTotal').textContent=total>99?'99+':total||'';
   const q = peerFilter.trim().toLowerCase();
   const all = fleetPeers()

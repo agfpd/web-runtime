@@ -7,7 +7,7 @@ import { cachedPeer, isolateSurface, localOnly, navigationLocked } from '../conn
 import { allowed } from '../connection/profile.js';
 import { recoverChat } from '../connection/streams.js';
 import { renderChatHeader } from '../dialog/header.js';
-import { clearUnread, renderPeers } from '../fleet/directory.js';
+import { renderPeers } from '../fleet/directory.js';
 import { clearLimits, loadLimits } from '../fleet/limits.js';
 import { cancelHistory, hasHistory, historyFailed, loadPeerHistory } from '../history/pages.js';
 import { restoreReading } from '../history/position.js';
@@ -42,7 +42,6 @@ function selectPeer(name,restoring=false) {
   if(name!==selectedPeer)parkChat();
   selectedPeer = name; $('input').dataset.recipient = name;
   if(localOnly())clearLimits();else loadLimits();
-  clearUnread(name);
   document.body.classList.add('chatting');
   placeSpinner();
   restoreComposer(name);

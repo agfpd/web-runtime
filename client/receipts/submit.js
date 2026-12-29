@@ -1,5 +1,5 @@
 import { hasStagedFile, pauseSubmittedFiles } from '../attachments/staging.js';
-import { recoverDraft, retrySendNotice } from '../composer/drafts.js';
+import { recoverAttempt, retrySendNotice } from '../composer/drafts.js';
 import { gateLocked, pausedTab } from '../connection/gate.js';
 import { healthLabel } from '../connection/health.js';
 import { allowed, feature, full } from '../connection/profile.js';
@@ -133,7 +133,7 @@ async function submitAttempt(p,opts,originalFiles=false) {
       dropAttempt(p);
       pauseSubmittedFiles(p.originalFiles);
       savePending();renderPeers();paintPending(false);
-      recoverDraft(p.peer,p.text,p.originalFiles,retrySendNotice);
+      recoverAttempt(p,p.originalFiles,retrySendNotice);
       return;
     }
     if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)

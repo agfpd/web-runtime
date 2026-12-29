@@ -20,6 +20,8 @@ overrides are deliberately last in their respective style groups.
 | history | history/journal, pages, append, events → order → projection | loaded journal and live turn stream merge here; receipts are a separate suffix |
 | updating visible rows | history/reconcile, warm, position | keyed DOM, parked views and scroll anchors; not a virtual list with fixed row heights |
 | dialog | dialog/messages, markdown, clipboard | markup, literal owner text vs rendered responses; no delivery decisions |
+| replies | composer/selection, quote, drafts | native selection, per-peer excerpt, one literal submission and receipt |
+| unread | history/inbox, unread, position | distinguish delivery, replay and on-screen visibility; never acknowledge by opening a peer |
 | turn | turns/stream → replay → patch, actions, replies, work-blocks, rows | step labels, disclosure and grouping must preserve history order |
 | file | attachments/picker → photo-source, photo → staging → chips; download, incoming, reader | local draft, verified grants, visible media and disposable viewers; no implicit send |
 | submit | composer/drafts, visit, commands, send → receipts/queue, submit, probe, reconcile | no replay of an uncertain POST; vault is not the draft |

@@ -1,5 +1,5 @@
 import { isStagedVideo, photoSizeOf } from '../attachments/staging.js';
-import { draftFiles, recoverDraft, rememberComposer, showSendError } from '../composer/drafts.js';
+import { hasDraft, recoverAttempt, showSendError } from '../composer/drafts.js';
 import { generation, selected } from '../composer/visit.js';
 import { gateLocked } from '../connection/gate.js';
 import { esc, mdLiteral } from '../dialog/markdown.mjs';
@@ -64,8 +64,7 @@ $('pendingConfirm').onclick=e=>{
     removeCard(p);
   }else{
     if(isRecording()){showSendError('Finish editing before copying');return}
-    rememberComposer();
-    recoverDraft(p.peer,p.text,[...(p.originalFiles||[])],
+    recoverAttempt(p,[...(p.originalFiles||[])],
       'Delivery unknown · sending again may duplicate it.'+(p.files&&!p.originalFiles?' Select the attachment again.':''));
   }
 };
@@ -112,12 +111,11 @@ $('log').addEventListener('click',e=>{
   if (e.target.closest('.copy-send')) askPending(p,false);
   if (e.target.closest('.dismiss-send')) askPending(p,true);
   if (e.target.closest('.edit-send') && p.status==='rejected') {
-    if ($('input').value || draftFiles.length) { showSendError('Keep your current draft first'); return; }
+    if (hasDraft()) { showSendError('Keep your current draft first'); return; }
     discardAttempt(p);
     dropAttempt(p);
     renderPeers();
     repaintAttempt(p);
-    rememberComposer();
-    recoverDraft(p.peer,p.text,p.originalFiles||[],p.files&&!p.originalFiles?'Reattach files':'');
+    recoverAttempt(p,p.originalFiles||[],p.files&&!p.originalFiles?'Reattach files':'');
   }
 });

@@ -1,0 +1,24 @@
+/* The action floats outside the selectable log. Its appearance must not
+   move the range or the two native selection handles. */
+#replySelection {
+  position:absolute;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(var(--comp-h) + 8px);
+  padding:0 18px;min-height:var(--tap);border-radius:var(--tap);border:0;
+  background:var(--out-bubble);color:var(--out-bubble-text);font:600 15px system-ui;
+  box-shadow:0 2px 10px #0003;cursor:pointer;user-select:none;-webkit-user-select:none
+}
+#replySelection.above,#chat:has(> #speechNotice:not([hidden])) #replySelection {
+  bottom:auto;top:calc(var(--head-h) + 8px)
+}
+#chat:has(> #replySelection:not([hidden],.above)) #jumps {visibility:hidden}
+#quoteDraft:not([hidden]) {
+  display:flex;align-items:center;gap:var(--row-gap);padding-inline-start:14px;pointer-events:auto;
+  margin-bottom:var(--row-gap);border-radius:18px;
+  color:var(--label);background:var(--cap,color-mix(in srgb,var(--label) 10%,var(--bg)))
+}
+#quoteText {
+  flex:1;min-width:0;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:400 14px/18px system-ui;max-height:36px;padding-inline:9px;border-inline-start:3px solid var(--tint)
+}
+#clearQuote {width:var(--tap);height:var(--tap);flex:none;color:inherit}
+#replySelection:focus-visible,#clearQuote:focus-visible {outline:2px solid var(--tint);outline-offset:2px}
+.msg.out .quoted {font-size:.9em;opacity:.9}

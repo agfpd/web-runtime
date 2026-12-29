@@ -25,7 +25,7 @@ const ambient = new Set(`
   visualViewport window
 `.trim().split(/\s+/))
 
-function inline(file, source, providers, imports) {
+function inline(file, source, providers, imports, bindings) {
   const ast = parse(source, {ecmaVersion: 'latest', sourceType:'module', ranges:true, locations:true})
   const scope = analyze(ast, {ecmaVersion:2024, sourceType:'module'}).scopes[1]
   const fail = (id, reason) => { throw Error(file + ':' + id.loc.start.line + ': ' + reason + ' ' + id.name) }
@@ -35,7 +35,13 @@ function inline(file, source, providers, imports) {
   for (const variable of scope.variables) {
     const id = variable.identifiers[0]
     if (ambient.has(variable.name)) fail(id, 'shadows browser global')
-    if (variable.defs[0].type !== 'ImportBinding') continue
+    if (variable.defs[0].type !== 'ImportBinding') {
+      // A classic script silently lets the last function declaration win,
+      // even in strict mode. Reject that cross-module collision here.
+      if (bindings.has(variable.name)) fail(id, 'also declared in ' + bindings.get(variable.name) + ':')
+      bindings.set(variable.name, file)
+      continue
+    }
     for (const ref of variable.references) if (ref.isWrite()) fail(ref.identifier, 'cannot assign import')
   }
 
@@ -69,7 +75,7 @@ export function assemble(dir = here) {
   const read = file => readFileSync(join(dir, file), 'utf8')
   const pending = new Set(readdirSync(dir, {recursive:true})
     .filter(f => f.includes('/') && /\.(?:html|css|m?js)$/.test(f)))
-  const providers = new Map(), imports = []
+  const providers = new Map(), imports = [], bindings = new Map()
   let section = 'html'
   const html = read('index.html').split('\n').map(line => {
     if (line === '<style>') section = 'css'
@@ -87,7 +93,7 @@ export function assemble(dir = here) {
     if (!(file.endsWith('.' + section) || section === 'js' && file.endsWith('.mjs'))) throw Error('Wrong section: ' + file)
     const src = read(file)
     if (!src.endsWith('\n') || src.includes('\r')) throw Error(file + ': expected LF terminated source')
-    const body = section === 'js' ? inline(file, src, providers, imports) : src
+    const body = section === 'js' ? inline(file, src, providers, imports, bindings) : src
     if (section === 'js') {
       if (/<\/script\b/i.test(body)) throw Error(file + ': unexpected script terminator')
       new Script("'use strict';\n" + body, {filename:file, lineOffset:-1})

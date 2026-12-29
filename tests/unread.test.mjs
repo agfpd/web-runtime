@@ -1,0 +1,55 @@
+import {test,expect} from 'bun:test'
+import {createInbox,unreadLabel} from '../client/history/inbox.mjs'
+
+const reply=(id,props={})=>({id,peer:'echo',dir:'in',text:'same',ts:new Date(id*1000).toISOString(),...props})
+test('initial history is not a delivery; a later event for an already merged row still counts',()=>{
+  const box=createInbox()
+  box.seed([reply(1),reply(2)])
+  box.receive(reply(2))
+  expect(box.count('echo')).toBe(0)
+  box.receive(reply(2),true)
+  box.receive(reply(2),true)
+  expect(box.count('echo')).toBe(1)
+  box.shown('echo',2)
+  box.receive(reply(2),true)
+  expect(box.count('echo')).toBe(0)
+})
+
+test('catch-up, late row, other peer and push landing in the middle of unread messages',()=>{
+  const box=createInbox()
+  box.seed([reply(4)])
+  box.receive(reply(8))
+  expect(box.replayAfter(false)).toBe(4)
+  box.receive(reply(7),true)
+  box.receive(reply(8),true)
+  box.receive(reply(9,{ts:reply(5).ts}),true)
+  box.receive(reply(10,{peer:'other'}),true)
+  expect(box.first('echo')).toBe(9)
+  expect(box.count('echo')).toBe(3)
+  box.shown('other',8)
+  expect(box.has('echo',8)).toBe(true)
+  box.shown('echo',8)
+  expect(box.checkpoint()).toEqual({head:10,holes:[7,9,10]})
+  const next=createInbox()
+  next.open(JSON.parse(JSON.stringify(box.checkpoint())),()=>{})
+  expect(next.replayAfter()).toBe(6)
+  for(const id of [6,7,8,9,10,11])next.receive(reply(id,id===10?{peer:'other'}:{}),true)
+  expect(next.count('echo')).toBe(3)
+  expect(next.count('other')).toBe(1)
+  expect(next.has('echo',8)).toBe(false)
+  expect(next.first('echo')).toBe(7)
+  expect(next.replayAfter(false)).toBe(11)
+})
+
+test('own, service, system and acceptance traffic do not count; media replies do',()=>{
+  const box=createInbox()
+  let id=0
+  for(const attrs of [{dir:'out'},{runtime:'core'},{kind:'system'},{peer:'iapeer-system'},
+    {topic:'delivery-acceptance'},{intelligence:'absent'},{intelligence:'natural'}])
+    box.receive(reply(++id,attrs),true)
+  expect(box.checkpoint().holes).toEqual([])
+  box.receive(reply(++id,{text:'',files:[{}]}),true)
+  expect(box.count('echo')).toBe(1)
+  expect([1,5,11,21,111].map(n=>unreadLabel(n,false))).toEqual(['↓ 1 новое','↓ 5 новых','↓ 11 новых','↓ 21 новое','↓ 111 новых'])
+  expect(unreadLabel(5,true)).toBe('↑ 5 новых')
+})

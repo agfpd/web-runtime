@@ -1,4 +1,4 @@
-export { activeAttempt, dismissAttempt, dropAttempt, hasAttempt, hasPending, needsDeliveryCheck, pendingById, pendingFor, pendingRecords, queueAttempt };
+export { activeAttempt, dismissAttempt, dropAttempt, hasAttempt, hasPending, needsDeliveryCheck, pendingById, pendingFor, pendingRecord, pendingRecords, queueAttempt };
 
 // Keep one object per attempt. Async probes use identity, never a
 // recycled list index or the text of a newer, possibly identical send.
@@ -14,9 +14,10 @@ function pendingById(chatId,peer){
 function needsDeliveryCheck(peer){
   return pendingAttempts.some(p=>p.peer===peer&&['unknown','rejected'].includes(p.status));
 }
-function pendingRecords(){
-  return pendingAttempts.map(({peer,chatId,text,files,at,status})=>({peer,chatId,text,files,at,status}));
+function pendingRecord({peer,chatId,text,quoted,files,at,status}){
+  return {peer,chatId,text,quoted:quoted===true,files,at,status};
 }
+function pendingRecords(){return pendingAttempts.map(pendingRecord)}
 function queueAttempt(p){pendingAttempts.push(p)}
 function dropAttempt(p){
   const index=pendingAttempts.indexOf(p);

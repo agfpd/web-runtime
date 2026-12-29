@@ -1,4 +1,5 @@
 import { isDocumentOpen } from '../attachments/reader.js';
+import { inbox } from './inbox.mjs';
 import { selectedPeer } from '../navigation/select.js';
 import { captureDisclosure, isDisclosurePinned, retainDisclosure, unpinDisclosure } from '../turns/disclosure.js';
 import { alignMessage, isIapPinned, unpinIap } from '../turns/iap.js';
@@ -53,15 +54,14 @@ let lastTop=0;
 const bookmarks=new Map();
 function rememberReading(peer){
   syncReading();
-  if(followTail)bookmarks.delete(peer);
-  else bookmarks.set(peer,{anchor:readingAnchor,top:chatLog.scrollTop});
+  bookmarks.set(peer,{tail:followTail,anchor:readingAnchor||readPosition(),top:chatLog.scrollTop});
 }
 function resetReading(){
   readingAnchor=null;followTail=true;$('latest').hidden=true;
 }
 function restoreReading(peer){
   const saved=bookmarks.get(peer);
-  if(!saved)return;
+  if(!saved||saved.tail&&!inbox.count(peer))return;
   followTail=false;readingAnchor=saved.anchor;
   chatLog.scrollTop=saved.top;
   preserveReading();
@@ -140,6 +140,12 @@ chatLog.addEventListener('scroll',()=>{
 },{passive:true});
 function preserveReading(){
   if(!chatLog.clientHeight || !selectedPeer)return;
+  // Background delivery must not scroll the first missed reply off the
+  // screen before the owner returns. Keep the current viewport instead.
+  if(followTail&&document.hidden&&inbox.count(selectedPeer)){
+    followTail=false;
+    readingAnchor=readPosition();
+  }
   if(retainDisclosure()||alignMessage())return;
   if(press && !press.cancel && press.peer===selectedPeer && press.target.isConnected){
     if(Math.abs(chatLog.scrollTop-press.top)<=1){
@@ -171,12 +177,12 @@ function preserveReading(){
   notePosition();
 }
 
-function centerReply(row){
+function centerReply(row,atStart=false){
   const box=chatLog.getBoundingClientRect(),r=row.getBoundingClientRect();
   const top=Math.max(box.top,$('chatHeader').getBoundingClientRect().bottom)+8;
   const bottom=Math.min(box.bottom,$('composerWrap').getBoundingClientRect().top)-8;
   unpinIap();
   unpinDisclosure();
-  chatLog.scrollTop+=Math.round(r.top-top-Math.max(0,(bottom-top-r.height)/2));
+  chatLog.scrollTop+=Math.round(r.top-top-(atStart?0:Math.max(0,(bottom-top-r.height)/2)));
   notePosition();
 }

@@ -1,0 +1,5 @@
+#pushReconnect {
+  flex:none;position:relative;z-index:1;min-height:var(--tap);cursor:pointer;
+  border:none;padding:6px 14px;background:var(--bg2);color:var(--label);font:14px/18px system-ui
+}
+#pushReconnect b {font-weight:600;color:var(--tint)}

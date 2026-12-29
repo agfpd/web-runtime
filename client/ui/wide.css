@@ -76,7 +76,7 @@
   #composer #input:focus-visible {outline:none}
   #island:has(#input:focus-visible){outline:1px solid color-mix(in srgb,var(--tint) 70%,transparent)}
   #composer #sendBtn.ready {background:var(--accent)}
-  #latest {right:var(--gutter)}
+  #jumps {right:var(--gutter)}
   #refreshSpinner {left:calc(var(--side) + (100% - var(--side))/2 - 8px);top:33px}
   #peerPill>canvas.refraction,#island>canvas.refraction,#latest>canvas.refraction {
     position:absolute;inset:0;z-index:-1;width:100%;height:100%;border-radius:inherit;pointer-events:none}

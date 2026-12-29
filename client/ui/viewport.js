@@ -2,6 +2,7 @@ import { reserveStill } from '../attachments/album.js';
 import { autosize } from '../composer/input.js';
 import { protectedView } from '../connection/gate.js';
 import { preserveReading } from '../history/position.js';
+import { scheduleRead } from '../history/unread.js';
 import { $, chatEl, chatLog, composerWrap, phoneLayout, touchScreen } from './dom.js';
 export { scheduleViewport };
 
@@ -81,10 +82,10 @@ chatLog.addEventListener('load', e=>{
 // (composer grows with the textarea/chips/recording bar).
 if (window.ResizeObserver) {
   const alerts=new ResizeObserver(()=>{
-    const h=($('notices')?.offsetHeight||0)+($('approvals')?.offsetHeight||0);
+    const h=['notices','approvals','pushReconnect'].reduce((sum,id)=>sum+($(id)?.offsetHeight||0),0);
     $('sidebar')?.style.setProperty('--alerts-h',h+'px');
   });
-  for(const id of ['notices','approvals'])alerts.observe($(id),{box:'border-box'});
+  for(const id of ['notices','approvals','pushReconnect'])alerts.observe($(id),{box:'border-box'});
   new ResizeObserver(()=>{
     // Revocation can clear the Gate document before this frame.
     const h=$('legend')?.offsetHeight;
@@ -102,6 +103,7 @@ if (window.ResizeObserver) {
     chatEl.style.setProperty('--head-h',h+'px');
     chatEl.style.setProperty('--comp-h',c+'px');
     preserveReading();
+    scheduleRead();
   });
   ro.observe(chatEl);
   ro.observe($('chatHeader'), {box:'border-box'});

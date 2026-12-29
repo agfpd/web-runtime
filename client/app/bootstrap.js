@@ -9,6 +9,7 @@ import { connectActivitySummary, hasPeerActivity } from '../fleet/activity.js';
 import { loadLimits } from '../fleet/limits.js';
 import { loadSnapshot, scheduleSnapshotRefetch } from '../fleet/snapshot.js';
 import { historyFailed, loadPeerHistory, loadRecent } from '../history/pages.js';
+import { openInbox } from '../history/unread.js';
 import { selectedPeer } from '../navigation/select.js';
 import { initNotices, loadNotices } from '../notices/notices.js';
 import { initPush } from '../push/init.js';
@@ -68,6 +69,7 @@ async function bootstrap(){
           loadVoiceHealth();loadApprovals();
           initNotices();
         }
+        openInbox();
         initPush();
         connectFleetEvents();connectActivitySummary();connectStream();loadRecent();
         return;

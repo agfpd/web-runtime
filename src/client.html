@@ -728,7 +728,8 @@ body:not([data-access=gate]) #lab-logout {display:none!important}
 
 #healthBtn{color:var(--tint);background:none;font:inherit;border:none;min-height:44px;cursor:pointer;flex:none}
 #healthRows{white-space:pre-line;line-height:1.6;overflow-wrap:anywhere}
-#latest { position:absolute;bottom:calc(var(--comp-h) + 8px);right:14px;z-index:2;width:44px;height:44px;border-radius:50%;border:1px solid var(--separator);background:var(--bg);color:var(--tint);font:24px system-ui;box-shadow:0 2px 10px #0003;cursor:pointer }
+#jumps {position:absolute;bottom:calc(var(--comp-h) + 8px);right:14px;z-index:2;display:flex;gap:8px}
+#jumps button {position:relative;height:var(--tap);min-width:var(--tap);border-radius:var(--tap);border:1px solid var(--separator);background:var(--bg);color:var(--tint);font:24px system-ui;box-shadow:0 2px 10px #0003;cursor:pointer}
 #detailBtn {font:inherit;cursor:pointer;color:var(--tint);background:none;border:none;min-height:44px}
 #detailDialog {width:min(340px,90vw)}
 #detailDialog button {font:inherit;min-height:44px}
@@ -1349,7 +1350,7 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
 @media(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse){
   #peerPill {grid-template-columns:minmax(0,1fr) min(45vw,178px) minmax(0,1fr)}
   #chatPeer {line-height:20px}
-  #latest {right:var(--rail)}
+  #jumps {right:var(--rail)}
   #island {max-width:none}
   #composer #sendBtn.ready {border:0}
   html.short #chatHeader {padding-inline:var(--rail)}
@@ -1366,7 +1367,7 @@ body:not(.detailed) #log .turn .private .thdr:not(.iap-toggle) .chev {display:no
     html.short #chips {padding-block:0;--tile:var(--tap)}
     html.short #chips .file-chip {min-height:var(--tap)}
     html.short #composerWrap {padding-top:0}
-    html.short #latest {bottom:var(--comp-h)}
+    html.short #jumps {bottom:var(--comp-h)}
   }
   #composerWrap {padding-bottom:max(6px,var(--safe-b))}
   html:not(.short) #chatHeader::before,html:not(.short) #composerWrap::after {
@@ -1743,7 +1744,7 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
   #composer #input:focus-visible {outline:none}
   #island:has(#input:focus-visible){outline:1px solid color-mix(in srgb,var(--tint) 70%,transparent)}
   #composer #sendBtn.ready {background:var(--accent)}
-  #latest {right:var(--gutter)}
+  #jumps {right:var(--gutter)}
   #refreshSpinner {left:calc(var(--side) + (100% - var(--side))/2 - 8px);top:33px}
   #peerPill>canvas.refraction,#island>canvas.refraction,#latest>canvas.refraction {
     position:absolute;inset:0;z-index:-1;width:100%;height:100%;border-radius:inherit;pointer-events:none}
@@ -1782,6 +1783,41 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
     #limits .limit-sep {display:none}
   }
 }
+#jumps #firstUnread {
+  font:600 15px/20px system-ui;padding:0 16px;white-space:nowrap;
+  color:var(--out-bubble-text);background:var(--out-bubble);border-color:transparent
+}
+#jumps button:focus-visible {outline:2px solid var(--tint);outline-offset:2px}
+#log .msg.unread-target {outline:2px solid var(--tint);outline-offset:2px}
+/* The action floats outside the selectable log. Its appearance must not
+   move the range or the two native selection handles. */
+#replySelection {
+  position:absolute;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(var(--comp-h) + 8px);
+  padding:0 18px;min-height:var(--tap);border-radius:var(--tap);border:0;
+  background:var(--out-bubble);color:var(--out-bubble-text);font:600 15px system-ui;
+  box-shadow:0 2px 10px #0003;cursor:pointer;user-select:none;-webkit-user-select:none
+}
+#replySelection.above,#chat:has(> #speechNotice:not([hidden])) #replySelection {
+  bottom:auto;top:calc(var(--head-h) + 8px)
+}
+#chat:has(> #replySelection:not([hidden],.above)) #jumps {visibility:hidden}
+#quoteDraft:not([hidden]) {
+  display:flex;align-items:center;gap:var(--row-gap);padding-inline-start:14px;pointer-events:auto;
+  margin-bottom:var(--row-gap);border-radius:18px;
+  color:var(--label);background:var(--cap,color-mix(in srgb,var(--label) 10%,var(--bg)))
+}
+#quoteText {
+  flex:1;min-width:0;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:400 14px/18px system-ui;max-height:36px;padding-inline:9px;border-inline-start:3px solid var(--tint)
+}
+#clearQuote {width:var(--tap);height:var(--tap);flex:none;color:inherit}
+#replySelection:focus-visible,#clearQuote:focus-visible {outline:2px solid var(--tint);outline-offset:2px}
+.msg.out .quoted {font-size:.9em;opacity:.9}
+#pushReconnect {
+  flex:none;position:relative;z-index:1;min-height:var(--tap);cursor:pointer;
+  border:none;padding:6px 14px;background:var(--bg2);color:var(--label);font:14px/18px system-ui
+}
+#pushReconnect b {font-weight:600;color:var(--tint)}
 </style>
 </head>
 <body>
@@ -1833,6 +1869,7 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
       <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="Поиск" autocomplete="off"></div>
     </div>
     <div id="fleetLoad" role="status" hidden></div>
+    <button id="pushReconnect" type="button" aria-haspopup="dialog" aria-controls="pushDialog" hidden>Уведомления не подключены · <b>Подключить</b></button>
     <div id="pendingWarning" role="alert" hidden>Some pending messages could not be recovered or cleared. Check history before sending.</div>
     <div id="peers"></div><div id="emptySearch" hidden>Ничего не найдено</div>
     <div id="legend"></div>
@@ -1850,13 +1887,22 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
       <section id="limitDetails" lang="ru" aria-label="Лимиты по средам" tabindex="0" hidden></section>
       <div id="warnList"></div>
     </div>
-    <button id="latest" hidden aria-label="Jump to latest message">↓</button><div id="log" role="region" aria-label="Chat history"><div id="empty">select a peer to chat</div></div>
+    <div id="jumps">
+      <button type="button" id="firstUnread" hidden></button>
+      <button type="button" id="latest" hidden aria-label="К последнему сообщению">↓</button>
+    </div>
+    <div id="log" role="region" aria-label="Chat history"><div id="empty">select a peer to chat</div></div>
+    <button type="button" id="replySelection" lang="ru" hidden>Ответить</button>
     <div id="dropOverlay">drop files to attach</div>
     <div id="speechNotice" hidden><span id="speechStatus" role="status"></span><button id="speechRetry" hidden>Слушать</button><button id="speechClose" aria-label="Закрыть">✕</button></div>
     <div id="composerWrap">
       <div id="slashMenu"></div>
       <div id="waitSend" role="status" hidden>Отправим после загрузки<button type="button" id="cancelWait">Отменить</button></div>
       <div id="sendError" role="status"></div>
+      <div id="quoteDraft" lang="ru" hidden>
+        <div id="quoteText" role="blockquote" aria-label="Цитата" dir="auto"></div>
+        <button type="button" id="clearQuote" class="iconbtn" aria-label="Убрать цитату"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+      </div>
       <div id="island" class="bar">
       <div id="chips"></div>
       <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>
@@ -1898,9 +1944,9 @@ body:not([data-access])>#refreshSpinner{left:calc(50% - 8px);top:calc(env(safe-a
     <p id="previewStatus" role="status"></p>
     <button type="button" id="previewRevoke" hidden>Turn off preview permission</button>
   </div>
-  <button type="button" id="pushEnable" hidden>Enable</button>
-  <button type="button" id="pushDisable" hidden>Disable</button>
-  <button type="button" id="pushClose" autofocus>Close</button>
+  <button type="button" id="pushEnable" hidden>Подключить</button>
+  <button type="button" id="pushDisable" hidden>Отключить</button>
+  <button type="button" id="pushClose" autofocus>Закрыть</button>
 </dialog>
 <dialog id="detailDialog" aria-labelledby="detailTitle">
 <b id="detailTitle">Enable Detailed mode everywhere?</b>
@@ -2588,11 +2634,8 @@ function livePreview(m){
   previews.set(m.peer,{peer:m.peer,id:m.id,ts:m.ts,dir:m.dir,text:Array.from(m.text.trim().replace(/\s+/g,' ').slice(0,321)).slice(0,160).join('')});
   renderPeers();
 }
-const unreadByPeer=Object.create(null);
 let peerFilter='';
-function unreadCount(peer){return unreadByPeer[peer]||0}
-function markUnread(peer){unreadByPeer[peer]=unreadCount(peer)+1}
-function clearUnread(peer){delete unreadByPeer[peer]}
+function unreadCount(peer){return inbox.count(peer)}
 
 function fmtAgo(epochMs) {
   const s = Math.max(0, Math.floor((Date.now() - epochMs) / 1000));
@@ -2787,7 +2830,7 @@ for(const id of ['peers','sidebar'])$(id).addEventListener('scroll',()=>{
   if(rowPress&&($('peers').scrollTop!==rowPress.list||$('sidebar').scrollTop!==rowPress.side))cancelRow();
 },{passive:true});
 function renderPeers() {
-  const total=Object.values(unreadByPeer).reduce((a,b)=>a+b,0);
+  const total=fleetPeers().reduce((sum,p)=>sum+unreadCount(p.personality),0);
   $('unreadTotal').textContent=total>99?'99+':total||'';
   const q = peerFilter.trim().toLowerCase();
   const all = fleetPeers()
@@ -2910,6 +2953,76 @@ function refreshOutputRows(peer,pending,body){
   }
   return repaint;
 }
+// Seen is a set, not "everything up to the last visible id". A push or a
+// jump to the tail can expose a later reply while skipping a whole screen.
+function createInbox(){
+  const pending=new Map(), observed=new Set();
+  let baseline=null, prior=0, head=0, holes=new Set(), changed=()=>{};
+  const valid=id=>Number.isSafeInteger(id)&&id>0;
+  function open(checkpoint,onChange){
+    changed=onChange;
+    if(!valid(checkpoint?.head)||!Array.isArray(checkpoint.holes))return;
+    baseline=prior=head=checkpoint.head;
+    holes=new Set(checkpoint.holes.filter(id=>valid(id)&&id<=head));
+  }
+  // Only the unscoped initial read and stream are global replay anchors.
+  // A fast POST receipt or a scoped history page must not skip another chat.
+  function seed(rows){
+    if(baseline!==null)return;
+    const id=rows.at(-1)?.id;
+    if(!valid(id))return;
+    baseline=id;
+    head=Math.max(head,id);
+    changed();
+  }
+  function receive(m,stream=false){
+    const id=m?.id;
+    if(!valid(id))return;
+    if(stream&&id>head){head=id;changed()}
+    // An initial page can beat the first live event to the journal. Its
+    // last id is not proof that this document already showed the event.
+    const old=stream?id<=prior:baseline===null||id<=baseline;
+    if(observed.has(id)||old&&!holes.has(id))return;
+    if(m.dir!=='in'||m.kind||!m.peer||m.peer==='iapeer-system'||m.runtime==='core'||
+       m.topic==='delivery-acceptance'||m.intelligence==='absent'||m.intelligence==='natural')return;
+    observed.add(id);
+    holes.add(id);
+    if(!pending.has(m.peer))pending.set(m.peer,new Map());
+    pending.get(m.peer).set(id,Date.parse(m.ts)||0);
+    changed(true);
+  }
+  function shown(peer,id){
+    const rows=pending.get(peer);
+    if(!rows?.delete(id))return;
+    if(!rows.size)pending.delete(peer);
+    holes.delete(id);
+    changed(true);
+  }
+  function first(peer){
+    let firstId,earliest;
+    for(const [id,t] of pending.get(peer)||[]){
+      if(!firstId||t<earliest||t===earliest&&id<firstId){firstId=id;earliest=t}
+    }
+    return firstId;
+  }
+  function checkpoint(){
+    return {head,holes:[...holes].filter(id=>id<=head).slice(-500)};
+  }
+  function replayAfter(cold=true){
+    if(!cold)return head;
+    let after=head;
+    for(const id of holes)after=Math.min(after,Math.max(1,id-1));
+    return after;
+  }
+  return {open,seed,receive,shown,first,checkpoint,replayAfter,
+    count:peer=>pending.get(peer)?.size||0,
+    has:(peer,id)=>!!pending.get(peer)?.has(id)};
+}
+const inbox=createInbox();
+function unreadLabel(n,above){
+  const singular=n%10===1&&n%100!==11;
+  return (above?'↑ ':'↓ ')+n+(singular?' новое':' новых');
+}
 // A scoped page grants local reading. Speculation and live deliveries by
 // themselves never move either of the two older-page cursors.
 const historyLoaded = Object.create(null);
@@ -2964,6 +3077,7 @@ function adoptHistory(peer,page){
 
 function mergeMessages(list) {
   return recordPage(list,m=>{
+    inbox.receive(m);
     if (hasPending() && reconcilePending(m) && selectedPeer===m.peer) queueMicrotask(()=>renderLog(true));
   });
 }
@@ -3001,6 +3115,7 @@ async function loadRecent() {
   // cursor without downloading every chat before one is selected.
   const { status, body } = await fetchJson(meta?.messagePage===40?'/api/messages?limit=1':'/api/messages?limit=300');
   if (status !== 200 || !Array.isArray(body.messages)) return;
+  inbox.seed(body.messages);
   // A late prefetch can win the race with SSE. The stream will then
   // discard that id as already merged, so repaint an open chat here.
   const peer=selectedPeer;
@@ -3400,6 +3515,42 @@ function fileCard(filename,attrs,bytes){
     '<button class="bound-file document"'+attrs+title+' aria-label="Открыть '+esc(name)+'">'+details+'</button>'+
     '<button class="file-share" title="Share / Save" aria-label="Share / Save '+esc(name)+'">'+FILE_SHARE+'</button></div>';
 }
+// The draft preview and the wire use the same excerpt. Keep literal code,
+// but don't reproduce transport delimiters or invisible line/direction
+// controls which could put a forged instruction outside the quotation.
+function quoteExcerpt(text){
+  const lines=text.replace(/\r\n?|[\u0085\u2028\u2029]/g,'\n');
+  let start=0,end=lines.length;
+  while(lines[start]==='\n')start++;
+  while(end>start&&lines[end-1]==='\n')end--;
+  return lines.slice(start,end)
+    .replace(/<(?=\/?(?:iap|msg|attachments?|message)\b|!\[CDATA\[)/gi,'‹')
+    .replace(/\]\]>/g,']]›').replace(/\[(?=iapeer\b)/gi,'⟦')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,
+      c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+}
+const quoteHeading='Цитата из чата:\n',replyHeading='\n\nОтвет:\n';
+function composeReply(text,quote){
+  return quote?quoteHeading+'> '+quoteExcerpt(quote).replaceAll('\n','\n> ')+replyHeading+text:text;
+}
+
+// Reopen only the exact shape we wrote, never search for commands inside.
+// Every line of the excerpt is marked, even blank lines and "Ответ:".
+function replyParts(message){
+  if(typeof message!=='string'||!message.startsWith(quoteHeading))return;
+  const at=message.indexOf(replyHeading,quoteHeading.length);
+  if(at<0)return;
+  const lines=message.slice(quoteHeading.length,at).split('\n');
+  if(!lines.every(line=>line.startsWith('> ')))return;
+  const quote=lines.map(line=>line.slice(2)).join('\n');
+  if(!quote.trim()||quoteExcerpt(quote)!==quote)return;
+  return {quote,text:message.slice(at+replyHeading.length)};
+}
+function receiptDraft({quoted,text}){
+  // A hand-typed lookalike is still the owner's literal draft, not a
+  // detachable quote that could expose a leading slash in the answer.
+  return (quoted===true&&replyParts(text))||{text,quote:''};
+}
 let clockFormatter;
 function fmtTs(iso) {
   try {
@@ -3410,6 +3561,14 @@ function fmtTs(iso) {
 }
 
 // ── message rendering ────────────────────────────────────────────────────────
+function sentText(message){
+  if(!message)return '';
+  const reply=replyParts(message);
+  // Preserve the exact literal, including labels, for native copying.
+  if(!reply)return '<p>'+mdLiteral(message)+'</p>';
+  const end=message.length-reply.text.length;
+  return '<p><span class="quoted">'+esc(message.slice(0,end))+'</span>'+mdLiteral(reply.text)+'</p>';
+}
 function renderMessage(m, fresh, attempt, recipient) {
   if (m.kind === 'system') {
     return '<div class="sysnote" data-row="' + m.id + '" data-execution="' + esc(m.execution||'unknown') + '">' + esc(m.text) + ' · ' + esc(fmtTs(m.ts)) + '</div>';
@@ -3440,7 +3599,7 @@ function renderMessage(m, fresh, attempt, recipient) {
   return '<div class="msg ' + esc(m.dir) + (prose?' prose':'') + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
     (attempt?' pending optimistic '+attempt.status+'" data-chat-id="'+esc(attempt.chatId)+'">':'" data-row="'+m.id+'">') +
     album(images,photoSizeOf(attempt||m))+'<div class="mtext md">'+
-    (m.dir==='out'?(m.text?'<p>'+mdLiteral(m.text)+'</p>':''):renderMarkdown(m.text))+'</div>' + atts +
+    (m.dir==='out'?sentText(m.text):renderMarkdown(m.text))+'</div>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span>'+(attempt?uploadControl(attempt):'')+'</div>';
 }
 
@@ -3458,9 +3617,10 @@ function pendingById(chatId,peer){
 function needsDeliveryCheck(peer){
   return pendingAttempts.some(p=>p.peer===peer&&['unknown','rejected'].includes(p.status));
 }
-function pendingRecords(){
-  return pendingAttempts.map(({peer,chatId,text,files,at,status})=>({peer,chatId,text,files,at,status}));
+function pendingRecord({peer,chatId,text,quoted,files,at,status}){
+  return {peer,chatId,text,quoted:quoted===true,files,at,status};
 }
+function pendingRecords(){return pendingAttempts.map(pendingRecord)}
 function queueAttempt(p){pendingAttempts.push(p)}
 function dropAttempt(p){
   const index=pendingAttempts.indexOf(p);
@@ -3517,8 +3677,7 @@ async function sealAttempt(p,replace=false){
   const {prefix,key}=vault;
   const name=prefix+p.chatId, enc=new TextEncoder();
   const iv=crypto.getRandomValues(new Uint8Array(12));
-  const {peer,chatId,text,files,at,status}=p;
-  const raw=enc.encode(JSON.stringify({peer,chatId,text,files,at,status}));
+  const raw=enc.encode(JSON.stringify(pendingRecord(p)));
   const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(name)},key,raw);
   const packed=new Uint8Array(12+cipher.byteLength);
   packed.set(iv);packed.set(new Uint8Array(cipher),12);
@@ -3579,7 +3738,7 @@ async function restorePending(scope,rows,current=()=>true) {
   const historyRows=rows.length?journalMessages():[];
   for(const p of rows.sort((a,b)=>a.at-b.at)){
     if(historyRows.some(m=>matches(m,p))){discardAttempt(p);continue}
-    queueAttempt({peer:p.peer,chatId:p.chatId,text:p.text,files:Number(p.files)||0,at:p.at,
+    queueAttempt({...pendingRecord(p),files:Number(p.files)||0,
       status:p.status==='rejected'?'rejected':'unknown'});
   }
   if(vault && migrated)try{sessionStorage.removeItem(pendingKey)}catch{storageWarning()}
@@ -3608,7 +3767,7 @@ function reconcilePending(m) {
   savePending();
   return true;
 }
-function beginAttempt(peer,text,files) {
+function beginAttempt(peer,text,files,quoted=false) {
   if(vaultBlocked()){
     showSendError('Not sent · device storage unavailable. Keep this draft.');
     return null;
@@ -3618,7 +3777,7 @@ function beginAttempt(peer,text,files) {
     void bootstrap();
     return null;
   }
-  const p = {peer,text,files:files.length,originalFiles:files,at:Date.now(),chatId:crypto.randomUUID(),status:'sending'};
+  const p = {peer,text,quoted,files:files.length,originalFiles:files,at:Date.now(),chatId:crypto.randomUUID(),status:'sending'};
   queueAttempt(p);
   if (!savePending()) {
     dropAttempt(p);
@@ -3640,7 +3799,7 @@ function setVerdict(p,body) {
       discardAttempt(p);
       dropAttempt(p);
       savePending();renderPeers();paintPending(false);
-      recoverDraft(p.peer,p.text,files,message);
+      recoverAttempt(p,files,message);
       return true;
     }
     if(p.peer===selectedPeer && p.text.trimStart().startsWith('/'))loadCommands(p.peer);
@@ -3847,7 +4006,7 @@ async function submitAttempt(p,opts,originalFiles=false) {
       dropAttempt(p);
       pauseSubmittedFiles(p.originalFiles);
       savePending();renderPeers();paintPending(false);
-      recoverDraft(p.peer,p.text,p.originalFiles,retrySendNotice);
+      recoverAttempt(p,p.originalFiles,retrySendNotice);
       return;
     }
     if (status===200 && (body?.ok===true || body?.message?.kind==='system') && matches(body?.message,p) && Number.isSafeInteger(body.message.id)
@@ -3919,8 +4078,7 @@ $('pendingConfirm').onclick=e=>{
     removeCard(p);
   }else{
     if(isRecording()){showSendError('Finish editing before copying');return}
-    rememberComposer();
-    recoverDraft(p.peer,p.text,[...(p.originalFiles||[])],
+    recoverAttempt(p,[...(p.originalFiles||[])],
       'Delivery unknown · sending again may duplicate it.'+(p.files&&!p.originalFiles?' Select the attachment again.':''));
   }
 };
@@ -3967,13 +4125,12 @@ $('log').addEventListener('click',e=>{
   if (e.target.closest('.copy-send')) askPending(p,false);
   if (e.target.closest('.dismiss-send')) askPending(p,true);
   if (e.target.closest('.edit-send') && p.status==='rejected') {
-    if ($('input').value || draftFiles.length) { showSendError('Keep your current draft first'); return; }
+    if (hasDraft()) { showSendError('Keep your current draft first'); return; }
     discardAttempt(p);
     dropAttempt(p);
     renderPeers();
     repaintAttempt(p);
-    rememberComposer();
-    recoverDraft(p.peer,p.text,p.originalFiles||[],p.files&&!p.originalFiles?'Reattach files':'');
+    recoverAttempt(p,p.originalFiles||[],p.files&&!p.originalFiles?'Reattach files':'');
   }
 });
 
@@ -4248,6 +4405,7 @@ function rememberPaintedBlock(node,html){paintedBlocks.set(node,html)}
 function paintedMarkup(node){return paintedRows.get(node)||paintedBlocks.get(node)}
 
 function renderLog(keepScroll,reuse) {
+  scheduleRead();
   // A structural render already consumes all accepted activity, including
   // a turn finished just before its message, rebind or peer switch.
   cancelTurnPaint();
@@ -4436,6 +4594,18 @@ $('peerWarn').addEventListener('click', e => { e.stopPropagation(); $('warnList'
 // Session memory only: never copy console drafts to persistent web storage.
 const drafts = new Map();
 const unsent = new Map();
+let draftQuote='';
+function replaceQuote(quote){
+  draftQuote=quote;
+  $('quoteText').textContent=quote;
+  $('quoteText').scrollTop=0;
+  $('quoteDraft').hidden=!quote;
+  if(quote)$('input').setAttribute('aria-describedby','quoteText');
+  else $('input').removeAttribute('aria-describedby');
+}
+function hasDraft(){
+  return !!($('input').value||draftQuote||draftFiles.length);
+}
 // A send captures one immutable batch. Replacing (even with the same
 // files) invalidates a deferred send without disturbing saved drafts.
 let draftFiles=Object.freeze([]);
@@ -4465,19 +4635,25 @@ function showSendError(text,validation=false) {
   el.style.display = text ? 'block' : 'none';
   showRecovery();
 }
-function recoverDraft(peer, text, files, reason) {
+function recoverAttempt(p,files,reason){
+  const {text,quote}=receiptDraft(p);
+  recoverDraft(p.peer,text,files,reason,quote);
+}
+function recoverDraft(peer, text, files, reason, quote='') {
+  // Edits since the send are still in the field, not in the saved map.
+  if(selectedPeer===peer)rememberComposer();
   const d = drafts.get(peer) || { text: '', files: [] };
-  if (!d.text && !d.files.length) {
-    Object.assign(d, { text, files, start: text.length, end: text.length });
+  if (!d.text && !d.quote && !d.files.length) {
+    Object.assign(d, { text, quote, files, start: text.length, end: text.length });
   } else {
     // Never splice a failed command or attachments into a newer draft.
     if (!unsent.has(peer)) unsent.set(peer, []);
-    unsent.get(peer).push({ text, files, error: reason });
+    unsent.get(peer).push({ text, quote, files, error: reason });
   }
   d.error = reason;
   drafts.set(peer, d);
   if (selectedPeer === peer) {
-    if (!$('input').value && !draftFiles.length) restoreComposer(peer);
+    if (!hasDraft()) restoreComposer(peer);
     else showSendError(reason);
     updateSendState();
   }
@@ -4491,7 +4667,7 @@ function showRecovery() {
   button.onclick = () => {
     cancelWait('черновик изменён');
     const d = queue.shift();
-    if ($('input').value || draftFiles.length) queue.push({ text: $('input').value, files: draftFiles, error: $('sendError').dataset.reason });
+    if (hasDraft()) queue.push({ text: $('input').value, quote:draftQuote, files: draftFiles, error: $('sendError').dataset.reason });
     drafts.set(peer, d);
     restoreComposer(peer);
     updateSendState();
@@ -4503,13 +4679,14 @@ function rememberComposer() {
   if (!selectedPeer) return;
   const input = $('input');
   rememberReading(selectedPeer);
-  drafts.set(selectedPeer, { text: input.value, files: draftFiles, error: $('sendError').dataset.reason,
+  drafts.set(selectedPeer, { text: input.value, quote:draftQuote, files: draftFiles, error: $('sendError').dataset.reason,
     start: input.selectionStart, end: input.selectionEnd });
 }
 function restoreComposer(name) {
   const d = drafts.get(name);
   const input = $('input');
   input.value = d?.text || '';
+  replaceQuote(d?.quote||'');
   replaceDraftFiles(d?.files || []);
   showSendError(d?.error);
   renderChips();
@@ -4731,7 +4908,6 @@ function selectPeer(name,restoring=false) {
   if(name!==selectedPeer)parkChat();
   selectedPeer = name; $('input').dataset.recipient = name;
   if(localOnly())clearLimits();else loadLimits();
-  clearUnread(name);
   document.body.classList.add('chatting');
   placeSpinner();
   restoreComposer(name);
@@ -4776,11 +4952,7 @@ function appendLive(m) {
   }
   anchorReplyTurn(m);
   const reconciled = reconcilePending(m);
-  if (m.dir === 'in' && m.kind !== 'system' && m.peer !== selectedPeer) {
-    markUnread(m.peer);
-    renderPeers();
-  }
-  else if (m.peer!==selectedPeer) renderPeers();
+  if (m.peer!==selectedPeer) renderPeers();
   if (m.peer !== selectedPeer || !hasHistory(m.peer)) return;
   const nearBottom = syncReading();
   // Even a pure tail append can replace an earlier public answer or
@@ -6501,6 +6673,7 @@ function selected(peer,epoch) {
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
 }
 function resetComposer() {
+  clearReplySelection();
   cancelWait('чат закрыт');
   closeDraftPhoto();
   stopDownload();
@@ -6560,7 +6733,7 @@ function hideMenu() {
 function showCommands(all=false) {
   hideMenu();
   const input=$('input'), prefix=input.value.trimStart();
-  if (!selectedPeer || draftFiles.length || (!all && (!prefix.startsWith('/') || /\s/.test(prefix)))) return;
+  if (!selectedPeer || draftFiles.length || draftQuote || (!all && (!prefix.startsWith('/') || /\s/.test(prefix)))) return;
   const menu=$('slashMenu');
   const epoch=generation;
   if(!commands) {
@@ -6577,7 +6750,7 @@ function showCommands(all=false) {
     item.innerHTML='<span class="cmd">'+esc(cmd)+'</span><span class="hint">'+esc(hint)+'</span>';
     item.addEventListener('mousedown',e=>e.preventDefault());
     item.onclick=()=>{
-      if(epoch!==generation || !commands?.has(cmd) || draftFiles.length) return;
+      if(epoch!==generation || !commands?.has(cmd) || draftFiles.length || draftQuote) return;
       const prev=input.value;
       hideMenu();
       const partial=prev.startsWith('/')&&!/\s/.test(prev)&&[...commands.keys()].some(c=>c.startsWith(prev));
@@ -6712,7 +6885,7 @@ function advanceWait(){
   if(!selected(job.peer,job.epoch)||job.family!==receiptScope||gateLocked()||
       (!full&&window.gateVerifiedFamily&&window.gateVerifiedFamily!==job.family)||
       navigator.onLine===false||Date.now()>=job.deadline)return cancelWait('связь прервана');
-  if(job.files!==draftFiles||job.original!==$('input').value||
+  if(job.files!==draftFiles||job.original!==$('input').value||job.quote!==draftQuote||
       job.items.length!==job.files.length||job.items.some((f,i)=>f!==job.files[i]))return cancelWait('черновик изменён');
   // A short background without a Gate suspension only pauses the stage.
   // Wait for checkPhotos() to verify all offsets in the foreground.
@@ -6730,14 +6903,15 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)advanceWai
 function sendCurrent() {
   const peer=selectedPeer;
   if(!peer || gateLocked() || document.hidden || isRecording() || confirmation || waitingDraft) return;
-  const original=$('input').value, text=original;
-  if (!text.trim() && !draftFiles.length) return;
+  const original=$('input').value, quote=draftQuote;
+  if (!original.trim() && !draftFiles.length) return;
+  const text=composeReply(original,quote);
   if(blockedBatch()&&!canWait())return;
   const error=invalidText(text);
   if(error){showSendError(error,true);return}
   if(!selected(peer,generation)){showSendError('Select the recipient again');return}
   hideMenu();
-  const job={peer,original,epoch:generation,files:draftFiles};
+  const job={peer,original,quote,epoch:generation,files:draftFiles};
   if(blockedBatch()){
     if(navigator.onLine===false){showSendError('Не отправлено: нет сети');return}
     const ttl=1800000;
@@ -6759,23 +6933,23 @@ function sendCurrent() {
   }
   dispatchDraft(job);
 }
-function dispatchDraft({peer,original,epoch,files,route},confirmed=false){
-  const text=original;
+function dispatchDraft({peer,original,quote,epoch,files,route},confirmed=false){
+  const text=composeReply(original,quote);
   if(confirmed&&route!==commandRoute(peer))return;
-  if(!selected(peer,epoch)||gateLocked()||isRecording()||$('input').value!==original||draftFiles!==files||
+  if(!selected(peer,epoch)||gateLocked()||isRecording()||$('input').value!==original||draftFiles!==files||draftQuote!==quote||
      invalidText(text)||!!commandEffect(text)!==confirmed)return;
   const headers=ownerHeaders(peer);
   if(blockedBatch())return;
   const payload=draftPayload(peer,text,files,headers);
   if(!payload)return;
   const {body,originalFiles,photos}=payload;
-  const pending=beginAttempt(peer,original,files);
+  const pending=beginAttempt(peer,text,files,!!quote);
   if(!pending)return;
   markSubmitted(photos,pending);
   bindCommand(headers,peer,text,files);
   if(confirmed&&!full)headers['X-Confirm-Control']=peer+':'+text.slice(1).split(' ')[0]+':'+pending.chatId;
   showSendError('');
-  $('input').value='';replaceDraftFiles([]);
+  $('input').value='';replaceDraftFiles([]);replaceQuote('');
   renderChips();autosize();updateSendState();showOwnAttempt(pending);rememberComposer();
   return submitAttempt(pending,{method:'POST',headers,body},originalFiles).finally(()=>releaseSubmitted(photos));
 }
@@ -6804,7 +6978,7 @@ function updateSendState(){
   $('sendBtn').disabled=!ready;
   $('sendBtn').classList.toggle('ready',ready);
   $('attachBtn').disabled=localOnly()||!selectedPeer||isRecording();
-  $('cmdBtn').disabled=$('attachBtn').disabled||draftFiles.length>0;
+  $('cmdBtn').disabled=$('attachBtn').disabled||draftFiles.length>0||!!draftQuote;
   $('micBtn').disabled=$('cmdBtn').disabled;
 }
 // Preflight only. Never allocate a raster here, and never follow an
@@ -9284,7 +9458,8 @@ let lastStreamEventAt = 0;
 function connectStream() {
   if (gateLocked()) return;
   if (esStream) { try { esStream.close(); } catch {} esStream = null; }
-  const after = lastMsgId > 0 ? '?after=' + lastMsgId : '';
+  const cursor=inbox.replayAfter(!streamEpoch)||lastMsgId;
+  const after = cursor>0?'?after='+cursor:'';
   refreshing('dotStream',true);
   const es = new EventSource('/api/stream' + after);
   esStream = es;
@@ -9303,6 +9478,7 @@ function connectStream() {
     if(es!==esStream || gateLocked())return;
     try {
       const m=JSON.parse(ev.data);
+      inbox.receive(m,true);
       livePreview(m);
       appendLive(m);
       const cursor=recovery.get(m.peer);
@@ -10232,6 +10408,82 @@ $('log').addEventListener('scroll', () => {
     loadOlder();
   }
 });
+// Observe the native selection. No intercepting long presses, context menus,
+// drags or copies in a message. Only one readable reply is a source: not
+// neighbouring messages, private tools, receipts, buttons or a parked view.
+const replyAction=$('replySelection');
+let replySelection=null,replyPress=null;
+function clearReplySelection(){
+  replySelection=replyPress=null;
+  replyAction.hidden=true;
+}
+function canQuote(peer,epoch){
+  return !!peer&&selected(peer,epoch)&&chatLog.dataset.peer===peer&&
+    !document.hidden&&!gateLocked()&&!isRecording()&&!hasConfirmation();
+}
+function readSelection(){
+  const sel=getSelection();
+  if(!sel||sel.rangeCount!==1||sel.isCollapsed||!canQuote(selectedPeer,generation))return;
+  const range=sel.getRangeAt(0);
+  const node=range.commonAncestorContainer;
+  const element=node.nodeType===1?node:node.parentElement;
+  const source=element?.closest('.msg.in[data-row] > .mtext.md,.turn .tcomment.md');
+  if(!source||!chatLog.contains(source)||element.closest('.md-toolbar'))return;
+  const text=sel.toString();
+  if(text.trim())return {peer:selectedPeer,epoch:generation,source,text,range};
+}
+function offerReply(){
+  if(replyPress)return;
+  const choice=readSelection();
+  if(!choice)return clearReplySelection();
+  replySelection=choice;
+  const room=composerWrap.getBoundingClientRect().top-choice.range.getBoundingClientRect().bottom;
+  replyAction.hidden=false;
+  replyAction.classList.toggle('above',room<replyAction.offsetHeight+24);
+}
+document.addEventListener('selectionchange',offerReply);
+for(const event of ['pagehide','gate-suspend','gate-local'])window.addEventListener(event,clearReplySelection);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearReplySelection()});
+
+// WebKit may collapse the selection before dispatching click. Preserve just
+// this activation, never quote on pointerdown or after a cancelled gesture.
+replyAction.addEventListener('mousedown',e=>e.preventDefault());
+replyAction.addEventListener('pointerdown',e=>{
+  if(e.isTrusted&&e.isPrimary&&e.button===0&&replySelection)
+    replyPress={id:e.pointerId,choice:readSelection()||replySelection};
+});
+window.addEventListener('pointercancel',e=>{
+  if(replyPress?.id===e.pointerId){replyPress=null;offerReply()}
+});
+window.addEventListener('pointerup',e=>{
+  const press=replyPress;
+  if(press?.id===e.pointerId)setTimeout(()=>{
+    if(replyPress===press){replyPress=null;offerReply()}
+  },500);
+});
+function editQuote(quote){
+  cancelWait('черновик изменён');
+  hideMenu();
+  replaceQuote(quote);
+  const input=$('input');
+  if($('sendError').dataset.validation==='yes'||quote){
+    const error=batchError(draftFiles)||invalidText(composeReply(input.value,quote));
+    if(error||$('sendError').dataset.validation==='yes')showSendError(error,true);
+  }
+  updateSendState();
+  input.focus({preventScroll:true});
+}
+replyAction.addEventListener('click',e=>{
+  if(!e.isTrusted)return;
+  const choice=replyPress?.choice||readSelection();
+  clearReplySelection();
+  if(!choice||!canQuote(choice.peer,choice.epoch)||!chatLog.contains(choice.source))return;
+  getSelection()?.removeAllRanges();
+  editQuote(quoteExcerpt(choice.text));
+});
+$('clearQuote').addEventListener('click',e=>{
+  if(e.isTrusted&&canQuote(selectedPeer,generation))editQuote('');
+});
 $('sendBtn').addEventListener('click',()=>{noteSendTap();sendCurrent()});
 function autosize() {
   const input = $('input');
@@ -10248,8 +10500,8 @@ $('input').addEventListener('input', () => {
   autosize(); updateSendState();
   if(gateLocked())return;
   pinTypedAlias();showCommands();
-  if($('input').value.trim()==='/')loadCommands(selectedPeer);
-  if ($('sendError').dataset.validation==='yes') showSendError(batchError(draftFiles)||invalidText($('input').value),true);
+  if(!draftQuote&&$('input').value.trim()==='/')loadCommands(selectedPeer);
+  if ($('sendError').dataset.validation==='yes') showSendError(batchError(draftFiles)||invalidText(composeReply($('input').value,draftQuote)),true);
 });
 $('input').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
@@ -10416,15 +10668,14 @@ let lastTop=0;
 const bookmarks=new Map();
 function rememberReading(peer){
   syncReading();
-  if(followTail)bookmarks.delete(peer);
-  else bookmarks.set(peer,{anchor:readingAnchor,top:chatLog.scrollTop});
+  bookmarks.set(peer,{tail:followTail,anchor:readingAnchor||readPosition(),top:chatLog.scrollTop});
 }
 function resetReading(){
   readingAnchor=null;followTail=true;$('latest').hidden=true;
 }
 function restoreReading(peer){
   const saved=bookmarks.get(peer);
-  if(!saved)return;
+  if(!saved||saved.tail&&!inbox.count(peer))return;
   followTail=false;readingAnchor=saved.anchor;
   chatLog.scrollTop=saved.top;
   preserveReading();
@@ -10503,6 +10754,12 @@ chatLog.addEventListener('scroll',()=>{
 },{passive:true});
 function preserveReading(){
   if(!chatLog.clientHeight || !selectedPeer)return;
+  // Background delivery must not scroll the first missed reply off the
+  // screen before the owner returns. Keep the current viewport instead.
+  if(followTail&&document.hidden&&inbox.count(selectedPeer)){
+    followTail=false;
+    readingAnchor=readPosition();
+  }
   if(retainDisclosure()||alignMessage())return;
   if(press && !press.cancel && press.peer===selectedPeer && press.target.isConnected){
     if(Math.abs(chatLog.scrollTop-press.top)<=1){
@@ -10534,15 +10791,121 @@ function preserveReading(){
   notePosition();
 }
 
-function centerReply(row){
+function centerReply(row,atStart=false){
   const box=chatLog.getBoundingClientRect(),r=row.getBoundingClientRect();
   const top=Math.max(box.top,$('chatHeader').getBoundingClientRect().bottom)+8;
   const bottom=Math.min(box.bottom,$('composerWrap').getBoundingClientRect().top)-8;
   unpinIap();
   unpinDisclosure();
-  chatLog.scrollTop+=Math.round(r.top-top-Math.max(0,(bottom-top-r.height)/2));
+  chatLog.scrollTop+=Math.round(r.top-top-(atStart?0:Math.max(0,(bottom-top-r.height)/2)));
   notePosition();
 }
+// Rehydrate via the authenticated stream, never from stored messages.
+// Persist just numeric replay coordinates on an installed, paired device.
+let inboxKey, inboxDirty=false, badgesDirty=false;
+function openInbox(){
+  let saved;
+  if(!full&&installedApp()){
+    inboxKey='web.read.v1.'+receiptScope;
+    try{saved=JSON.parse(localStorage.getItem(inboxKey))}catch{}
+  }
+  inbox.open(saved,badges=>{
+    if(badges)badgesDirty=true;
+    if(inboxDirty)return;
+    inboxDirty=true;
+    queueMicrotask(()=>{
+      inboxDirty=false;
+      if(gateLocked()||!$('firstUnread'))return;
+      if(inboxKey)try{localStorage.setItem(inboxKey,JSON.stringify(inbox.checkpoint()))}catch{}
+      if(badgesDirty){
+        badgesDirty=false;
+        renderPeers();
+        scheduleRead();
+      }
+    });
+  });
+}
+function canRead(peer){
+  return peer && !document.hidden && !gateLocked() && allowed(peer) &&
+    chatLog.dataset.peer===peer && chatLog.clientHeight && document.body.classList.contains('chatting') &&
+    !document.querySelector('dialog[open]') && !document.documentElement.classList.contains('pageZoom');
+}
+function readableHistory(peer){
+  return hasHistory(peer)&&!isHistoryLoading(peer)&&!historyFailed(peer)&&!recoveryFailed(peer)&&!locatingReply(peer);
+}
+let readFrame=0;
+function scheduleRead(){
+  if(!readFrame&&!document.hidden)readFrame=requestAnimationFrame(inspectPage);
+}
+function inspectPage(){
+  readFrame=0;
+  const button=$('firstUnread'), peer=selectedPeer;
+  if(!button)return;
+  if(!peer||!inbox.count(peer)){button.hidden=true;return}
+  if(!canRead(peer))return;
+  const box=chatLog.getBoundingClientRect();
+  const top=Math.max(box.top,$('chatHeader').getBoundingClientRect().bottom);
+  const bottom=Math.min(box.bottom,composerWrap.getBoundingClientRect().top);
+  if(readableHistory(peer)&&bottom>top){
+    const rows=flowRows();
+    for(let i=firstAt(rows,top);i<rows.length;i++){
+      const row=rows[i],r=row.getBoundingClientRect();
+      if(r.top>=bottom)break;
+      const id=Number(row.dataset.row);
+      if(!inbox.has(peer,id)||!row.matches('.msg.in')||!r.height)continue;
+      // Seeing just a footer (e.g. after a jump to latest) is not reading
+      // a tall reply. Require its start and at least one line in view.
+      if(r.top>=top-1&&bottom-r.top>=Math.min(32,r.height)-1)inbox.shown(peer,id);
+    }
+  }
+  const n=inbox.count(peer);
+  button.hidden=!n;
+  if(!n)return;
+  const row=chatLog.querySelector('.msg.in[data-row="'+inbox.first(peer)+'"]');
+  const label=unreadLabel(n,row&&row.getBoundingClientRect().top<top-1);
+  if(button.textContent!==label)button.textContent=label;
+}
+async function showFirstUnread(){
+  const peer=selectedPeer,id=inbox.first(peer);
+  if(!id||!canRead(peer))return;
+  const job=new AbortController();
+  const current=()=>!job.signal.aborted&&peer===selectedPeer&&canRead(peer)&&inbox.has(peer,id);
+  const find=()=>chatLog.querySelector('.msg.in[data-row="'+id+'"]');
+  try{
+    // Don't apply an asynchronous jump over newer input or navigation.
+    for(const event of ['pointerdown','wheel','keydown','pagehide','gate-suspend','popstate'])
+      window.addEventListener(event,()=>job.abort(),{capture:true,signal:job.signal});
+    if(historyFailed(peer)||!hasHistory(peer))await loadPeerHistory(peer);
+    if(!current())return;
+    if(recoveryFailed(peer))await recoverChat(peer);
+    if(!current()||!readableHistory(peer))return;
+    // Only an explicit press can open previous sessions, never a push
+    // or a speculative fetch. Keep the pointer on error for retry.
+    if(!find()&&olderError(peer)!=='denied'){
+      await loadOlder();
+      if(olderError(peer))return;
+    }
+    if(!current()||!readableHistory(peer))return;
+    const row=find();
+    if(!row)return;
+    centerReply(row,true);
+    chatLog.querySelector('.unread-target')?.classList.remove('unread-target');
+    row.classList.add('unread-target');
+    setTimeout(()=>row.classList.remove('unread-target'),3000);
+  }finally{job.abort();scheduleRead()}
+}
+$('firstUnread').addEventListener('click',showFirstUnread);
+$('jumps').addEventListener('mousedown',e=>e.preventDefault());
+chatLog.addEventListener('scroll',scheduleRead,{passive:true});
+const readChanges=new MutationObserver(scheduleRead);
+readChanges.observe(chatLog,{attributes:true,attributeFilter:['data-peer'],childList:true,subtree:true});
+for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('close',scheduleRead);
+for(const type of ['gate-resume','pageshow','focus'])window.addEventListener(type,scheduleRead);
+document.addEventListener('visibilitychange',()=>{
+  if(readFrame)cancelAnimationFrame(readFrame);
+  readFrame=0;
+  scheduleRead();
+});
 let dragDepth=0;
 chatEl.addEventListener('dragenter', e => {
   if (!selectedPeer || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
@@ -10635,10 +10998,10 @@ chatLog.addEventListener('load', e=>{
 // (composer grows with the textarea/chips/recording bar).
 if (window.ResizeObserver) {
   const alerts=new ResizeObserver(()=>{
-    const h=($('notices')?.offsetHeight||0)+($('approvals')?.offsetHeight||0);
+    const h=['notices','approvals','pushReconnect'].reduce((sum,id)=>sum+($(id)?.offsetHeight||0),0);
     $('sidebar')?.style.setProperty('--alerts-h',h+'px');
   });
-  for(const id of ['notices','approvals'])alerts.observe($(id),{box:'border-box'});
+  for(const id of ['notices','approvals','pushReconnect'])alerts.observe($(id),{box:'border-box'});
   new ResizeObserver(()=>{
     // Revocation can clear the Gate document before this frame.
     const h=$('legend')?.offsetHeight;
@@ -10656,6 +11019,7 @@ if (window.ResizeObserver) {
     chatEl.style.setProperty('--head-h',h+'px');
     chatEl.style.setProperty('--comp-h',c+'px');
     preserveReading();
+    scheduleRead();
   });
   ro.observe(chatEl);
   ro.observe($('chatHeader'), {box:'border-box'});
@@ -11038,7 +11402,9 @@ function previewCapable(){
   return !full && meta?.gatePreview===1;
 }
 async function localEndpoint(reg){
-  const sub=await reg?.pushManager.getSubscription();
+  return endpointHash(await reg?.pushManager.getSubscription());
+}
+async function endpointHash(sub){
   if(!sub?.endpoint)return null;
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
   return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
@@ -11121,28 +11487,55 @@ function paintPeerPush(note=''){
       'Сообщения останутся в чате. Настройки других устройств не изменятся.':
     deviceStatus||'Включите уведомления на этом устройстве в настройках консоли.');
 }
+// An explicit off wins even when the browser failed to unsubscribe.
+// This bit can suppress a hint, never enroll or grant preview permission.
+const pushOffKey='web.push.explicit-off';
+let explicitOff=false;
+try{explicitOff=localStorage.getItem(pushOffKey)==='1'}catch{}
+function rememberPushChoice(enabled){
+  if(full)return;
+  explicitOff=!enabled;
+  try{
+    if(enabled)localStorage.removeItem(pushOffKey);
+    else localStorage.setItem(pushOffKey,'1');
+  }catch{}
+  ++deviceRead;
+  deviceReading=false;
+  $('pushReconnect').hidden=true;
+}
+function needsReconnect(sub,body,hash){
+  return !full && !explicitOff && installedApp() && pushSupported && Notification.permission==='granted' &&
+    (sub.expirationTime==null||sub.expirationTime>Date.now()) && body?.ready===true &&
+    typeof body.key==='string' && !!body.key && (body.enabled===false ||
+      (body.enabled===true && /^[a-f0-9]{64}$/.test(body.endpointHash) && body.endpointHash!==hash));
+}
 async function refreshDevice(recheck=true){
   if(!deviceAllowed())return paintPeerPush();
   const read=++deviceRead,family=receiptScope;
   const current=()=>read===deviceRead&&family===receiptScope&&deviceAllowed();
   deviceReading=true;deviceStatus='';paintPeerPush();
-  let next;
+  let next, reconnect=false;
   try{
-    const hash=await deviceHash();
+    const reg=await navigator.serviceWorker?.getRegistration?.('/');
+    const sub=await reg?.pushManager.getSubscription();
+    const hash=await endpointHash(sub);
     if(!hash||!current())return;
     const {status,body}=full?await devicePost('device',{endpointHash:hash},family):
       await fetchJson('/api/gate-push/key',{cache:'no-store',priority:'low',redirect:'error'});
-    if(!current()||status===404||body?.enabled===false)return;
+    if(!current()||status===404)return;
+    if(status===200)reconnect=needsReconnect(sub,body,hash);
+    if(reconnect||status===200&&body?.enabled===false)return;
     if(status!==200||body?.enabled!==true||body.endpointHash!==hash||!isPushId(body.subscriptionId)||
       !isPushId(body.viewEpoch)||!Number.isSafeInteger(body.serverMs)||body.serverMs<=0||
       !Array.isArray(body.muted)||!body.muted.every(p=>typeof p==='string'))throw Error();
-    const {viewEpoch,subscriptionId,endpointHash,muted,serverMs}=body;
-    next={viewEpoch,subscriptionId,endpointHash,muted,serverMs,received:performance.now(),family};
+    const {viewEpoch,subscriptionId,muted,serverMs}=body;
+    next={viewEpoch,subscriptionId,endpointHash:hash,muted,serverMs,received:performance.now(),family};
   }catch{if(current())deviceStatus='Не удалось проверить подписку. Попробуйте ещё раз.'}
   finally{
     if(current()){
       if(device&&(!next||next.subscriptionId!==device.subscriptionId||next.viewEpoch!==device.viewEpoch))dropView();
       device=next||null;
+      $('pushReconnect').hidden=!reconnect;
       deviceReading=false;
       paintPeerPush();
       syncPeerView(true,recheck);
@@ -11191,6 +11584,7 @@ peerToggle.addEventListener('click',async e=>{
 });
 function pauseView(suspend=false){
   dropView(suspend);
+  if($('pushReconnect'))$('pushReconnect').hidden=true;
   ++deviceRead;deviceReading=false;device=null;
 }
 window.addEventListener('gate-suspend',()=>{viewPaused=true;pauseView(true)});
@@ -11325,17 +11719,23 @@ async function readPush(resync=false){
       if(!await pushPost('enable',subscriptionData(sub)))throw Error();
       if(!current())return;
     }
-    const on=!!sub && permission==='granted' && (full||serverOn);
-    pushStatus(on?'Notifications on':serverOn?'Reconnect this device':'Notifications off',on,!on,on||serverOn||!!sub);
+    const granted=!!sub&&permission==='granted';
+    const verify=serverOn && granted && /^[a-f0-9]{64}$/.test(body.endpointHash);
+    const matches=!verify || await endpointHash(sub)===body.endpointHash;
+    if(!current())return;
+    const on=granted && (full||serverOn&&matches);
+    const reconnect=!full && !on && (serverOn||granted);
+    pushStatus(on?'Notifications on':reconnect?'Уведомления не подключены':'Notifications off',on,!on,on||serverOn||!!sub);
+    if(reconnect&&granted)$('previewOptions').hidden=true;
+    if(on)$('pushReconnect').hidden=true;
     if(on && !$('previewOptions').hidden){
-      const matches=await localEndpoint(reg)===body.endpointHash;
-      const active=matches && await workerReady(reg);
+      const active=await workerReady(reg);
       if(!current())return;
       $('pushPreview').disabled=!active;
       $('pushPreview').checked=active && body.preview;
       $('previewRevoke').hidden=active || !body.preview;
       $('previewStatus').textContent=active?(body.preview?'Preview on':'Preview off'):
-        (body.preview?'Permission saved · ':'')+(matches?'Updating notifications · reopen to check':'Subscription changed · reconnect this device');
+        (body.preview?'Permission saved · ':'')+'Updating notifications · reopen to check';
     }
   }catch{
     if(current())pushStatus('Notifications unavailable · reopen to check',false,false,!!pushInfo?.serverOn);
@@ -11363,6 +11763,7 @@ async function changePush(e,enable){
       if(!current())return;
       info.sub=sub;
       if(!await pushPost('enable',subscriptionData(sub)))throw Error();
+      if(current())rememberPushChoice(true);
       if(current() && previewCapable()){
         pushBusy=false;
         await readPush();
@@ -11373,6 +11774,7 @@ async function changePush(e,enable){
       if(!await pushPost('disable',full?{endpoint:info.sub.endpoint}:{}))throw Error();
       if(!current())return;
       // Gate owns the subscription for a family, not a shared origin-wide setting.
+      rememberPushChoice(false);
       // Remove local consent as well; an old browser grant cannot auto-enable Gate.
       if(info.sub)await info.sub.unsubscribe();
       if(!current())return;
@@ -11390,17 +11792,19 @@ function forgetPushDevice(){
   pushInfo=null;
 }
 let replyJump=null;
+function locatingReply(peer){return replyJump?.peer===peer&&!replyJump.signal.aborted}
 function cancelReplyJump(){replyJump?.abort()}
 function jumpToReply({peer,id,family}){
   replyJump?.abort();
   if(!Number.isSafeInteger(id)||id<=0||selectedPeer!==peer)return;
   const ctl=replyJump=new AbortController(),{signal}=ctl;
+  ctl.peer=peer;
   const timer=setTimeout(()=>ctl.abort(),12000);
   const observer=new MutationObserver(find);
   const cancel=()=>ctl.abort();
   for(const event of ['pointerdown','wheel','keydown','pagehide','gate-suspend','popstate'])
     window.addEventListener(event,cancel,{capture:true,signal});
-  signal.addEventListener('abort',()=>{observer.disconnect();clearTimeout(timer)},{once:true});
+  signal.addEventListener('abort',()=>{observer.disconnect();clearTimeout(timer);scheduleRead()},{once:true});
   const valid=()=>!signal.aborted&&replyReady()&&family===receiptScope&&allowed(peer)&&selectedPeer===peer;
   let checked=false;
   async function find(){
@@ -11539,10 +11943,10 @@ function initPush(){
     }).catch(()=>{});
   }
 }
-$('pushBtn').onclick=e=>{
+$('pushReconnect').onclick=$('pushBtn').onclick=e=>{
   if(!e.isTrusted || $('pushDialog').open)return;
   $('pushDescription').textContent=full?'Replies, notices and approvals on this device.':
-    'Replies only. Signing out stops new notifications.';
+    'Только ответы на этом устройстве. После выхода подключите уведомления заново.';
   present($('pushDialog'));
   readPush();
 };
@@ -11628,6 +12032,7 @@ async function bootstrap(){
           loadVoiceHealth();loadApprovals();
           initNotices();
         }
+        openInbox();
         initPush();
         connectFleetEvents();connectActivitySummary();connectStream();loadRecent();
         return;

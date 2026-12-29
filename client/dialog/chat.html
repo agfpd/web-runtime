@@ -11,6 +11,7 @@
       <div id="filterWrap"><span class="ficon"></span><input id="filter" aria-label="Search peers" type="search" placeholder="Поиск" autocomplete="off"></div>
     </div>
     <div id="fleetLoad" role="status" hidden></div>
+    <button id="pushReconnect" type="button" aria-haspopup="dialog" aria-controls="pushDialog" hidden>Уведомления не подключены · <b>Подключить</b></button>
     <div id="pendingWarning" role="alert" hidden>Some pending messages could not be recovered or cleared. Check history before sending.</div>
     <div id="peers"></div><div id="emptySearch" hidden>Ничего не найдено</div>
     <div id="legend"></div>
@@ -28,13 +29,22 @@
       <section id="limitDetails" lang="ru" aria-label="Лимиты по средам" tabindex="0" hidden></section>
       <div id="warnList"></div>
     </div>
-    <button id="latest" hidden aria-label="Jump to latest message">↓</button><div id="log" role="region" aria-label="Chat history"><div id="empty">select a peer to chat</div></div>
+    <div id="jumps">
+      <button type="button" id="firstUnread" hidden></button>
+      <button type="button" id="latest" hidden aria-label="К последнему сообщению">↓</button>
+    </div>
+    <div id="log" role="region" aria-label="Chat history"><div id="empty">select a peer to chat</div></div>
+    <button type="button" id="replySelection" lang="ru" hidden>Ответить</button>
     <div id="dropOverlay">drop files to attach</div>
     <div id="speechNotice" hidden><span id="speechStatus" role="status"></span><button id="speechRetry" hidden>Слушать</button><button id="speechClose" aria-label="Закрыть">✕</button></div>
     <div id="composerWrap">
       <div id="slashMenu"></div>
       <div id="waitSend" role="status" hidden>Отправим после загрузки<button type="button" id="cancelWait">Отменить</button></div>
       <div id="sendError" role="status"></div>
+      <div id="quoteDraft" lang="ru" hidden>
+        <div id="quoteText" role="blockquote" aria-label="Цитата" dir="auto"></div>
+        <button type="button" id="clearQuote" class="iconbtn" aria-label="Убрать цитату"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+      </div>
       <div id="island" class="bar">
       <div id="chips"></div>
       <div id="recBar"><span class="rec-dot"></span><span id="recTime">0:00</span><span class="rec-hint">recording…</span><button id="recSend" title="transcribe & send">✓</button><button id="recCancel" title="cancel">✕</button></div>

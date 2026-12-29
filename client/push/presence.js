@@ -4,11 +4,11 @@ import { fetchJson } from '../connection/transport.js';
 import { hasHistory } from '../history/pages.js';
 import { present } from '../navigation/screens.js';
 import { selectedPeer } from '../navigation/select.js';
-import { localEndpoint } from './subscribe.js';
+import { endpointHash, localEndpoint, pushSupported } from './subscribe.js';
 import { receiptScope } from '../receipts/vault.js';
-import { $, chatLog } from '../ui/dom.js';
+import { $, chatLog, installedApp } from '../ui/dom.js';
 import { ICON_BELL, ICON_BELL_OFF } from '../ui/icons.js';
-export { closePeerPush, deviceHash, isPushId, peerPushCapable, pushChanged, refreshDevice };
+export { closePeerPush, deviceHash, isPushId, peerPushCapable, pushChanged, refreshDevice, rememberPushChoice };
 
 // Replies: mute is per subscription. A document can only attest to its
 // own visible chat, and never by changing the read cursor or the scroll.
@@ -88,28 +88,55 @@ function paintPeerPush(note=''){
       'Сообщения останутся в чате. Настройки других устройств не изменятся.':
     deviceStatus||'Включите уведомления на этом устройстве в настройках консоли.');
 }
+// An explicit off wins even when the browser failed to unsubscribe.
+// This bit can suppress a hint, never enroll or grant preview permission.
+const pushOffKey='web.push.explicit-off';
+let explicitOff=false;
+try{explicitOff=localStorage.getItem(pushOffKey)==='1'}catch{}
+function rememberPushChoice(enabled){
+  if(full)return;
+  explicitOff=!enabled;
+  try{
+    if(enabled)localStorage.removeItem(pushOffKey);
+    else localStorage.setItem(pushOffKey,'1');
+  }catch{}
+  ++deviceRead;
+  deviceReading=false;
+  $('pushReconnect').hidden=true;
+}
+function needsReconnect(sub,body,hash){
+  return !full && !explicitOff && installedApp() && pushSupported && Notification.permission==='granted' &&
+    (sub.expirationTime==null||sub.expirationTime>Date.now()) && body?.ready===true &&
+    typeof body.key==='string' && !!body.key && (body.enabled===false ||
+      (body.enabled===true && /^[a-f0-9]{64}$/.test(body.endpointHash) && body.endpointHash!==hash));
+}
 async function refreshDevice(recheck=true){
   if(!deviceAllowed())return paintPeerPush();
   const read=++deviceRead,family=receiptScope;
   const current=()=>read===deviceRead&&family===receiptScope&&deviceAllowed();
   deviceReading=true;deviceStatus='';paintPeerPush();
-  let next;
+  let next, reconnect=false;
   try{
-    const hash=await deviceHash();
+    const reg=await navigator.serviceWorker?.getRegistration?.('/');
+    const sub=await reg?.pushManager.getSubscription();
+    const hash=await endpointHash(sub);
     if(!hash||!current())return;
     const {status,body}=full?await devicePost('device',{endpointHash:hash},family):
       await fetchJson('/api/gate-push/key',{cache:'no-store',priority:'low',redirect:'error'});
-    if(!current()||status===404||body?.enabled===false)return;
+    if(!current()||status===404)return;
+    if(status===200)reconnect=needsReconnect(sub,body,hash);
+    if(reconnect||status===200&&body?.enabled===false)return;
     if(status!==200||body?.enabled!==true||body.endpointHash!==hash||!isPushId(body.subscriptionId)||
       !isPushId(body.viewEpoch)||!Number.isSafeInteger(body.serverMs)||body.serverMs<=0||
       !Array.isArray(body.muted)||!body.muted.every(p=>typeof p==='string'))throw Error();
-    const {viewEpoch,subscriptionId,endpointHash,muted,serverMs}=body;
-    next={viewEpoch,subscriptionId,endpointHash,muted,serverMs,received:performance.now(),family};
+    const {viewEpoch,subscriptionId,muted,serverMs}=body;
+    next={viewEpoch,subscriptionId,endpointHash:hash,muted,serverMs,received:performance.now(),family};
   }catch{if(current())deviceStatus='Не удалось проверить подписку. Попробуйте ещё раз.'}
   finally{
     if(current()){
       if(device&&(!next||next.subscriptionId!==device.subscriptionId||next.viewEpoch!==device.viewEpoch))dropView();
       device=next||null;
+      $('pushReconnect').hidden=!reconnect;
       deviceReading=false;
       paintPeerPush();
       syncPeerView(true,recheck);
@@ -158,6 +185,7 @@ peerToggle.addEventListener('click',async e=>{
 });
 function pauseView(suspend=false){
   dropView(suspend);
+  if($('pushReconnect'))$('pushReconnect').hidden=true;
   ++deviceRead;deviceReading=false;device=null;
 }
 window.addEventListener('gate-suspend',()=>{viewPaused=true;pauseView(true)});

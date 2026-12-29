@@ -7,6 +7,7 @@ import { fetchJson } from './transport.js';
 import { livePreview, requestPreviews } from '../fleet/previews.js';
 import { scheduleSnapshotRefetch } from '../fleet/snapshot.js';
 import { appendLive } from '../history/append.js';
+import { inbox } from '../history/inbox.mjs';
 import { lastMsgId } from '../history/journal.js';
 import { mergeMessages } from '../history/pages.js';
 import { renderLog } from '../history/reconcile.js';
@@ -86,7 +87,8 @@ let lastStreamEventAt = 0;
 function connectStream() {
   if (gateLocked()) return;
   if (esStream) { try { esStream.close(); } catch {} esStream = null; }
-  const after = lastMsgId > 0 ? '?after=' + lastMsgId : '';
+  const cursor=inbox.replayAfter(!streamEpoch)||lastMsgId;
+  const after = cursor>0?'?after='+cursor:'';
   refreshing('dotStream',true);
   const es = new EventSource('/api/stream' + after);
   esStream = es;
@@ -105,6 +107,7 @@ function connectStream() {
     if(es!==esStream || gateLocked())return;
     try {
       const m=JSON.parse(ev.data);
+      inbox.receive(m,true);
       livePreview(m);
       appendLive(m);
       const cursor=recovery.get(m.peer);

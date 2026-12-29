@@ -1,7 +1,7 @@
 import { full } from '../connection/profile.js';
 import { fetchJson } from '../connection/transport.js';
-import { pushChanged } from './presence.js';
-import { localEndpoint, previewCapable, pushPost, pushStatus, pushSupported, subscriptionData, subscriptionPath } from './subscribe.js';
+import { pushChanged, rememberPushChoice } from './presence.js';
+import { endpointHash, localEndpoint, previewCapable, pushPost, pushStatus, pushSupported, subscriptionData, subscriptionPath } from './subscribe.js';
 import { $, installedApp } from '../ui/dom.js';
 export { changePush, forgetPushDevice, readPush };
 
@@ -124,17 +124,23 @@ async function readPush(resync=false){
       if(!await pushPost('enable',subscriptionData(sub)))throw Error();
       if(!current())return;
     }
-    const on=!!sub && permission==='granted' && (full||serverOn);
-    pushStatus(on?'Notifications on':serverOn?'Reconnect this device':'Notifications off',on,!on,on||serverOn||!!sub);
+    const granted=!!sub&&permission==='granted';
+    const verify=serverOn && granted && /^[a-f0-9]{64}$/.test(body.endpointHash);
+    const matches=!verify || await endpointHash(sub)===body.endpointHash;
+    if(!current())return;
+    const on=granted && (full||serverOn&&matches);
+    const reconnect=!full && !on && (serverOn||granted);
+    pushStatus(on?'Notifications on':reconnect?'Уведомления не подключены':'Notifications off',on,!on,on||serverOn||!!sub);
+    if(reconnect&&granted)$('previewOptions').hidden=true;
+    if(on)$('pushReconnect').hidden=true;
     if(on && !$('previewOptions').hidden){
-      const matches=await localEndpoint(reg)===body.endpointHash;
-      const active=matches && await workerReady(reg);
+      const active=await workerReady(reg);
       if(!current())return;
       $('pushPreview').disabled=!active;
       $('pushPreview').checked=active && body.preview;
       $('previewRevoke').hidden=active || !body.preview;
       $('previewStatus').textContent=active?(body.preview?'Preview on':'Preview off'):
-        (body.preview?'Permission saved · ':'')+(matches?'Updating notifications · reopen to check':'Subscription changed · reconnect this device');
+        (body.preview?'Permission saved · ':'')+'Updating notifications · reopen to check';
     }
   }catch{
     if(current())pushStatus('Notifications unavailable · reopen to check',false,false,!!pushInfo?.serverOn);
@@ -162,6 +168,7 @@ async function changePush(e,enable){
       if(!current())return;
       info.sub=sub;
       if(!await pushPost('enable',subscriptionData(sub)))throw Error();
+      if(current())rememberPushChoice(true);
       if(current() && previewCapable()){
         pushBusy=false;
         await readPush();
@@ -172,6 +179,7 @@ async function changePush(e,enable){
       if(!await pushPost('disable',full?{endpoint:info.sub.endpoint}:{}))throw Error();
       if(!current())return;
       // Gate owns the subscription for a family, not a shared origin-wide setting.
+      rememberPushChoice(false);
       // Remove local consent as well; an old browser grant cannot auto-enable Gate.
       if(info.sub)await info.sub.unsubscribe();
       if(!current())return;

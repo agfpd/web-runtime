@@ -121,7 +121,7 @@ const instantiateHistory = new Function('fetchJson', `
   const snapshotAllowed=()=>true,allowed=()=>true,gateLocked=()=>false,hasPending=()=>false;
   const refreshing=()=>{},recovered=()=>{},renderLog=()=>renderPeers.push(selectedPeer);
   let selectedPeer='boris',meta={};
-  ${clientSource('history/journal.js','history/pages.js','turns/state.js','turns/disclosure.js','turns/stream.js')}
+  ${clientSource('history/journal.js','history/inbox.mjs','history/pages.js','turns/state.js','turns/disclosure.js','turns/stream.js')}
   return {
     renderPeers,loadRecent,loadPeerHistory,loadPeerTurns,loadOlder,hasOlderHistory,
     set selected(name){selectedPeer=name},set meta(value){meta=value},

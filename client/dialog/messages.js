@@ -1,6 +1,7 @@
 import { album, photos } from '../attachments/album.js';
 import { boundFiles, documentAttachment, grantedFiles, pendingMedia, unavailableFile } from '../attachments/cards.js';
 import { photoSizeOf } from '../attachments/staging.js';
+import { replyParts } from '../composer/quote.mjs';
 import { feature, full } from '../connection/profile.js';
 import { IAP_STAMP, esc, mdLiteral, renderMarkdown } from './markdown.mjs';
 import { uploadControl } from '../receipts/pending.js';
@@ -17,6 +18,14 @@ function fmtTs(iso) {
 }
 
 // ── message rendering ────────────────────────────────────────────────────────
+function sentText(message){
+  if(!message)return '';
+  const reply=replyParts(message);
+  // Preserve the exact literal, including labels, for native copying.
+  if(!reply)return '<p>'+mdLiteral(message)+'</p>';
+  const end=message.length-reply.text.length;
+  return '<p><span class="quoted">'+esc(message.slice(0,end))+'</span>'+mdLiteral(reply.text)+'</p>';
+}
 function renderMessage(m, fresh, attempt, recipient) {
   if (m.kind === 'system') {
     return '<div class="sysnote" data-row="' + m.id + '" data-execution="' + esc(m.execution||'unknown') + '">' + esc(m.text) + ' · ' + esc(fmtTs(m.ts)) + '</div>';
@@ -47,6 +56,6 @@ function renderMessage(m, fresh, attempt, recipient) {
   return '<div class="msg ' + esc(m.dir) + (prose?' prose':'') + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
     (attempt?' pending optimistic '+attempt.status+'" data-chat-id="'+esc(attempt.chatId)+'">':'" data-row="'+m.id+'">') +
     album(images,photoSizeOf(attempt||m))+'<div class="mtext md">'+
-    (m.dir==='out'?(m.text?'<p>'+mdLiteral(m.text)+'</p>':''):renderMarkdown(m.text))+'</div>' + atts +
+    (m.dir==='out'?sentText(m.text):renderMarkdown(m.text))+'</div>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span>'+(attempt?uploadControl(attempt):'')+'</div>';
 }

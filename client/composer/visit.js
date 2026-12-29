@@ -1,6 +1,7 @@
 import { stopDownload } from '../attachments/download.js';
 import { closeDraftPhoto } from '../attachments/draft-viewer.js';
 import { hideMenu, resetCommands } from './commands.js';
+import { clearReplySelection } from './selection.js';
 import { cancelWait, clearConfirmation } from './send.js';
 import { allowed } from '../connection/profile.js';
 import { selectedPeer } from '../navigation/select.js';
@@ -18,6 +19,7 @@ function selected(peer,epoch) {
     $('input')?.dataset.recipient===peer && $('chatPeer')?.textContent===peer;
 }
 function resetComposer() {
+  clearReplySelection();
   cancelWait('чат закрыт');
   closeDraftPhoto();
   stopDownload();

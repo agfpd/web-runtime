@@ -19,10 +19,10 @@ function initPush(){
     }).catch(()=>{});
   }
 }
-$('pushBtn').onclick=e=>{
+$('pushReconnect').onclick=$('pushBtn').onclick=e=>{
   if(!e.isTrusted || $('pushDialog').open)return;
   $('pushDescription').textContent=full?'Replies, notices and approvals on this device.':
-    'Replies only. Signing out stops new notifications.';
+    'Только ответы на этом устройстве. После выхода подключите уведомления заново.';
   present($('pushDialog'));
   readPush();
 };

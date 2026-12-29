@@ -1,6 +1,7 @@
 import { batchError, prepareFiles } from '../attachments/staging.js';
 import { invalidText, loadCommands, menuKey, pinTypedAlias, showCommands } from './commands.js';
-import { draftFiles, showSendError } from './drafts.js';
+import { draftFiles, draftQuote, showSendError } from './drafts.js';
+import { composeReply } from './quote.mjs';
 import { cancelWait, sendCurrent, updateSendState } from './send.js';
 import { generation } from './visit.js';
 import { gateLocked, localOnly } from '../connection/gate.js';
@@ -25,8 +26,8 @@ $('input').addEventListener('input', () => {
   autosize(); updateSendState();
   if(gateLocked())return;
   pinTypedAlias();showCommands();
-  if($('input').value.trim()==='/')loadCommands(selectedPeer);
-  if ($('sendError').dataset.validation==='yes') showSendError(batchError(draftFiles)||invalidText($('input').value),true);
+  if(!draftQuote&&$('input').value.trim()==='/')loadCommands(selectedPeer);
+  if ($('sendError').dataset.validation==='yes') showSendError(batchError(draftFiles)||invalidText(composeReply($('input').value,draftQuote)),true);
 });
 $('input').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;

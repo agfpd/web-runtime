@@ -3,7 +3,7 @@ import { fetchJson } from '../connection/transport.js';
 import { receiptScope } from '../receipts/vault.js';
 import { $ } from '../ui/dom.js';
 import { ICON_BELL, ICON_BELL_OFF } from '../ui/icons.js';
-export { localEndpoint, previewCapable, pushPost, pushStatus, pushSupported, subscriptionData, subscriptionPath };
+export { endpointHash, localEndpoint, previewCapable, pushPost, pushStatus, pushSupported, subscriptionData, subscriptionPath };
 
 // ── push-уведомления (боль владельца: «ответил ты или нет — не знаю, пока не зайду») ──
 //
@@ -50,7 +50,9 @@ function previewCapable(){
   return !full && meta?.gatePreview===1;
 }
 async function localEndpoint(reg){
-  const sub=await reg?.pushManager.getSubscription();
+  return endpointHash(await reg?.pushManager.getSubscription());
+}
+async function endpointHash(sub){
   if(!sub?.endpoint)return null;
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sub.endpoint));
   return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');

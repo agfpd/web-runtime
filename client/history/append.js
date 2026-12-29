@@ -1,4 +1,4 @@
-import { markUnread, renderPeers } from '../fleet/directory.js';
+import { renderPeers } from '../fleet/directory.js';
 import { messagesFor, recordLive } from './journal.js';
 import { hasHistory } from './pages.js';
 import { syncReading } from './position.js';
@@ -19,11 +19,7 @@ function appendLive(m) {
   }
   anchorReplyTurn(m);
   const reconciled = reconcilePending(m);
-  if (m.dir === 'in' && m.kind !== 'system' && m.peer !== selectedPeer) {
-    markUnread(m.peer);
-    renderPeers();
-  }
-  else if (m.peer!==selectedPeer) renderPeers();
+  if (m.peer!==selectedPeer) renderPeers();
   if (m.peer !== selectedPeer || !hasHistory(m.peer)) return;
   const nearBottom = syncReading();
   // Even a pure tail append can replace an earlier public answer or

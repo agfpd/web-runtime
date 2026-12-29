@@ -1,8 +1,9 @@
 import { renderChips } from '../attachments/chips.js';
 import { batchError, blockedBatch, canWait, draftPayload, markSubmitted, pausedFile, releaseSubmitted } from '../attachments/staging.js';
 import { bindCommand, commandEffect, commandRoute, hideMenu, invalidText } from './commands.js';
-import { draftFiles, rememberComposer, replaceDraftFiles, showSendError } from './drafts.js';
+import { draftFiles, draftQuote, rememberComposer, replaceDraftFiles, replaceQuote, showSendError } from './drafts.js';
 import { autosize } from './input.js';
+import { composeReply } from './quote.mjs';
 import { generation, selected } from './visit.js';
 import { gateLocked, localOnly } from '../connection/gate.js';
 import { full, ownerHeaders } from '../connection/profile.js';
@@ -37,7 +38,7 @@ function advanceWait(){
   if(!selected(job.peer,job.epoch)||job.family!==receiptScope||gateLocked()||
       (!full&&window.gateVerifiedFamily&&window.gateVerifiedFamily!==job.family)||
       navigator.onLine===false||Date.now()>=job.deadline)return cancelWait('связь прервана');
-  if(job.files!==draftFiles||job.original!==$('input').value||
+  if(job.files!==draftFiles||job.original!==$('input').value||job.quote!==draftQuote||
       job.items.length!==job.files.length||job.items.some((f,i)=>f!==job.files[i]))return cancelWait('черновик изменён');
   // A short background without a Gate suspension only pauses the stage.
   // Wait for checkPhotos() to verify all offsets in the foreground.
@@ -55,14 +56,15 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)advanceWai
 function sendCurrent() {
   const peer=selectedPeer;
   if(!peer || gateLocked() || document.hidden || isRecording() || confirmation || waitingDraft) return;
-  const original=$('input').value, text=original;
-  if (!text.trim() && !draftFiles.length) return;
+  const original=$('input').value, quote=draftQuote;
+  if (!original.trim() && !draftFiles.length) return;
+  const text=composeReply(original,quote);
   if(blockedBatch()&&!canWait())return;
   const error=invalidText(text);
   if(error){showSendError(error,true);return}
   if(!selected(peer,generation)){showSendError('Select the recipient again');return}
   hideMenu();
-  const job={peer,original,epoch:generation,files:draftFiles};
+  const job={peer,original,quote,epoch:generation,files:draftFiles};
   if(blockedBatch()){
     if(navigator.onLine===false){showSendError('Не отправлено: нет сети');return}
     const ttl=1800000;
@@ -84,23 +86,23 @@ function sendCurrent() {
   }
   dispatchDraft(job);
 }
-function dispatchDraft({peer,original,epoch,files,route},confirmed=false){
-  const text=original;
+function dispatchDraft({peer,original,quote,epoch,files,route},confirmed=false){
+  const text=composeReply(original,quote);
   if(confirmed&&route!==commandRoute(peer))return;
-  if(!selected(peer,epoch)||gateLocked()||isRecording()||$('input').value!==original||draftFiles!==files||
+  if(!selected(peer,epoch)||gateLocked()||isRecording()||$('input').value!==original||draftFiles!==files||draftQuote!==quote||
      invalidText(text)||!!commandEffect(text)!==confirmed)return;
   const headers=ownerHeaders(peer);
   if(blockedBatch())return;
   const payload=draftPayload(peer,text,files,headers);
   if(!payload)return;
   const {body,originalFiles,photos}=payload;
-  const pending=beginAttempt(peer,original,files);
+  const pending=beginAttempt(peer,text,files,!!quote);
   if(!pending)return;
   markSubmitted(photos,pending);
   bindCommand(headers,peer,text,files);
   if(confirmed&&!full)headers['X-Confirm-Control']=peer+':'+text.slice(1).split(' ')[0]+':'+pending.chatId;
   showSendError('');
-  $('input').value='';replaceDraftFiles([]);
+  $('input').value='';replaceDraftFiles([]);replaceQuote('');
   renderChips();autosize();updateSendState();showOwnAttempt(pending);rememberComposer();
   return submitAttempt(pending,{method:'POST',headers,body},originalFiles).finally(()=>releaseSubmitted(photos));
 }
@@ -129,6 +131,6 @@ function updateSendState(){
   $('sendBtn').disabled=!ready;
   $('sendBtn').classList.toggle('ready',ready);
   $('attachBtn').disabled=localOnly()||!selectedPeer||isRecording();
-  $('cmdBtn').disabled=$('attachBtn').disabled||draftFiles.length>0;
+  $('cmdBtn').disabled=$('attachBtn').disabled||draftFiles.length>0||!!draftQuote;
   $('micBtn').disabled=$('cmdBtn').disabled;
 }

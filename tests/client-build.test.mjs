@@ -48,5 +48,7 @@ test('assembly checks named providers, ownership, order and drift', () => {
     put('demo/'+one,"export { value };\nlet value=1; value++;\n")
     const script=assemble(join(dir,'client')).split('<script>')[1].split('</script>')[0]
     expect(new Function(script+'return get()')()).toBe(2)
+    for(const file of [one,two])put('demo/'+file,'export {};\nfunction duplicate(){}\n')
+    expect(()=>assemble(join(dir,'client'))).toThrow('also declared in demo/two.mjs: duplicate')
   }finally{rmSync(dir,{recursive:true,force:true})}
 })
