@@ -1,3 +1,6 @@
+import { pdfZoom } from './pdf-zoom.js';
+export { mountPdf };
+
 // The entire document is scrollable from the first paint. Use page one's
 // aspect ratio until another crop is known. Keep a small moving window of
 // canvases and text nodes, not a decoded bitmap for every page of a report.

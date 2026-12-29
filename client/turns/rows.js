@@ -1,3 +1,14 @@
+import { esc } from '../dialog/markdown.mjs';
+import { fmtTs } from '../dialog/messages.js';
+import { runtimeColor } from '../fleet/runtime.mjs';
+import { actionCount, actionIcon, actionView, groupView, helperView, localActivity } from './actions.mjs';
+import { renderCommentHtml } from './comments.js';
+import { disclosureFor } from './disclosure.js';
+import { iapSlot } from './iap.js';
+import { fmtDur } from './metrics.js';
+import { actionChevron, hasDeliveredReply, iapTitle, isOwnerIap, unresolvedAction } from './replies.js';
+export { actionRows, renderInboundHtml, workDuration };
+
 function renderStepHtml(s, i, tkey, live=false) {
   if(s.kind==='inbound')return inboundCardHtml(s,s.open,' data-turn="'+esc(tkey)+'" data-step="'+i+'"');
   if(s.kind==='text'&&s.phase!=='helper'){
@@ -10,7 +21,7 @@ function renderStepHtml(s, i, tkey, live=false) {
   const peerMessage=s.outbound&&!isOwnerIap(s);
   const inline=!privateStep&&!s.outbound&&(s.input!=null||s.output!=null);
   const flat=!privateStep&&!inline;
-  const open=privateStep?disclosures.has(s):s.open;
+  const open=privateStep?!!disclosureFor(s):s.open;
   const cls='tcard'+(s.outbound?' outbound':'')+(problem?' unresolved':'')+(v.state==='unknown'?' uncertain':'')+
     (v.state==='error'||s.isError?' err':v.state==='done'?' done':'')+(open?' open':'')+
     (privateStep?' private':flat&&!peerMessage?' flat':'');
@@ -107,7 +118,7 @@ function actionRows(t,block){
     }
     // Do not reparent a standalone control while its command is being
     // inspected (including the transition from running to completed).
-    const inspected=disclosures.get(s)?.card;
+    const inspected=disclosureFor(s)?.card;
     if((!s.kind||s.kind==='tool')&&entry.idx!==focusIdx&&
        (!inspected||inspected.closest('.action-group'))){
       const v=actionView(s,t.live);
@@ -131,7 +142,7 @@ function actionRows(t,block){
     if(entries.length===1)return inner;
     const key=String(entries[0].idx);
     const v=groupView(actions,t.live);
-    const open=!!t.groups?.has(key)||entries.some(({step})=>disclosures.has(step)||step.open);
+    const open=!!t.groups?.has(key)||entries.some(({step})=>disclosureFor(step)||step.open);
     return '<div class="action-group" data-group="'+key+'"><button type="button" class="group-toggle" aria-expanded="'+open+'">'+
       actionIcon(v.icon)+'<span>'+esc(v.label)+'</span>'+actionChevron+'</button><div class="group-body">'+inner+'</div></div>';
   }).join('');

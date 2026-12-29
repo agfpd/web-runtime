@@ -1,16 +1,18 @@
-function continuousTab(){
-  return window.gateReady===true && window.gateContinuity===true &&
-    !full && !!receiptScope && receiptScope===state.meta?.sessionFamily &&
-    (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope) &&
-    !gateLocked() && navigator.onLine!==false;
-}
-function pausedTab(){return document.hidden&&!continuousTab()}
-function gateLocked() {
-  return localOnly()||protectedView();
-}
+import { generation, selected } from '../composer/visit.js';
+import { gateLocked } from '../connection/gate.js';
+import { full, meta } from '../connection/profile.js';
+import { fetchJson, readGeneration } from '../connection/transport.js';
+import { appendLive } from '../history/append.js';
+import { preserveReading, syncReading } from '../history/position.js';
+import { selectedPeer } from '../navigation/select.js';
+import { hasAttempt, pendingFor } from './queue.js';
+import { matches, repaintAttempt, setVerdict } from './reconcile.js';
+import { receiptScope } from './vault.js';
+export { checkAttempt, checkPending, receiptGuard, sendWithProbe, uncertain };
+
 function checkingStatus(p,active) {
   p.checking=active;
-  if (p.peer!==state.selected) return;
+  if (p.peer!==selectedPeer) return;
   const button=document.querySelector('.pending[data-chat-id="'+p.chatId+'"] .check-send');
   if (button) {
     syncReading();
@@ -26,8 +28,8 @@ function receiptGuard(p,scope=receiptScope){
   const read=readGeneration, visit=generation;
   return ()=>!!scope&&scope===receiptScope&&read===readGeneration&&
     !gateLocked()&&!document.hidden&&navigator.onLine!==false&&
-    (full||scope===state.meta?.sessionFamily&&(!window.gateVerifiedFamily||scope===window.gateVerifiedFamily))&&
-    selected(p.peer,visit)&&state.pending.includes(p)&&p.status!=='rejected';
+    (full||scope===meta?.sessionFamily&&(!window.gateVerifiedFamily||scope===window.gateVerifiedFamily))&&
+    selected(p.peer,visit)&&hasAttempt(p)&&p.status!=='rejected';
 }
 const receiptReads=new WeakMap();
 function checkAttempt(p,valid=receiptGuard(p)) {
@@ -58,11 +60,11 @@ function checkAttempt(p,valid=receiptGuard(p)) {
   return job.done;
 }
 function checkPending() {
-  for (const p of state.pending) if (p.peer===state.selected && p.status!=='sending') checkAttempt(p);
+  for (const p of pendingFor(selectedPeer)) if (p.status!=='sending') checkAttempt(p);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkPending()});
 function uncertain(p,scope) {
-  if (!state.pending.includes(p) || p.status!=='sending') return;
+  if (!hasAttempt(p) || p.status!=='sending') return;
   p.status='unknown';
   repaintAttempt(p);
   // A visit may have started while the POST was still sending. Use a
@@ -83,5 +85,3 @@ async function sendWithProbe(p,path,opts,valid){
   try{return await fetchJson(path,opts)}
   finally{clearTimeout(timer)}
 }
-// Only staged bytes can be retried. Entering commit is irreversible even on
-// connection loss. The same UUID and captured peer bind every part and receipt.

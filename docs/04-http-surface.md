@@ -300,9 +300,12 @@ infer the type from old trailing markers or rewrite already persisted turns.
 
 ## Attachments
 
-The client checks bounded JPEG/PNG headers before decoding each selected
-photo once and re-encoding its pixels locally (up to 16 MP) before staging;
-unsupported images block the draft until removed. Videos are staged as originals.
+Photo preparation is local and serial. The client checks a bounded header
+before decoding. JPEG and natively supported HEIC stills (up to 52 MP,
+12,000 px per side) become oriented JPEGs of at most 8 MP and 3,200 px
+per side. PNG retains transparency and the 16 MP / 8,192 px limits. Only
+re-encoded pixels enter staging, never the source or its camera metadata.
+Unsupported images block sending until removed; the caption stays editable. Videos are staged as originals.
 Draft previews use local pixels only; decoding failure does not transcode a video.
 Documents stay local until submission. Text edits do not upload another photo.
 Send during staging arms **one** submission of the visible draft for the same

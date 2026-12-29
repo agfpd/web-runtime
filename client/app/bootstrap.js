@@ -1,3 +1,25 @@
+import { loadApprovals } from '../approvals/approvals.js';
+import { continuousTab, gateLocked } from '../connection/gate.js';
+import { full, loadMeta } from '../connection/profile.js';
+import { refreshing } from '../connection/refresh.js';
+import { recovered, retryPending, retryRead } from '../connection/retries.js';
+import { connectFleetEvents, connectStream } from '../connection/streams.js';
+import { transportFailure } from '../connection/transport.js';
+import { connectActivitySummary, hasPeerActivity } from '../fleet/activity.js';
+import { loadLimits } from '../fleet/limits.js';
+import { loadSnapshot, scheduleSnapshotRefetch } from '../fleet/snapshot.js';
+import { historyFailed, loadPeerHistory, loadRecent } from '../history/pages.js';
+import { selectedPeer } from '../navigation/select.js';
+import { initNotices, loadNotices } from '../notices/notices.js';
+import { initPush } from '../push/init.js';
+import { checkPending } from '../receipts/probe.js';
+import { receiptScope } from '../receipts/vault.js';
+import { connectActivity } from '../turns/stream.js';
+import { $ } from '../ui/dom.js';
+import { scheduleViewport } from '../ui/viewport.js';
+import { loadVoiceHealth } from '../voice/record.js';
+export { bootstrap, cold, resetBackground };
+
 // Only bootstrap reads may repeat. No stream, peer data or send until a
 // fresh profile agrees with the session verified by the access overlay.
 let bootJob=null, pendingResume=false;
@@ -5,7 +27,7 @@ function cold(){return document.getElementById('accessStatus')&&!document.body.d
 function bootResume(){
   if(!cold()||gateLocked())return;
   if(bootJob){pendingResume=true;return}
-  if(!retries.has('profile'))void bootstrap()
+  if(!retryPending('profile'))void bootstrap()
 }
 window.addEventListener('gate-suspend',()=>{
   if(!cold())return;
@@ -44,7 +66,7 @@ async function bootstrap(){
         loadSnapshot();
         if(full){
           loadVoiceHealth();loadApprovals();
-          state.ntcDismissed=loadDismissed();loadNotices();
+          initNotices();
         }
         initPush();
         connectFleetEvents();connectActivitySummary();connectStream();loadRecent();
@@ -77,6 +99,7 @@ async function bootstrap(){
 }
 document.addEventListener('DOMContentLoaded',bootstrap,{once:true});
 let backgroundAt = 0;
+function resetBackground(){backgroundAt=0}
 function resumeConsole() {
   if (gateLocked()) return;
   if (!receiptScope || document.hidden || !backgroundAt) return;
@@ -88,11 +111,11 @@ function resumeConsole() {
   loadApprovals(); loadNotices();
   connectStream();
   connectFleetEvents(); connectActivitySummary();
-  const peer = state.selected;
+  const peer = selectedPeer;
   if (peer) {
     checkPending();
     connectActivity(peer);
-    if (state.historyLoadError[peer]) loadPeerHistory(peer);
+    if (historyFailed(peer)) loadPeerHistory(peer);
   }
 }
 document.addEventListener('visibilitychange', () => {
@@ -101,7 +124,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pageshow', e => { if (e.persisted) { backgroundAt = 1; resumeConsole(); } });
 window.addEventListener('online', () => { backgroundAt = 1; resumeConsole(); });
-setInterval(()=>{if(!document.hidden&&!gateLocked()&&Object.keys(state.activitySummary).length)scheduleSnapshotRefetch()},15000);
+setInterval(()=>{if(!document.hidden&&!gateLocked()&&hasPeerActivity())scheduleSnapshotRefetch()},15000);
 setInterval(loadSnapshot, 60_000); // slow safety poll behind the event-driven refetch
 // Бэкстоп очереди: если SSE-плечо к демону моргнуло, аппрув не должен потеряться —
 // он ждёт живого человека и сгорит по таймауту брокера через 300с.

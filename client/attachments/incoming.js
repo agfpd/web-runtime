@@ -1,8 +1,25 @@
+import { album, reserveStill } from './album.js';
+import { extOf, fileSizeText, grantedFiles, mediaHint, readableDocument } from './cards.js';
+import { downloadBusy, fileHeaders, forgetPreparedFor, originalPath } from './download.js';
+import { forgetMovie, movieIn } from './movie.js';
+import { forgetDocument, isDocumentOpen } from './reader.js';
+import { forgetViewer, viewerBusy } from './viewer.js';
+import { generation, selected } from '../composer/visit.js';
+import { continuousTab, gateLocked, pausedTab } from '../connection/gate.js';
+import { feature, full, meta } from '../connection/profile.js';
+import { journalMessage } from '../history/journal.js';
+import { preserveReading, syncReading } from '../history/position.js';
+import { selectedPeer } from '../navigation/select.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $ } from '../ui/dom.js';
+import { VIDEO_EXT } from '../ui/icons.js';
+export { currentFile, incomingAllowed, invalidateIncomingImage, keepPreviews, mediaThumb, pauseIncoming, previewKey, queueIncoming, readPreview, resetIncoming, thumbUnavailable, tileRecord, trimIncoming };
+
 // Both directions use the same opaque grant as an explicit download.
 // No raw /file URL, path, token or original payload is placed in the album.
 const incomingCache=new Map(),visibleIncoming=new Set(),failedThumbs=new WeakMap();
-const mediaThumb=()=>state.meta?.mediaThumb===1&&feature('mediaThumb');
-let incomingJob=null,incomingTimer=0,viewerJob=null,incomingRecovery=0;
+const mediaThumb=()=>meta?.mediaThumb===1&&feature('mediaThumb');
+let incomingJob=null,incomingTimer=0,incomingRecovery=0;
 let sizeJob=null;
 const sizeReads=new WeakMap(),deniedSizes=new WeakMap();
 const incomingRoot=$('log');
@@ -16,8 +33,8 @@ const incomingObserver=window.IntersectionObserver&&new IntersectionObserver(ent
 if(incomingObserver)new MutationObserver(records=>{
   for(const record of records){
     for(const row of record.removedNodes)if(row.matches?.('.incoming-files')){
-      if(movie&&row.contains(movie.button))forgetMovie();
-      if(prepared&&row.contains(prepared.button))forgetPrepared();
+      if(movieIn(row))forgetMovie();
+      forgetPreparedFor(row);
       incomingObserver.unobserve(row);visibleIncoming.delete(row);
     }
     for(const row of record.addedNodes)if(row.matches?.('.incoming-files'))incomingObserver.observe(row);
@@ -35,16 +52,16 @@ function tileRecord(peer,mid,f){
   return incomingCache.get(key)||(failure?.key===key?failure:null);
 }
 function currentFile(peer,mid,index){
-  const m=state.messages.find(x=>x.peer===peer&&x.id===mid);
+  const m=journalMessage(peer,mid);
   return m&&grantedFiles(m).find(x=>x.index===index);
 }
 function keepPreviews(){
-  return !full && !!receiptScope && state.meta?.sessionFamily===receiptScope &&
+  return !full && !!receiptScope && meta?.sessionFamily===receiptScope &&
     window.gateKeepPreviews?.()===true;
 }
 function cachedTile(peer,mid,f){
   const key=previewKey(peer,mid,f),v=incomingCache.get(key);
-  if(!v?.blob||peer!==state.selected)return null;
+  if(!v?.blob||peer!==selectedPeer)return null;
   const local=gateLocked()||pausedTab();
   if(!local&&!v.url){
     if(!keepPreviews())return null;
@@ -53,11 +70,25 @@ function cachedTile(peer,mid,f){
   incomingCache.delete(key);incomingCache.set(key,v);
   return {idx:f.index,src:v.url,local,size:v.size,video:VIDEO_EXT.has(extOf(f.name)),grant:true};
 }
+function invalidateIncomingImage(img){
+  const row=img.closest('.incoming-files');
+  if(!row||!row.isConnected)return;
+  for(const [key,v] of incomingCache)if(v.url===img.src){
+    // A well-formed header does not guarantee decodable PNG pixels.
+    const file=currentFile(v.peer,v.mid,Number(img.closest('.granted')?.dataset.index));
+    if(file&&mediaThumb()&&previewKey(v.peer,v.mid,file)===key)failedThumbs.set(file,{key});
+    URL.revokeObjectURL(v.url);delete v.url;delete v.blob;delete v.bytes;
+    img.removeAttribute('src');queueIncoming();break;
+  }
+}
+function pauseIncoming(){
+  incomingJob?.abort();incomingJob=null;
+}
 function resetIncoming(forget=false){
   if($('viewer')?.open)$('viewer').close();
   forgetViewer();
   clearTimeout(incomingTimer);incomingTimer=0;
-  incomingJob?.abort();incomingJob=null;
+  pauseIncoming();
   sizeJob?.abort();sizeJob=null;
   for(const field of incomingRoot.querySelectorAll('.incoming-files .file-size')){
     field.textContent='';
@@ -82,13 +113,13 @@ function resumeIncoming(){
   if(gateLocked()||pausedTab())return;
   for(const row of incomingRoot.querySelectorAll('.incoming-files')){
     const mid=Number(row.dataset.row);
-    const m=state.messages.find(x=>x.peer===state.selected&&x.id===mid);
+    const m=journalMessage(selectedPeer,mid);
     if(m?.files)paintIncoming(row,grantedFiles(m));
   }
   queueIncoming();
 }
 function restoreFiles(row){
-  if(movie&&row.contains(movie.button))forgetMovie();
+  if(movieIn(row))forgetMovie();
   for(const tile of row.querySelectorAll('.album>.granted'))tile.remove();
   row.querySelector('.album:empty')?.remove();
   if(!row.querySelector('.album'))row.classList.remove('with-album','photo-time','caption-time');
@@ -99,7 +130,7 @@ function queueIncoming(delay=100){
   incomingTimer=setTimeout(pumpIncoming,delay);
 }
 function paintIncoming(row,files){
-  const peer=state.selected,mid=Number(row.dataset.row);
+  const peer=selectedPeer,mid=Number(row.dataset.row);
   let grid=row.querySelector('.album'),changed=false;
   // Fill the original slots. A file without a photo suffix can still
   // have a valid raster, and an alleged photo can fail verification.
@@ -158,8 +189,8 @@ function trimIncoming(reserve=0){
   for(const [token,v] of incomingCache){
     if(bytes+reserve<=40*1024*1024&&incomingCache.size<100)break;
     if(v.url&&$('viewerPhoto')?.getAttribute('src')===v.url)continue;
-    const row=v.peer===state.selected&&incomingRoot.querySelector('.incoming-files[data-row="'+v.mid+'"]');
-    if(row&&(visibleIncoming.has(row)||movie&&row.contains(movie.button)))continue;
+    const row=v.peer===selectedPeer&&incomingRoot.querySelector('.incoming-files[data-row="'+v.mid+'"]');
+    if(row&&(visibleIncoming.has(row)||movieIn(row)))continue;
     if(v.blob){
       if(v.url)URL.revokeObjectURL(v.url);
       bytes-=v.bytes;
@@ -171,15 +202,15 @@ function trimIncoming(reserve=0){
 }
 function incomingAllowed(){
   return !gateLocked()&&!pausedTab()&&navigator.onLine!==false&&
-    (full||!!receiptScope&&state.meta?.sessionFamily===receiptScope&&
+    (full||!!receiptScope&&meta?.sessionFamily===receiptScope&&
       (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope));
 }
 function pumpIncoming(){
   incomingTimer=0;
-  const peer=state.selected,epoch=generation,family=receiptScope;
-  if(!peer||!selected(peer,epoch)||!feature('files')||!incomingAllowed()||incomingJob||viewerJob||!incomingRoot.isConnected)return;
-  if(reader)return;
-  if(downloadJob){queueIncoming(400);return}
+  const peer=selectedPeer,epoch=generation,family=receiptScope;
+  if(!peer||!selected(peer,epoch)||!feature('files')||!incomingAllowed()||incomingJob||viewerBusy()||!incomingRoot.isConnected)return;
+  if(isDocumentOpen())return;
+  if(downloadBusy()){queueIncoming(400);return}
   // The observer watches whole rows. A long caption can be on screen
   // while its album is behind the header; probe the actual tile first.
   const bounds=incomingRoot.getBoundingClientRect();
@@ -189,7 +220,7 @@ function pumpIncoming(){
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
     const mid=Number(row.dataset.row);
-    const m=state.messages.find(x=>x.peer===peer&&x.id===mid);
+    const m=journalMessage(peer,mid);
     if(!Number.isSafeInteger(mid)||!Array.isArray(m?.files))continue;
     const files=grantedFiles(m);
     paintIncoming(row,files);
@@ -230,7 +261,7 @@ function pumpSizes(peer,epoch,family,bounds,top,bottom){
   for(const row of visibleIncoming){
     if(!row.isConnected)continue;
     const mid=Number(row.dataset.row);
-    const message=state.messages.find(x=>x.peer===peer&&x.id===mid);
+    const message=journalMessage(peer,mid);
     const files=message?grantedFiles(message):[];
     for(const button of row.querySelectorAll('.bound-file[data-index]')){
       const field=button.querySelector('.file-size');

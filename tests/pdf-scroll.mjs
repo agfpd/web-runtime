@@ -211,7 +211,7 @@ try{
   assert(await wheel(-50))
   assert(await width()>before*1.4)
   await p.tap('#docClose')
-  await p.waitForFunction(()=>!reader&&!goingBack&&state.selected==='echo'&&history.state.level===1)
+  await p.waitForFunction(()=>!isDocumentOpen()&&!goingBack&&selectedPeer==='echo'&&history.state.level===1)
   assert(await p.locator('#docContent').evaluate(root=>!root.childElementCount&&!root.style.height&&!root.style.transform))
   assert.equal(await p.inputValue('#input'),'Unsent draft')
   assert.deepEqual([originals,roots,errors],[1,1,[]])

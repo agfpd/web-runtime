@@ -1,7 +1,12 @@
+import { meta } from '../connection/profile.js';
+import { ledgerMessages } from '../history/projection.js';
+import { peerTurns } from './state.js';
+export { actionChevron, hasDeliveredReply, iapTitle, isOwnerIap, replacesReply, unresolvedAction };
+
 const actionChevron='<span aria-hidden="true" class="chev"></span>';
 function isOwnerIap(s){
-  if(s.outbound)return !!s.label&&s.label.split(' · ')[0]===state.meta?.owner;
-  return s.fromIntelligence==='natural'||!!s.from&&s.from===state.meta?.owner;
+  if(s.outbound)return !!s.label&&s.label.split(' · ')[0]===meta?.owner;
+  return s.fromIntelligence==='natural'||!!s.from&&s.from===meta?.owner;
 }
 function iapTitle(s){
   const status=s.isError?'failed':s.outcome;
@@ -10,12 +15,12 @@ function iapTitle(s){
 }
 function replyText(s){
   if(s.kind==='text'&&s.phase==='final_answer'&&!s.textTruncated)return s.text;
-  if(s.outbound&&s.outcome==='accepted'&&s.label===state.meta?.owner+' · web'&&!s.inputTruncated)return s.input;
+  if(s.outbound&&s.outcome==='accepted'&&s.label===meta?.owner+' · web'&&!s.inputTruncated)return s.input;
 }
 function replacesReply(m){
   if(m.dir!=='in'||m.kind==='system'||!m.text)return false;
   // Only invalidate candidate turns. No new requests for protected bodies.
-  return state.turns[m.peer]?.some(t=>t.steps.some(s=>
+  return peerTurns(m.peer).some(t=>t.steps.some(s=>
     replyText(s)===m.text&&deliveredCopy(t.key,m.text,s.at,s.outbound)));
 }
 function hasDeliveredReply(s,tkey){
@@ -26,7 +31,7 @@ function hasDeliveredReply(s,tkey){
 function deliveredCopy(tkey,text,at,receipt){
   if(!text||!Number.isFinite(at)||/^\[restricted\]$/i.test(text))return false;
   const peer=tkey.split(':')[0];
-  const turns=state.turns[peer]||[];
+  const turns=peerTurns(peer);
   const index=turns.findIndex(t=>t.key===tkey);
   if(index<0)return false;
   const t=turns[index],next=turns[index+1];

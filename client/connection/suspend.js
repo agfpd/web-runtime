@@ -1,17 +1,29 @@
+import { resetBackground } from '../app/bootstrap.js';
+import { stopDownload } from '../attachments/download.js';
+import { closeDraftPhoto } from '../attachments/draft-viewer.js';
+import { clearConfirmation } from '../composer/send.js';
+import { continuousTab, gateLocked } from './gate.js';
+import { full } from './profile.js';
+import { cancelPress } from '../history/position.js';
+import { loadNotices, suspendNotices } from '../notices/notices.js';
+import { closePending } from '../receipts/pending.js';
+import { checkPending } from '../receipts/probe.js';
+import { receiptScope } from '../receipts/vault.js';
+import { applyMode } from '../turns/details.js';
+import { $ } from '../ui/dom.js';
+import { scheduleViewport } from '../ui/viewport.js';
+import { cancelRecording } from '../voice/record.js';
+import { stopSpeech } from '../voice/speech.js';
+
 function suspend(){
-  if(press)press.cancel=true;
+  cancelPress();
   stopDownload();
   stopSpeech();
-  if(!full){
-    noticeEpoch++;
-    state.notices=[]; deliveryHighWater.clear();
-    $('ntc-list')?.replaceChildren();
-    document.body.classList.remove('has-notices');
-  }
+  suspendNotices();
   applyMode(null);
   closePending();
   cancelRecording();
-  confirmation=null;
+  clearConfirmation();
   if($('confirmControl')?.open)$('confirmControl').close();
   closeDraftPhoto();
   if($('viewer')?.open)$('viewer').close();
@@ -22,7 +34,7 @@ window.addEventListener('gate-suspend',suspend);
 // reconcile receipts here; a transport failure never authorizes another POST.
 window.addEventListener('gate-resume',()=>{
   if (full || gateLocked() || !receiptScope) return;
-  backgroundAt=0;
+  resetBackground();
   loadNotices();
   scheduleViewport();
   checkPending();
@@ -35,24 +47,3 @@ document.addEventListener('visibilitychange',()=>{
   stopSpeech();
 });
 $('lab-logout').addEventListener('click',suspend,true);
-function autosize() {
-  const input = $('input');
-  input.style.height = 'auto';
-  input.style.height = Math.min(input.scrollHeight, 160) + 'px';
-  // Native caret reveal need not include the rounded bottom padding.
-  // Keep that padding only when typing at the end, never while editing above.
-  if(document.activeElement===input&&input.selectionStart===input.value.length)
-    input.scrollTop=input.scrollHeight;
-}
-
-async function loadVoiceHealth() {
-  try {
-    const { status, body } = await fetchJson('/api/voice/health');
-    if (status !== 200 || !body.voice) document.body.classList.add('novoice');
-  } catch { document.body.classList.add('novoice'); }
-}
-
-async function digestHex(value) {
-  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
-}

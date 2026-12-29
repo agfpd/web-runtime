@@ -51,7 +51,7 @@ export function exportPhone(html,dir) {
     'function renderPending(){return ""} function restorePending(){} function checkPending(){} function activeAttempt(){return null} function reconcilePending(){return false}')
   replaceRange('async function sendCurrent','function autosize',`
     function sendCurrent(){
-      if(state.selected)showSendError('Preview only. Nothing sent.')
+      if(selectedPeer)showSendError('Preview only. Nothing sent.')
     }`)
   replaceRange('// ── voice (','// ── wiring',`
     const rec={mr:null}

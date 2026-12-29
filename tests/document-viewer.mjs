@@ -69,13 +69,13 @@ try{
   await p.goto('https://chat.invalid/')
   await p.tap('.peer[data-peer=echo]')
   const open=i=>p.tap('.bound-file[data-index="'+i+'"]')
-  const closed=()=>p.waitForFunction(()=>!reader&&!$('docViewer').open&&!goingBack&&level===1&&state.selected==='echo'&&
+  const closed=()=>p.waitForFunction(()=>!isDocumentOpen()&&!$('docViewer').open&&!goingBack&&level===1&&selectedPeer==='echo'&&
     !$('docName').textContent&&!$('docContent').childElementCount)
   await p.waitForSelector('.bound-file.document')
   await p.fill('#input','unsent')
   await p.evaluate(()=>{$('input').setSelectionRange(1,4);$('input').blur();jumpLatest()})
   await wait(350)
-  const snapshot=()=>p.evaluate(()=>[state.selected,$('input').value,$('input').selectionStart,$('input').selectionEnd,
+  const snapshot=()=>p.evaluate(()=>[selectedPeer,$('input').value,$('input').selectionStart,$('input').selectionEnd,
     $('log').scrollTop,history.state.level])
   const before=await snapshot()
   assert(before[4]>0)
@@ -145,9 +145,9 @@ try{
   await p.evaluate(()=>{location.hash='reply='+'f'.repeat(32)})
   await p.waitForFunction(()=>pendingReply&&!location.hash&&!goingBack&&history.state?.level===2)
   await p.goBack()
-  await p.waitForFunction(()=>state.selected==='blue'&&level===1&&!goingBack)
+  await p.waitForFunction(()=>selectedPeer==='blue'&&level===1&&!goingBack)
   await p.goBack()
-  await p.waitForFunction(()=>!state.selected&&!level)
+  await p.waitForFunction(()=>!selectedPeer&&!level)
   await p.tap('.peer[data-peer=echo]')
   assert.equal(await p.inputValue('#input'),'unsent')
   assert.deepEqual([roots,resolves,downloads.length,errors],[1,1,1,[]])

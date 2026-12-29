@@ -1,3 +1,8 @@
+import { peerActivity } from '../fleet/activity.js';
+import { actionCount } from './actions.mjs';
+import { workDuration } from './rows.js';
+export { fmtDur, fmtTokens, turnInfo };
+
 function fmtDur(ms) {
   const s = Math.max(1, Math.floor(ms / 1000));
   if (s >= 3600) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
@@ -12,7 +17,7 @@ function fmtTokens(n) {
 function turnInfo(t,block,isLast) {
   const bits=[];
   if(t.live&&isLast){
-    const panel=state.activitySummary?.[t.peer];
+    const panel=peerActivity(t.peer);
     const start=panel?.runtime===t.runtime&&Date.parse(panel?.since);
     bits.push(workDuration(Date.now()-(start||t.startedAt)));
   }else{

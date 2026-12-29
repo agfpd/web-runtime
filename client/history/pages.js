@@ -1,4 +1,80 @@
-// ── chat history ─────────────────────────────────────────────────────────────
+import { gateLocked, pausedTab } from '../connection/gate.js';
+import { allowed, meta } from '../connection/profile.js';
+import { refreshing } from '../connection/refresh.js';
+import { recovered, retryRead } from '../connection/retries.js';
+import { hasRecovery, recoverChat, seedRecovery, streamEpoch } from '../connection/streams.js';
+import { fetchJson, readGeneration } from '../connection/transport.js';
+import { snapshotAllowed } from '../fleet/snapshot.js';
+import { recordPage, refreshOutputRows } from './journal.js';
+import { ledgerMessages } from './projection.js';
+import { renderLog } from './reconcile.js';
+import { scheduleWarm } from './warm.js';
+import { selectedPeer } from '../navigation/select.js';
+import { hasPending } from '../receipts/queue.js';
+import { reconcilePending } from '../receipts/reconcile.js';
+import { receiptScope } from '../receipts/vault.js';
+import { adoptTurns, mergeRestoredTurns } from '../turns/state.js';
+import { rememberActivity } from '../turns/stream.js';
+export { adoptHistory, canAutoLoadOlder, cancelHistory, commitHistoryHead, compactHistory, hasHistory, hasOlderHistory, historyCutoff, historyFailed, historyScope, isHistoryLoading, loadOlder, loadPeerHistory, loadPeerTurns, loadRecent, mergeMessages, olderError, reconcileHistoryHead, refreshReply, scheduleOutputRefresh, scopedMessages, scopedTurns, sessionStartsFor, showingOlder };
+
+// A scoped page grants local reading. Speculation and live deliveries by
+// themselves never move either of the two older-page cursors.
+const historyLoaded = Object.create(null);
+const historyLoading = Object.create(null);
+const historyLoadError = Object.create(null);
+const heads = new Map(), localScopes = new Map();
+const sessionStarts = Object.create(null), cutoff = Object.create(null);
+const showAll = Object.create(null), historyError = Object.create(null);
+const loadingOlder = Object.create(null);
+const noOlder = Object.create(null), olderBefore = Object.create(null);
+const noOlderTurns = Object.create(null), olderTurnsBefore = Object.create(null);
+const olderTurnsBeforeId = Object.create(null);
+
+function hasHistory(peer){return historyLoaded[peer]===true}
+function isHistoryLoading(peer){return !!historyLoading[peer]}
+function historyFailed(peer){return !!historyLoadError[peer]}
+function historyScope(peer){return localScopes.get(peer)}
+function historyCutoff(peer){return cutoff[peer]}
+function sessionStartsFor(peer){return sessionStarts[peer]?.slice()||[]}
+function showingOlder(peer){return !!showAll[peer]}
+function olderError(peer){return historyError[peer]}
+function canAutoLoadOlder(peer){
+  return showAll[peer]&&!loadingOlder[peer]&&!historyError[peer]&&hasOlderHistory(peer);
+}
+
+function scopedMessages(peer,body,limit){
+  const {messages:rows,sessionStarts:starts,cutoff}=body;
+  return Array.isArray(rows)&&rows.length<=limit&&Array.isArray(starts)&&starts.every(Number.isFinite)&&
+    (starts.length?cutoff===starts.at(-1):cutoff==null)&&
+    rows.every((m,i)=>m?.peer===peer&&Number.isSafeInteger(m.id)&&(!i||m.id>rows[i-1].id));
+}
+function scopedTurns(peer,body){
+  return Array.isArray(body.turns)&&body.turns.length<=12&&
+    body.turns.every(t=>t?.peer===peer&&typeof t.id==='string'&&t.id.startsWith(peer+':')&&Number.isFinite(t.startedAt));
+}
+
+function adoptHistory(peer,page){
+  const m=page.messages;
+  cutoff[peer]=m.cutoff??null;sessionStarts[peer]=m.sessionStarts;
+  noOlder[peer]=m.hasOlder===false;olderBefore[peer]=m.messages[0]?.id;
+  noOlderTurns[peer]=page.hasOlder===false;
+  olderTurnsBefore[peer]=page.turns[0]?.startedAt;
+  olderTurnsBeforeId[peer]=page.turns[0]?.key;
+  adoptTurns(peer,page.turns);
+  if(/^[a-f0-9]{32}$/.test(page.head))heads.set(peer,page.head);
+  rememberActivity(peer);
+  mergeMessages(m.messages);
+  if(meta.recoverPage===40)seedRecovery(peer,page.epoch,m.messages.at(-1)?.id||0);
+  localScopes.set(peer,receiptScope);
+  historyLoaded[peer]=true;
+}
+
+function mergeMessages(list) {
+  return recordPage(list,m=>{
+    if (hasPending() && reconcilePending(m) && selectedPeer===m.peer) queueMicrotask(()=>renderLog(true));
+  });
+}
+
 // Only during migration. Re-read an already visible row, never consume the
 // delivery cursor or replay the other messages returned on the same page.
 let outputRead=false;
@@ -6,8 +82,8 @@ function scheduleOutputRefresh(delay=1200){
   if(outputRead)return;
   outputRead=true;
   setTimeout(async()=>{
-    const peer=state.selected,scope=receiptScope,generation=readGeneration;
-    const valid=()=>peer&&state.selected===peer&&snapshotAllowed(scope)&&generation===readGeneration&&allowed(peer);
+    const peer=selectedPeer,scope=receiptScope,generation=readGeneration;
+    const valid=()=>peer&&selectedPeer===peer&&snapshotAllowed(scope)&&generation===readGeneration&&allowed(peer);
     let repaint=false;
     try{
       if(!valid()||pausedTab())return;
@@ -16,48 +92,26 @@ function scheduleOutputRefresh(delay=1200){
       const after=pending[0].id-1;
       const {status,body}=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&after='+after+'&limit=40',{cache:'no-store'});
       if(!valid()||status!==200||!Array.isArray(body?.messages)||body.messages.length>40)return;
-      const through=body.hasMore?(body.nextAfter??body.messages.at(-1)?.id):Infinity;
-      for(const m of pending){
-        const next=body.messages.find(n=>n?.id===m.id&&n.peer===peer&&n.dir==='in'&&
-          n.runtime==='codex'&&n.ts===m.ts);
-        const i=state.messages.indexOf(m);
-        if(i<0||next?.outputPending||(!next&&!(m.id<=through)))continue;
-        state.messages[i]=next||{...m,outputPending:false};
-        repaint=true;
-      }
+      repaint=refreshOutputRows(peer,pending,body);
     }catch{}finally{
       outputRead=false;
       if(repaint&&valid())renderLog(true);
-      if(state.selected&&ledgerMessages(state.selected).some(m=>m.outputPending))
+      if(selectedPeer&&ledgerMessages(selectedPeer).some(m=>m.outputPending))
         scheduleOutputRefresh(Math.min(delay*2,15000));
     }
   },delay);
-}
-
-function mergeMessages(list) {
-  let added = 0;
-  for (const m of list) {
-    if (state.pending?.length && reconcilePending(m) && state.selected===m.peer) queueMicrotask(()=>renderLog(true));
-    if (!m || typeof m.id !== 'number' || state.msgIds.has(m.id)) continue;
-    state.msgIds.add(m.id);
-    state.messages.push(m);
-    if (m.id > state.lastMsgId) state.lastMsgId = m.id;
-    added++;
-  }
-  if (added) state.messages.sort((a, b) => a.id - b.id);
-  return added;
 }
 
 async function loadRecent() {
   try {
   // Seed the SSE replay
   // cursor without downloading every chat before one is selected.
-  const { status, body } = await fetchJson(state.meta?.messagePage===40?'/api/messages?limit=1':'/api/messages?limit=300');
+  const { status, body } = await fetchJson(meta?.messagePage===40?'/api/messages?limit=1':'/api/messages?limit=300');
   if (status !== 200 || !Array.isArray(body.messages)) return;
   // A late prefetch can win the race with SSE. The stream will then
   // discard that id as already merged, so repaint an open chat here.
-  const peer=state.selected;
-  if(mergeMessages(body.messages)&&peer&&state.historyLoaded[peer]&&body.messages.some(m=>m?.peer===peer))renderLog(true);
+  const peer=selectedPeer;
+  if(mergeMessages(body.messages)&&peer&&hasHistory(peer)&&body.messages.some(m=>m?.peer===peer))renderLog(true);
   } catch {
     // Optional prefetch must not prevent SSE connections or per-peer history retry.
   }
@@ -75,20 +129,20 @@ function cancelHistory(){
   historyFlight=null;
   job.controller.abort();
   recovered('history-messages');recovered('history-turns');
-  state.historyLoading[job.peer]=false;
-  state.historyLoadError[job.peer]=true;
+  historyLoading[job.peer]=false;
+  historyLoadError[job.peer]=true;
   refreshing('chat',false);
 }
 window.addEventListener('gate-suspend',cancelHistory);
 window.addEventListener('gate-resume',()=>{
-  const peer=state.selected;
-  if(peer&&allowed(peer)&&!gateLocked()&&state.historyLoadError[peer])loadPeerHistory(peer);
+  const peer=selectedPeer;
+  if(peer&&allowed(peer)&&!gateLocked()&&historyLoadError[peer])loadPeerHistory(peer);
 });
 function beginHistory(peer,warm){
   const scope=receiptScope,generation=readGeneration;
   const controller=warm?.controller||new AbortController(),signal=controller.signal;
   const job=historyFlight={peer,controller};
-  job.valid=()=>historyFlight===job&&!signal.aborted&&state.selected===peer&&
+  job.valid=()=>historyFlight===job&&!signal.aborted&&selectedPeer===peer&&
     generation===readGeneration&&snapshotAllowed(scope)&&allowed(peer);
   job.read=async(kind,path)=>{
     const key='history-'+kind;
@@ -117,92 +171,82 @@ function beginHistory(peer,warm){
   return job;
 }
 async function loadPeerHistory(peer,warm) {
-  if (state.historyLoading[peer]) return;
+  if (historyLoading[peer]) return;
   const job=beginHistory(peer,warm);
-  state.historyLoading[peer] = true;
+  historyLoading[peer] = true;
   refreshing('chat',true);
-  state.historyLoadError[peer] = false;
+  historyLoadError[peer] = false;
   try {
   // Never use unscoped prefetch to infer the visible session boundary.
-  const epoch=warm?.epoch??state.streamEpoch;
-  job.messages=job.read('messages','/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions'+(state.meta?.messagePage===40?'&limit=40':''));
+  const epoch=warm?.epoch??streamEpoch;
+  job.messages=job.read('messages','/api/messages?peer=' + encodeURIComponent(peer) + '&scope=sessions'+(meta?.messagePage===40?'&limit=40':''));
   job.actions=loadPeerTurns(peer,false,null,job).catch(()=>false);
   const {status,body}=await job.messages;
   if(!job.valid())return;
   if (status !== 200 || !Array.isArray(body?.messages)) throw new Error('history unavailable');
   // Only a scoped reply proves a boundary. Gate omits null cutoff for
   // peers with no starts. Neither the global replay nor previews qualify.
-  if(state.meta?.sessionFamily){
-    if(!scopedMessages(peer,body,state.meta.messagePage===40?40:1000))throw new Error('invalid history scope');
-    state.localScopes.set(peer,state.meta.sessionFamily);
+  if(meta?.sessionFamily){
+    if(!scopedMessages(peer,body,meta.messagePage===40?40:1000))throw new Error('invalid history scope');
+    localScopes.set(peer,meta.sessionFamily);
   }
-  state.sessionStarts[peer] = Array.isArray(body.sessionStarts) ? body.sessionStarts : [];
+  sessionStarts[peer] = Array.isArray(body.sessionStarts) ? body.sessionStarts : [];
   // Граница вида — сервер посчитал её по транскриптам агента. renderLog применяет
-  // её САМ ко всему state.messages: сообщения попадают туда не только отсюда, но и
+  // её САМ ко всему журналу сообщений: сообщения попадают туда не только отсюда, но и
   // из общего префетча loadRecent и из живого SSE — вид обязан держать контракт
   // независимо от происхождения данных (иначе старое протекает мимо фильтра).
-  state.cutoff[peer] = typeof body.cutoff === 'number' ? body.cutoff : null;
-  state.noOlder[peer] = body.hasOlder === false;
-  state.olderBefore[peer] = body.messages[0]?.id;
+  cutoff[peer] = typeof body.cutoff === 'number' ? body.cutoff : null;
+  noOlder[peer] = body.hasOlder === false;
+  olderBefore[peer] = body.messages[0]?.id;
   mergeMessages(body.messages);
 
-  if(state.meta?.recoverPage===40 && !state.recovery.has(peer)){
-    state.recovery.set(peer,{epoch,id:body.messages.at(-1)?.id||0});
+  if(meta?.recoverPage===40 && !hasRecovery(peer)){
+    seedRecovery(peer,epoch,body.messages.at(-1)?.id||0);
     recoverChat(peer);
   }
   if(body.messages.length){
-    state.historyLoaded[peer]=true;
-    if(state.selected===peer)renderLog();
+    historyLoaded[peer]=true;
+    if(selectedPeer===peer)renderLog();
   }
   if(!await job.actions)throw new Error('turn history unavailable');
   if(!job.valid())return;
-  state.historyLoaded[peer]=true;
+  historyLoaded[peer]=true;
   } catch {
-    if(historyFlight===job)state.historyLoadError[peer] = true;
+    if(historyFlight===job)historyLoadError[peer] = true;
   } finally {
     if(historyFlight!==job)return;
     historyFlight=null;
     job.controller.abort();
-    state.historyLoading[peer] = false;
+    historyLoading[peer] = false;
     if(typeof scheduleWarm==='function')scheduleWarm();
-    if (state.selected === peer) renderLog();
+    if (selectedPeer === peer) renderLog();
   }
 }
 
 // История ХОДОВ (правка владельца): завершённые блоки работы приходят с сервера —
 // он их собирает и хранит, поэтому лента с блоками восстанавливается после Cmd+R,
 // а не живёт только в пределах вкладки.
-function restoreTurn(t){
-  return {
-    key: t.id, seq: 0, peer: t.peer, runtime: t.runtime || '',
-    startedAt: t.startedAt, afterId: t.afterId, awaitingOwnMsg: false,
-    inbound: t.inbound || null, inboundOpen: false,
-    steps: (t.steps || []).map(s => ({ ...s, open: false })),
-    byCall: Object.create(null), tokens: t.tokens,
-    live: false, durationMs: t.durationMs, bodiesTrimmed: !!t.bodiesTrimmed,
-  };
-}
 // Use the new sizes only as a negotiated pair. An old gateway accepts
 // exactly 1000/200, not arbitrary smaller limits.
 function compactHistory(meta){
   return meta?.olderMessagePage===250&&meta.olderTurnPage===50;
 }
 async function loadPeerTurns(peer, older, gap, initial) {
-  const before = gap ? gap.before : state.olderTurnsBefore[peer];
-  const query = older ? (compactHistory(state.meta)?'&limit=50':'&limit=200') + (before === undefined ? '' : '&before=' + before +
-    '&beforeId=' + encodeURIComponent(gap?.beforeId || state.olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(state.meta?.turnPage===12?'&limit=12':'');
+  const before = gap ? gap.before : olderTurnsBefore[peer];
+  const query = older ? (compactHistory(meta)?'&limit=50':'&limit=200') + (before === undefined ? '' : '&before=' + before +
+    '&beforeId=' + encodeURIComponent(gap?.beforeId || olderTurnsBeforeId[peer] || '')) : '&scope=sessions'+(meta?.turnPage===12?'&limit=12':'');
   const path='/api/turns?peer=' + encodeURIComponent(peer) + query;
   const { status, body } = await (initial?initial.read('turns',path):fetchJson(path));
   if(initial&&!initial.valid())return false;
   if(status===401||status===403){
     if(gap)gap.denied=true;
-    else if(older)state.historyError[peer]='denied';
+    else if(older)historyError[peer]='denied';
     return false;
   }
   if (status !== 200 || !Array.isArray(body?.turns)) return false;
-  if(initial&&state.meta?.turnPage===12&&!scopedTurns(peer,body))return false;
+  if(initial&&meta?.turnPage===12&&!scopedTurns(peer,body))return false;
   if(!older&&/^[a-f0-9]{32}$/.test(body.head)){
-    if(gap)gap.head=body.head;else state.heads?.set(peer,body.head);
+    if(gap)gap.head=body.head;else heads.set(peer,body.head);
   }
   if(gap){
     if(!gap.valid()||body.turns.some(t=>t.peer!==peer||!Number.isFinite(t.startedAt)||!t.id))return false;
@@ -216,109 +260,100 @@ async function loadPeerTurns(peer, older, gap, initial) {
     // advance the next retry's high-water mark.
     gap.pages.unshift(body.turns);
     if(gap.more)return true;
-    const priorHead=state.heads?.get(peer);
+    const priorHead=heads.get(peer);
     if(priorHead&&gap.head&&priorHead.slice(0,16)!==gap.head.slice(0,16)){
       const response=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&scope=sessions&limit=40');
-      const {messages,sessionStarts,cutoff,hasOlder}=response.body||{};
+      const {messages,sessionStarts:starts,cutoff:boundary,hasOlder}=response.body||{};
       if(!gap.valid()||response.status!==200||!Array.isArray(messages)||messages.length>40||
         !messages.every(m=>m?.peer===peer&&Number.isSafeInteger(m.id))||
-        !Array.isArray(sessionStarts)||!sessionStarts.every(Number.isFinite)||
-        !(sessionStarts.length?sessionStarts.at(-1)===cutoff:cutoff==null))return false;
-      state.cutoff[peer]=cutoff??null;state.sessionStarts[peer]=sessionStarts;
-      if(!state.showAll[peer]){
-        state.noOlder[peer]=hasOlder===false;
-        state.olderBefore[peer]=messages[0]?.id;
-        state.noOlderTurns[peer]=body.hasOlder===false;
-        state.olderTurnsBefore[peer]=first?.startedAt;
-        state.olderTurnsBeforeId[peer]=first?.id;
+        !Array.isArray(starts)||!starts.every(Number.isFinite)||
+        !(starts.length?starts.at(-1)===boundary:boundary==null))return false;
+      cutoff[peer]=boundary??null;sessionStarts[peer]=starts;
+      if(!showAll[peer]){
+        noOlder[peer]=hasOlder===false;
+        olderBefore[peer]=messages[0]?.id;
+        noOlderTurns[peer]=body.hasOlder===false;
+        olderTurnsBefore[peer]=first?.startedAt;
+        olderTurnsBeforeId[peer]=first?.id;
       }
       mergeMessages(messages);
       gap.changed=true;
     }
   }else{
-    state.noOlderTurns[peer] = body.hasOlder === false || (older && !body.turns.length);
+    noOlderTurns[peer] = body.hasOlder === false || (older && !body.turns.length);
     if (body.turns.length) {
-      state.olderTurnsBefore[peer] = body.turns[0].startedAt;
-      state.olderTurnsBeforeId[peer] = body.turns[0].id;
+      olderTurnsBefore[peer] = body.turns[0].startedAt;
+      olderTurnsBeforeId[peer] = body.turns[0].id;
     }
   }
-  const live = liveTurn(peer);
-  const restored = (gap?gap.pages.flat():body.turns).map(restoreTurn);
-  // Живой ход (из SSE-replay) не трогаем — он ещё не записан на диск. Ключи живого
-  // и durable — ОДНО пространство id (turnId = id записи): ход, успевший кончиться
-  // и записаться, приходит в restored под тем же ключом — durable-истина побеждает.
-  const merged = new Map((state.turns[peer] || []).map(t => [t.key, t]));
-  for (const t of restored) {
-    const prior=merged.get(t.key);
-    if(gap){
-      if(prior&&!prior.live&&!prior.incomplete)continue;
-      gap.changed=true;
-    }
-    if(prior){
-      // A first load of "older" after an initially empty session can
-      // include the entire just-completed turn. Treat that overlap just
-      // like gap repair, keeping only disclosures with the same grant.
-      t.groups=prior.groups;t.openBlocks=prior.openBlocks;
-      // Never transfer a reader's open choice to another grant or to a
-      // different message that has taken the old step's position.
-      const sameIap=(a,b)=>a&&b&&a.messageId===b.messageId&&a.from===b.from&&a.label===b.label&&
-        a.at===b.at&&a.body===b.body&&a.input===b.input;
-      t.inboundOpen=!!prior.inboundOpen&&sameIap(t.inbound,prior.inbound);
-      for(const [i,s] of t.steps.entries()){
-        if(s.kind!=='inbound'&&!s.outbound)continue;
-        const old=prior.steps?.[i];
-        if(old?.open&&sameIap(s,old))s.open=true;
-      }
-      for(const d of [...disclosures.values()])if(d.t===prior){
-        const step=t.steps.find(s=>s.detailId&&s.detailId===d.s.detailId&&s.tool===d.s.tool);
-        if(!step||step.messageId!==d.s.messageId||d.s.outbound&&d.s.open&&!step.open){dropDetail(d);continue}
-        disclosures.delete(d.s);
-        d.t=t;d.s=step;
-        disclosures.set(step,d);
-      }
-      t.pauseIap=prior.pauseIap;t.expiredIap=prior.expiredIap;
-    }
-    merged.set(t.key,t);
-  }
-  if (live && !merged.has(live.key)) merged.set(live.key, live);
-  state.turns[peer] = [...merged.values()].sort((a, b) => a.startedAt - b.startedAt);
+  mergeRestoredTurns(peer, gap ? gap.pages.flat() : body.turns, gap);
   return true;
 }
 
 function hasOlderHistory(peer) {
-  return !state.noOlder[peer] || !state.noOlderTurns[peer];
+  return !noOlder[peer] || !noOlderTurns[peer];
 }
 
 async function loadOlder() {
-  const peer = state.selected;
-  if (!peer || state.historyLoading[peer] || state.loadingOlder[peer] || state.historyError[peer]==='denied') return;
-  state.loadingOlder[peer] = true;
-  state.historyError[peer] = false;
+  const peer = selectedPeer;
+  if (!peer || historyLoading[peer] || loadingOlder[peer] || historyError[peer]==='denied') return;
+  loadingOlder[peer] = true;
+  historyError[peer] = false;
   try {
-    if (!state.noOlder[peer]) {
-      const before = state.olderBefore[peer];
+    if (!noOlder[peer]) {
+      const before = olderBefore[peer];
       const { status, body } = await fetchJson('/api/messages?peer=' + encodeURIComponent(peer) +
-        (compactHistory(state.meta)?'&limit=250':'&limit=1000') +
+        (compactHistory(meta)?'&limit=250':'&limit=1000') +
         (before === undefined ? '' : '&before=' + before));
       if (status === 200 && Array.isArray(body.messages)) {
-        state.showAll[peer]=true;
-        state.noOlder[peer] = body.hasOlder === false || !body.messages.length;
-        if (body.messages.length) state.olderBefore[peer] = body.messages[0].id;
+        showAll[peer]=true;
+        noOlder[peer] = body.hasOlder === false || !body.messages.length;
+        if (body.messages.length) olderBefore[peer] = body.messages[0].id;
         mergeMessages(body.messages); // already-prefetched rows still advance the cursor
       } else if(status===401||status===403){
-        state.historyError[peer]='denied';
+        historyError[peer]='denied';
         return;
-      } else state.historyError[peer] = true;
+      } else historyError[peer] = true;
     }
-    if (!state.noOlderTurns[peer] && !await loadPeerTurns(peer, true)) state.historyError[peer] ||= true;
-    if(state.historyError[peer]!=='denied')state.showAll[peer]=true;
+    if (!noOlderTurns[peer] && !await loadPeerTurns(peer, true)) historyError[peer] ||= true;
+    if(historyError[peer]!=='denied')showAll[peer]=true;
   } catch {
-    state.historyError[peer] = true;
+    historyError[peer] = true;
   } finally {
-    state.loadingOlder[peer] = false;
-    if (state.selected === peer) {
+    loadingOlder[peer] = false;
+    if (selectedPeer === peer) {
       renderLog(true);
 
     }
   }
+}
+
+async function reconcileHistoryHead(peer,head,valid,repair){
+  const job=historyFlight;
+  if(job?.peer===peer){
+    if(!await job.actions||!valid())return;
+    const prior=heads.get(peer);
+    if(historyFlight===job&&prior&&head&&prior.slice(0,16)!==head.slice(0,16)){
+      // The outstanding scoped text could carry the old cutoff.
+      cancelHistory();loadPeerHistory(peer);return;
+    }
+    // A missing hint is not evidence of rollover. Do not abort a
+    // useful GET on the 650 ms timer; reconcile after its boundary.
+    if(!head||!prior){
+      await job.messages;
+      if(!valid()||!hasHistory(peer))return;
+    }
+  }
+  if(!head||heads.get(peer)!==head)repair();
+}
+function commitHistoryHead(peer,head){heads.set(peer,head)}
+
+// A push may find a warm page that predates the reply. This read may
+// fill the current scope, never reveal another session or advance paging.
+async function refreshReply(peer,id,signal,valid){
+  const {status,body}=await fetchJson('/api/messages?peer='+encodeURIComponent(peer)+'&scope=sessions',
+    {cache:'no-store',signal,redirect:'error'});
+  if(!valid()||status!==200||!body||!scopedMessages(peer,body,1000)||
+    (body.cutoff??null)!==(historyCutoff(peer)??null)||!body.messages.some(m=>m.id===id&&m.dir==='in'&&!m.kind))return;
+  if(mergeMessages(body.messages))renderLog(true);
 }

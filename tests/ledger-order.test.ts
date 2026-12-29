@@ -11,7 +11,7 @@
 // сломанном порядке, — не защита (см. историю с Topic у Apple тем же утром).
 
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { clientSource } from './client-source.ts'
 import { turnAnchorFrom, type LedgerMessage, type LedgerStep, type LedgerTurn } from '../client/history/events.mjs'
 import { ledgerOrder } from '../client/history/order.mjs'
 import { actionState } from '../client/turns/actions.mjs'
@@ -142,12 +142,13 @@ describe('turnAnchorFrom — якорь старта берётся у серв�
 //
 // Поэтому тест бьёт по ТОМУ ЖЕ источнику событий, которым пользуется живой патч.
 describe('живой рендер — блоки считаются по ТЕМ ЖЕ событиям, что и лента', () => {
-  // Load the complete classic-script units together, just as the page does.
-  // Inject the real ordering and permission rules; only the page state is local.
-  const source = ['history/projection.js', 'turns/replies.js', 'turns/work-blocks.js']
-    .map(path => readFileSync(new URL('../client/' + path, import.meta.url), 'utf8')).join('\n')
-  const project = new Function('state', 'ledgerOrder', 'actionState', source +
-    '\nreturn { state, blocksForTurn, ledgerMessages }')
+  const source = clientSource('history/projection.js', 'turns/replies.js', 'turns/work-blocks.js')
+  const project = new Function('state', 'ledgerOrder', 'actionState', `
+    const meta = state.meta, messagesFor = peer => state.messages.filter(m => m.peer === peer)
+    const historyCutoff = peer => state.cutoff[peer], showingOlder = peer => state.showAll[peer]
+    ${source}
+    return { state, blocksForTurn, ledgerMessages }
+  `)
   type Message = LedgerMessage & { peer: string; dir: string; text: string }
   type Block = { ref: string; outside: boolean; steps: { step: LedgerStep }[] }
   const projection = () => project({ messages: [], showAll: {}, cutoff: {} }, ledgerOrder, actionState) as {

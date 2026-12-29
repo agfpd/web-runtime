@@ -1,10 +1,25 @@
+import { gateLocked, localOnly, pausedTab } from '../connection/gate.js';
+import { fetchJson } from '../connection/transport.js';
+import { esc } from '../dialog/markdown.mjs';
+import { glyphFor, runtimeColor } from './runtime.mjs';
+import { fleetPeer } from './snapshot.js';
+import { selectedPeer } from '../navigation/select.js';
+import { $ } from '../ui/dom.js';
+export { clearLimits, liveAgents, loadLimits, refreshLimitsAfterTurn };
+
 let limitEpoch=0,limitKey='',expiry,limitAfterTurn;
 function clearLimits(){
   ++limitEpoch;limitKey='';clearTimeout(expiry);clearTimeout(limitAfterTurn);
   $('limits')?.replaceChildren();
 }
+function refreshLimitsAfterTurn(peer){
+  clearTimeout(limitAfterTurn);
+  limitAfterTurn=setTimeout(()=>{
+    if(peer===selectedPeer&&!document.hidden&&!localOnly())loadLimits();
+  },300);
+}
 function liveAgents(peer){
-  const p=state.peers.find(p=>p.personality===peer);
+  const p=fleetPeer(peer);
   if(p?.intelligence!=='artificial')return [];
   const live=[...new Set((p.runtimes||[]).filter(r=>r.status==='live'&&
     (r.agent===true||r.agent!==false&&['codex','claude','opencode'].includes(r.runtime))).map(r=>r.runtime))].sort();
@@ -74,10 +89,10 @@ function paintLimits(runtimes,data){
   if(Number.isFinite(next))expiry=setTimeout(()=>paintLimits(runtimes,data),Math.max(1,next-Date.now()));
 }
 async function loadLimits(force=true){
-  const peer=state.selected;
+  const peer=selectedPeer;
   if(!peer||gateLocked()||pausedTab()||!$('fleetLoad')?.hidden)return clearLimits();
   const runtimes=liveAgents(peer);
-  const oc=runtimes.includes('opencode')&&state.peers.find(p=>p.personality===peer)?.runtimes.find(r=>r.runtime==='opencode');
+  const oc=runtimes.includes('opencode')&&fleetPeer(peer)?.runtimes.find(r=>r.runtime==='opencode');
   const key=JSON.stringify([peer,oc?.model,...runtimes]);
   if(key!==limitKey){
     clearLimits();limitKey=key;paintLimits(runtimes,null);
@@ -86,9 +101,9 @@ async function loadLimits(force=true){
   clearTimeout(limitAfterTurn);
   const epoch=++limitEpoch;
   const {body,status}=await fetchJson('/api/runtime-limits?peer='+encodeURIComponent(peer),{cache:'no-store'});
-  if(epoch!==limitEpoch||state.selected!==peer||gateLocked()||pausedTab())return;
+  if(epoch!==limitEpoch||selectedPeer!==peer||gateLocked()||pausedTab())return;
   paintLimits(runtimes,status===200&&body?.peer===peer?body:null);
 }
 window.addEventListener('gate-suspend',clearLimits);
 document.addEventListener('visibilitychange',()=>{if(pausedTab())clearLimits()});
-setInterval(()=>{if(state.selected&&!document.hidden)loadLimits()},60000);
+setInterval(()=>{if(selectedPeer&&!document.hidden)loadLimits()},60000);

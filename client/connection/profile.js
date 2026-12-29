@@ -1,10 +1,16 @@
+import { fleetPeers } from '../fleet/snapshot.js';
+import { blockVault, openVault, receiptScope, restorePending } from '../receipts/vault.js';
+import { placeSpinner } from '../settings/settings.js';
+import { $ } from '../ui/dom.js';
+export { allowed, feature, full, loadMeta, meta, ownerHeaders };
+
 // ── meta ──────────────────────────────────────────────────────────────────────
 // The server controls the API. UI profiles only decide which controls and
 // transports to use. Never infer full access from a missing gateway field.
-let full = false;
-function feature(name) { return full || state.meta?.ownerFeatures?.[name]===1 }
+let full = false, meta = null;
+function feature(name) { return full || meta?.ownerFeatures?.[name]===1 }
 function allowed(peer) {
-  return !!receiptScope && state.peers.some(p=>p.personality===peer);
+  return !!receiptScope && fleetPeers().some(p=>p.personality===peer);
 }
 function ownerHeaders(peer) {
   return full ? {'X-Iapeer-Peer':peer} : {'X-Owner':'1'};
@@ -25,12 +31,12 @@ async function loadMeta(body,valid) {
   if(!receiptScope && hex!==undefined && !full){
     if(typeof hex!=='string'||!/^[0-9a-f]{64}$/.test(hex))return false;
     try{restored=await openVault(hex,scope)}
-    catch{ vault={blocked:true};storageWarning() }
+    catch{ blockVault() }
   }
   if(!$('input')||!current())return false;
   await restorePending(scope,restored,current);
   if(!current())return false;
-  state.meta=body;
+  meta=Object.freeze(body);
   $('ownerLabel').textContent = 'owner: '+body.owner;
   $('daemonLabel').textContent = body.daemon?.version ? 'daemon '+body.daemon.version : 'daemon: ?';
   if(gate&&!feature('files')){

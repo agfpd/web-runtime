@@ -115,10 +115,10 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
       const stale=page.waitForRequest(r=>r.url().endsWith('?preview=1'))
       await tap(incoming)
       await stale
-      await page.evaluate(()=>{state.messages.find(m=>m.id===1).files[0].token='c'.repeat(64)})
+      await page.evaluate(()=>{journalMessages().find(m=>m.id===1).files[0].token='c'.repeat(64)})
       await page.waitForTimeout(560)
       assert.equal(await page.locator('#viewerPhoto').evaluate(img=>img.naturalWidth),128)
-      await page.evaluate(t=>{state.messages.find(m=>m.id===1).files[0].token=t},token(10))
+      await page.evaluate(t=>{journalMessages().find(m=>m.id===1).files[0].token=t},token(10))
       await close()
       for(const event of ['close','suspend','switch']){
         const aborts=await page.evaluate(()=>window.cancelled)
@@ -150,7 +150,7 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
           thumbnails.set(file,blob)
           photoSizes.set(file,size)
           const pending={peer:m.peer,chatId:m.chatId,files:1,originalFiles:[file],text:m.text,status:'sending',at:Date.now()}
-          state.pending.push(pending)
+          queueAttempt(pending)
           photoSizes.set(pending,size)
           paintPending(false)
         },{m:ack,cover:local.toString('base64')})

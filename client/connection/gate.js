@@ -1,15 +1,42 @@
+import { makePicker } from '../attachments/picker.js';
+import { hideMenu, loadCommands } from '../composer/commands.js';
+import { updateSendState } from '../composer/send.js';
+import { full, meta } from './profile.js';
+import { refreshing } from './refresh.js';
+import { loadLimits } from '../fleet/limits.js';
+import { hasHistory, historyFailed, historyScope, isHistoryLoading, loadPeerHistory } from '../history/pages.js';
+import { renderLog } from '../history/reconcile.js';
+import { resumeRoute } from '../navigation/screens.js';
+import { selectedPeer } from '../navigation/select.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $, phoneLayout } from '../ui/dom.js';
+import { scheduleViewport } from '../ui/viewport.js';
+export { cachedPeer, continuousTab, gateLocked, isolateSurface, localOnly, navigationLocked, parkImage, pausedTab, protectedView };
+
+// Visibility is not an access signal. Only a paired gate enforcing the
+// current session may opt into an uninterrupted hidden tab.
+function continuousTab(){
+  return window.gateReady===true && window.gateContinuity===true &&
+    !full && !!receiptScope && receiptScope===meta?.sessionFamily &&
+    (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope) &&
+    !gateLocked() && navigator.onLine!==false;
+}
+function pausedTab(){return document.hidden&&!continuousTab()}
+function gateLocked() {
+  return localOnly()||protectedView();
+}
 // An installation-specific gate may keep only the currently rendered surface.
 // This capability grants no network access. Local mode is never inferred by Web.
 function localOnly(){return window.gateReady===true&&window.gateLocal===true}
 function localSessions(){
   return localOnly()&&window.gateSessions===true&&receiptScope&&
-    receiptScope===state.meta?.sessionFamily&&!document.hidden;
+    receiptScope===meta?.sessionFamily&&!document.hidden;
 }
 function navigationLocked(){
   return gateLocked()&&(!localSessions()||protectedView());
 }
 function cachedPeer(peer){
-  return state.historyLoaded[peer]===true && state.localScopes.get(peer)===receiptScope;
+  return hasHistory(peer)===true && historyScope(peer)===receiptScope;
 }
 function localRoute(el){
   return el.id==='back'||(el.matches('#peers .peer')&&el.dataset.offline==='ready');
@@ -20,6 +47,7 @@ function protectedView(){
 const frozenTargets='a,button,summary,select,input,video,audio,[role=button],[tabindex],.peer,.thead,.thdr';
 // Do not retain detached image nodes on logout or session replacement.
 const parkedImages=new WeakMap();
+function parkImage(img,path){parkedImages.set(img,path)}
 window.addEventListener('gate-suspend',()=>{
   // A wider viewport on return must not reveal a previously hidden directory.
   if(phoneLayout.matches&&document.body.classList.contains('chatting'))
@@ -42,7 +70,7 @@ function isolateSurface(){
   for(const img of document.querySelectorAll('img[loading=lazy][src]')){
     const path=img.getAttribute('src');
     if(img.complete||!path.startsWith('/api/'))continue;
-    parkedImages.set(img,path);
+    parkImage(img,path);
     img.removeAttribute('src');
   }
 }
@@ -94,11 +122,11 @@ window.addEventListener('gate-resume',()=>{
     const path=parkedImages.get(img);
     if(path){parkedImages.delete(img);img.src=path}
   }
-  if(switched&&state.selected){
-    const peer=state.selected;
+  if(switched&&selectedPeer){
+    const peer=selectedPeer;
     if(!$('fileInput'))makePicker();
     loadLimits();loadCommands(peer);
-    if(!state.historyLoading[peer]&&(!state.historyLoaded[peer]||state.historyLoadError[peer]))loadPeerHistory(peer);
+    if(!isHistoryLoading(peer)&&(!hasHistory(peer)||historyFailed(peer)))loadPeerHistory(peer);
     else if($('log').querySelector('img.photo:not([src])'))renderLog(true);
   }
   refreshing('local',false);updateSendState();

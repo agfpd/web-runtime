@@ -1,3 +1,10 @@
+import { navigationLocked } from '../connection/gate.js';
+import { activeScreen, commitEdge, goingBack, level, restoreDirectoryPreview } from './screens.js';
+import { selectedPeer } from './select.js';
+import { $, installedApp, phoneLayout } from '../ui/dom.js';
+export { cancelEdge };
+
+let edge=null;
 // A preview never changes history, focus, subscriptions or the active peer.
 // Native Back, another route and Gate can all win before the animation ends.
 function cancelEdge(){
@@ -23,29 +30,20 @@ if(installedApp()&&!document.documentElement.classList.contains('ios')){
       Object.assign(swipe,{list,main,pane,wasInert:list.inert});
       list.inert=true;
       main.classList.add('edge-back');
-      list.scrollTop=screens[0].side||0;
-      $('peers').scrollTop=screens[0].list||0;
+      restoreDirectoryPreview();
     }
     swipe.pane.style.transform='translate3d('+Math.max(0,Math.min(dx,swipe.width))+'px,0,0)';
   }
   function finish(swipe,commit){
     if(swipe!==edge)return;
     cancelEdge();
-    if(!commit||!ready()||swipe.screen!==screens[level])return;
-    // The OS may also finish a native Back for this gesture. Return to
-    // the directory locally, leaving one list slot for that traversal.
-    // Reuse it on re-entry instead of accumulating entries.
-    if(level===1){
-      const owned=history.state?.consolePage===navId&&history.state.level===1;
-      restoreScreen(0);
-      screens.length=1;
-      markScreen(false,owned);
-    }else previousScreen();
+    if(!commit||!ready()||swipe.screen!==activeScreen())return;
+    commitEdge();
   }
   window.addEventListener('touchstart',e=>{
     if(edge?.animation)return;
     cancelEdge();
-    const t=e.touches[0],screen=screens[level];
+    const t=e.touches[0],screen=activeScreen();
     if(!ready()||e.touches.length!==1||t.clientX>22||!e.target.closest||
        screen.dialog?.matches('#viewer,#draftPhoto,#movieViewer')||
        e.target.closest('input,textarea,select,audio,video,pre,[contenteditable],#chips,.album,#viewer,#draftPhoto,#movieViewer'))return;
@@ -62,7 +60,7 @@ if(installedApp()&&!document.documentElement.classList.contains('ios')){
       edge.horizontal=true;
     }else if(Math.abs(dy)>Math.max(16,Math.abs(dx)))return cancelEdge();
     e.preventDefault();
-    if(level===1&&!edge.screen.dialog&&state.selected&&phoneLayout.matches&&!reduced.matches)
+    if(level===1&&!edge.screen.dialog&&selectedPeer&&phoneLayout.matches&&!reduced.matches)
       preview(edge,dx);
   },{passive:false,capture:true});
   window.addEventListener('touchend',e=>{

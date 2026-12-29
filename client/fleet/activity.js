@@ -1,10 +1,28 @@
+import { continuousTab, gateLocked } from '../connection/gate.js';
+import { allowed, meta } from '../connection/profile.js';
+import { watchSource } from '../connection/retries.js';
+import { renderPeers } from './directory.js';
+import { PULSE_LIMIT, applyMode, detailLease, detailMode, detailRequest, modeVisible, readMode } from '../turns/details.js';
+import { $ } from '../ui/dom.js';
+export { clearLabels, connectActivitySummary, hasPeerActivity, isSummarySource, peerActivity, refreshActivityLabels, resetPanel, stopActivitySummary };
+
+// Publish immutable rows. An asynchronous detail reply is valid only for
+// the exact summary row that requested it, not a newer turn of the peer.
+let activitySummary=Object.create(null);
+function hasPeerActivity(){return Object.keys(activitySummary).length>0}
+function peerActivity(peer){return activitySummary[peer]}
+function refreshActivityLabels(){Object.values(activitySummary).forEach(currentLabel)}
 function resetPanel(){
-  state.activitySummary=Object.create(null);
+  activitySummary=Object.create(null);
   if($('peers'))renderPeers();
 }
 function clearLabels(){
   let changed=false;
-  for(const s of Object.values(state.activitySummary))if(s.label){delete s.label;changed=true}
+  for(const s of Object.values(activitySummary))if(s.label){
+    const {label,...row}=s;
+    activitySummary[s.peer]=Object.freeze(row);
+    changed=true;
+  }
   if(changed&&$('peers'))renderPeers();
 }
 async function currentLabel(s){
@@ -12,17 +30,22 @@ async function currentLabel(s){
   const revision=detailMode.revision;
   const info=await detailRequest('/api/current-tool',{peer:s.peer,revision});
   if(!info||!modeVisible()||!detailMode?.enabled||revision!==detailMode.revision||detailLease<=Date.now()||
-     s!==state.activitySummary[s.peer]||info.peer!==s.peer||info.since!==s.since||info.revision!==revision||info.tool!==s.tool)return;
-  if(typeof info.label==='string'){s.label=info.label;renderPeers()}
+     s!==activitySummary[s.peer]||info.peer!==s.peer||info.since!==s.since||info.revision!==revision||info.tool!==s.tool)return;
+  if(typeof info.label==='string'){
+    activitySummary[s.peer]=Object.freeze({...s,label:info.label});
+    renderPeers();
+  }
 }
 let summaryStream;
+function isSummarySource(es){return es===summaryStream}
+function stopActivitySummary(){summaryStream?.close()}
 function connectActivitySummary() {
   if (gateLocked()) return;
-  summaryStream?.close();
+  stopActivitySummary();
   resetPanel();
   const es = summaryStream = new EventSource('/api/activity/summary');
   watchSource('summary',es,()=>summaryStream===es,connectActivitySummary);
-  if(state.meta?.toolDetails){
+  if(meta?.toolDetails){
     es.addEventListener('detail-mode',ev=>{
       if(es!==summaryStream||!modeVisible())return;
       try{applyMode(JSON.parse(ev.data))}catch{applyMode(null)}
@@ -48,11 +71,11 @@ function connectActivitySummary() {
     if(es!==summaryStream||gateLocked())return;
     try {
       const parsed = JSON.parse(ev.data);
-      state.activitySummary = Object.create(null);
+      activitySummary = Object.create(null);
       for(const s of parsed.peers||[]){
         if(!s.busy)continue;
         delete s.label;
-        state.activitySummary[s.peer]=s;
+        activitySummary[s.peer]=Object.freeze(s);
         currentLabel(s);
       }
       renderPeers();

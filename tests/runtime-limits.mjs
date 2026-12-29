@@ -172,7 +172,7 @@ try{
     }
     await layout()
     if(single){
-      await page.waitForFunction(()=>state.previews.size===8&&$('refreshSpinner').hidden)
+      await page.waitForFunction(()=>previews.size===8&&$('refreshSpinner').hidden)
       const before=await page.evaluate(()=>requests)
       for(const width of phone?[375]:[1510,1180]){
         await page.setViewportSize({...viewport,width})
@@ -297,14 +297,14 @@ try{
     assert.equal(await page.evaluate(()=>requests),beforeTurn+1,'Sealed replay requested limits')
     await check(44200,'44k/200k',200000,'claude')
     await page.evaluate(async()=>{
-      const agent=state.peers.find(p=>p.personality==='alpha').runtimes.find(r=>r.runtime==='codex')
+      const agent=fleetPeers().find(p=>p.personality==='alpha').runtimes.find(r=>r.runtime==='codex')
       agent.status='stopped'
       await loadLimits(false)
     })
     assert.equal(await row.count(),0)
     assert(await claude.isVisible())
     await page.evaluate(async()=>{
-      state.peers.find(p=>p.personality==='alpha').runtimes.find(r=>r.runtime==='codex').status='live'
+      fleetPeers().find(p=>p.personality==='alpha').runtimes.find(r=>r.runtime==='codex').status='live'
       await loadLimits(false)
     })
     await check(50123,'50k/258k')
@@ -332,7 +332,7 @@ try{
     assert.equal(await page.evaluate(()=>requests),beforeSwitch+1,'Only the new peer should refresh')
     assert.deepEqual(await page.locator('#limits .limit-model').allTextContents(),['second-peer'])
     assert.equal(await page.locator('#limits .limit-context').count(),0)
-    await page.evaluate(()=>{state.peers.find(p=>p.personality==='beta').runtimes[0].status='stopped';loadLimits(false)})
+    await page.evaluate(()=>{fleetPeers().find(p=>p.personality==='beta').runtimes[0].status='stopped';loadLimits(false)})
     assert.equal(await page.textContent('#limits'),'')
     assert.deepEqual(errors,[])
     await page.close()

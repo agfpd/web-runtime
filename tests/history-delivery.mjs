@@ -54,7 +54,7 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
   assert.equal(await head.getAttribute('aria-expanded'),'false')
   await act(head)
   if(fixtureKey){
-    const ids=await page.evaluate(()=>turnsFor('alpha').at(-1).steps
+    const ids=await page.evaluate(()=>peerTurns('alpha').at(-1).steps
       .filter(s=>s.outbound||s.kind==='inbound').map(s=>s.messageId))
     assert.equal(ids.length,2)
     assert(ids.every(id=>/^[a-f0-9]{32}$/.test(id)))
@@ -88,7 +88,7 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
 
   assert.equal(await next(),'next')
   delivery.receipt(text.summary)
-  await page.waitForFunction(()=>!liveTurn('alpha')&&turnsFor('alpha').at(-1).steps.some(s=>s.outbound))
+  await page.waitForFunction(()=>!liveTurn('alpha')&&peerTurns('alpha').at(-1).steps.some(s=>s.outbound))
   await reload()
   await receipt.waitFor()
   assert(await receipt.evaluate(el=>!el.closest('.turn').querySelector('.thead')),'Owner receipt was folded as work')
@@ -137,7 +137,7 @@ await runLab({pkg,pw,engine,out,fixtureKey,mode:'detailed'},async({page,next,act
     await page.waitForFunction(note=>liveTurn('alpha')?.steps.some(s=>s.text===note),note)
     if(n===2)await deliver(ok)
     delivery.end(ok)
-    await page.waitForFunction(ok=>!liveTurn('alpha')&&turnsFor('alpha').at(-1).steps.some(s=>s.text===ok),ok)
+    await page.waitForFunction(ok=>!liveTurn('alpha')&&peerTurns('alpha').at(-1).steps.some(s=>s.text===ok),ok)
   }
   const separate=async()=>{
     assert.equal(await answer.count(),1)

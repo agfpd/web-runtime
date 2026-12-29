@@ -1,3 +1,11 @@
+import { reserveStill } from '../attachments/album.js';
+import { autosize } from '../composer/input.js';
+import { protectedView } from '../connection/gate.js';
+import { preserveReading } from '../history/position.js';
+import { $, chatEl, chatLog, composerWrap, phoneLayout, touchScreen } from './dom.js';
+export { scheduleViewport };
+
+let viewportFrame=0;
 // A frame may be delayed while the keyboard is moving. Fit the controls to
 // the reported viewport in the event itself; only reading-anchor work waits.
 function fitViewport() {
@@ -69,21 +77,6 @@ chatLog.addEventListener('load', e=>{
     reserveStill(img,{w:img.naturalWidth,h:img.naturalHeight});
   preserveReading();
 },true);
-chatEl.addEventListener('dragenter', e => {
-  if (!state.selected || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
-  e.preventDefault(); dragDepth++;
-  $('dropOverlay').style.display = 'flex';
-});
-chatEl.addEventListener('dragover', e => { e.preventDefault(); });
-chatEl.addEventListener('dragleave', () => {
-  dragDepth = Math.max(0, dragDepth - 1);
-  if (!dragDepth) $('dropOverlay').style.display = 'none';
-});
-chatEl.addEventListener('drop', e => {
-  e.preventDefault(); dragDepth = 0;
-  $('dropOverlay').style.display = 'none';
-  if (state.selected && e.dataTransfer) addFiles(e.dataTransfer.files);
-});
 // under-bar layout: the log's top/bottom padding tracks the REAL bar heights
 // (composer grows with the textarea/chips/recording bar).
 if (window.ResizeObserver) {

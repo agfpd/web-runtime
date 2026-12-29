@@ -1,17 +1,21 @@
+import { downloadOriginal, finishDownload, forgetPreparedFor } from './download.js';
+import { previewKey } from './incoming.js';
+import { gateLocked } from '../connection/gate.js';
+import { endMobileEditing, present } from '../navigation/screens.js';
+import { selectedPeer } from '../navigation/select.js';
+import { $ } from '../ui/dom.js';
+export { forgetMovie, movieIn, movieLoading, movieNotice, movieOriginal, movieType, openMovie, showMovie };
+
 // One in-memory decoder. Never point the native media stack at an authenticated URL.
-let movie=null, prepared=null, downloadJob=null;
-const downloads=new Set();
-function forgetPrepared(){
-  if(!prepared)return;
-  clearTimeout(prepared.timer);
-  prepared.button.textContent=prepared.label;
-  prepared=null;
-}
+let movie=null;
+function movieIn(row){return !!movie&&row.contains(movie.button)}
+function movieLoading(ctl){return movie?.ctl===ctl}
+function movieOriginal(key){return movie?.key===key&&$('movieViewer').open?movie.blob:null}
 function forgetMovie(){
   if(!movie)return;
   const {video,url,button,expand,ctl}=movie;
   ctl.abort();
-  if(downloadJob===ctl)downloadJob=null;
+  finishDownload(ctl);
   movie=null;
   if($('movieViewer')?.open)$('movieViewer').close();
   if(video){
@@ -27,7 +31,7 @@ function forgetMovie(){
 }
 function openMovie(button,mid,f,ctl){
   forgetMovie();
-  movie={button,ctl,key:previewKey(state.selected,mid,f),expand:button.parentElement.querySelector('.movieExpand')};
+  movie={button,ctl,key:previewKey(selectedPeer,mid,f),expand:button.parentElement.querySelector('.movieExpand')};
   $('downloadMovie').hidden=true;
   $('downloadMovie').onclick=e=>downloadOriginal(e,$('downloadMovie'),mid,f.index);
   const poster=button.querySelector('img.photo')?.src;
@@ -111,7 +115,7 @@ $('log').addEventListener('click',e=>{
 $('movieClose').onclick=()=>$('movieViewer').close();
 $('movieViewer').onclose=()=>{
   if(!movie||$('movieViewer').open)return;
-  if(prepared?.button===$('downloadMovie'))forgetPrepared();
+  forgetPreparedFor($('downloadMovie'));
   if(!movie.video||!$('movieViewer').contains(movie.video)||!movie.button.isConnected)return forgetMovie();
   const playing=!movie.video.paused;
   movie.video.pause();

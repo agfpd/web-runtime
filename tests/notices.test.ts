@@ -4,7 +4,8 @@
 // (это другой лимит; при мёртвом fable ядро намерило 5h 11%, wk 66%).
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { isDismissed, noticeKey } from '../client/notices/dismissal.mjs'
+import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { MessageHub, startConsoleServer } from '../src/server.ts'
@@ -139,29 +140,12 @@ describe('пуш о немом пире — обязанность §4.2 (не �
 // Регресс живого дефекта (22:06, iPhone Артура): шесть карточек съели весь экран —
 // «ничего не вижу и никак не убрать». Логика «скрыл» тонкая: скрывать надо
 // КОНКРЕТНОЕ состояние, а не пира навсегда, иначе dismiss превратится в глушилку.
-// Функции чистые — вытаскиваем из клиента и гоняем как обычный JS.
 describe('доска notices — «скрыл» не должен глушить сигнал', () => {
-  const html = readFileSync(join(import.meta.dir, '..', 'src', 'client.html'), 'utf8')
-  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
-  function extract(name: string): string {
-    const start = script.indexOf(`function ${name}(`)
-    let depth = 0
-    for (let i = script.indexOf('{', start); i < script.length; i++) {
-      if (script[i] === '{') depth++
-      else if (script[i] === '}' && --depth === 0) return script.slice(start, i + 1)
-    }
-    throw new Error(name)
-  }
-  const mk = new Function(
-    `const state = { ntcDismissed: {} };
-     ${extract('isNotifierNotice')}; ${extract('noticeKey')}; ${extract('isDismissed')};
-     return { state, noticeKey, isDismissed };`,
-  ) as () => { state: any; noticeKey: (n: any) => string; isDismissed: (n: any) => boolean }
-
   const notice = { personality: 'boris', runtime: 'claude', kind: 'peer-mute', errorType: 'rate_limit', model: 'Fable 5', count: 1, lastMs: 1000, createdMs: 1000 }
 
+  const seen = { [noticeKey(notice)]: { count: 1, lastMs: 1000 } }
+
   test('ключ строится по документированным полям, а НЕ по id (§4.5)', () => {
-    const { noticeKey } = mk()
     const key = noticeKey(notice)
     expect(key).toBe('boris|claude|peer-mute|rate_limit|Fable 5')
     // id не участвует: он не переживает рестарт демона, а «скрыл» обязан пережить
@@ -169,26 +153,20 @@ describe('доска notices — «скрыл» не должен глушить
   })
 
   test('скрытое не всплывает заново (то же состояние)', () => {
-    const { state, noticeKey, isDismissed } = mk()
-    expect(isDismissed(notice)).toBe(false)
-    state.ntcDismissed[noticeKey(notice)] = { count: 1, lastMs: 1000 }
-    expect(isDismissed(notice)).toBe(true)
+    expect(isDismissed(notice, {})).toBe(false)
+    expect(isDismissed(notice, seen)).toBe(true)
     // рестарт демона выдал новый id — карточка та же, остаётся скрытой
-    expect(isDismissed({ ...notice, id: 'n99' })).toBe(true)
+    expect(isDismissed({ ...notice, id: 'n99' }, seen)).toBe(true)
   })
 
   test('НОВАЯ немота того же пира всплывает снова — сигнал не заглушен', () => {
-    const { state, noticeKey, isDismissed } = mk()
-    state.ntcDismissed[noticeKey(notice)] = { count: 1, lastMs: 1000 }
-    expect(isDismissed({ ...notice, count: 2 })).toBe(false) // ещё раз ударился в стену
-    expect(isDismissed({ ...notice, lastMs: 5000 })).toBe(false) // свежее событие
+    expect(isDismissed({ ...notice, count: 2 }, seen)).toBe(false) // ещё раз ударился в стену
+    expect(isDismissed({ ...notice, lastMs: 5000 }, seen)).toBe(false) // свежее событие
   })
 
   test('другой пир / другая ошибка скрытием не задеты', () => {
-    const { state, noticeKey, isDismissed } = mk()
-    state.ntcDismissed[noticeKey(notice)] = { count: 1, lastMs: 1000 }
-    expect(isDismissed({ ...notice, personality: 'linus' })).toBe(false)
-    expect(isDismissed({ ...notice, errorType: 'overloaded' })).toBe(false)
+    expect(isDismissed({ ...notice, personality: 'linus' }, seen)).toBe(false)
+    expect(isDismissed({ ...notice, errorType: 'overloaded' }, seen)).toBe(false)
   })
 })
 

@@ -1,14 +1,38 @@
+import { loadApprovals } from '../approvals/approvals.js';
+import { gateLocked } from './gate.js';
+import { allowed } from './profile.js';
+import { refreshing } from './refresh.js';
+import { recovered, retryRead, watchSource } from './retries.js';
+import { fetchJson } from './transport.js';
+import { livePreview, requestPreviews } from '../fleet/previews.js';
+import { scheduleSnapshotRefetch } from '../fleet/snapshot.js';
+import { appendLive } from '../history/append.js';
+import { lastMsgId } from '../history/journal.js';
+import { mergeMessages } from '../history/pages.js';
+import { renderLog } from '../history/reconcile.js';
+import { selectedPeer } from '../navigation/select.js';
+import { loadNotices } from '../notices/notices.js';
+import { receiptScope } from '../receipts/vault.js';
+import { reconnectStalledActivity } from '../turns/stream.js';
+import { $ } from '../ui/dom.js';
+export { connectFleetEvents, connectStream, hasRecovery, recoverChat, recoveryFailed, seedRecovery, stopStreams, streamEpoch };
+
 // ── live streams ─────────────────────────────────────────────────────────────
 // Надёжность live (правка владельца, приоритет 1): сервер шлёт видимый `event: hb`
 // каждые 25с и replay по ?after=/Last-Event-ID; клиентский watchdog принудительно
 // переподключается, если поток молчит >70с (полуоткрытое зависание туннеля browser
 // сам не видит), а replay+дедуп по id закрывают пропуски без refresh.
+let streamEpoch=0;
+const recovery=new Map();
+function seedRecovery(peer,epoch,id){recovery.set(peer,{epoch,id})}
+function hasRecovery(peer){return recovery.has(peer)}
+function recoveryFailed(peer){return recovery.get(peer)?.failed}
 // A global stream cursor (or late POST response) cannot prove that this
 // peer's rows were replayed. Sweep only stale, opened chats from a contiguous
 // scoped checkpoint. No reads on normal selection of an up-to-date chat.
 async function recoverChat(peer,background=false){
-  const cursor=state.recovery.get(peer), epoch=state.streamEpoch, scope=receiptScope;
-  const valid=()=>epoch===state.streamEpoch && scope===receiptScope && state.selected===peer &&
+  const cursor=recovery.get(peer), epoch=streamEpoch, scope=receiptScope;
+  const valid=()=>epoch===streamEpoch && scope===receiptScope && selectedPeer===peer &&
     !gateLocked() && allowed(peer) && !!$('log');
   if(!cursor || cursor.epoch===epoch || cursor.busy===epoch || !valid())return;
   cursor.busy=epoch;
@@ -22,7 +46,7 @@ async function recoverChat(peer,background=false){
       if(!valid())return;
       if(!result.status||result.status===408||result.status===429||result.status>=500){
         refreshing('catchup',true);
-        retryRead('catchup',()=>{if(state.selected===peer)recoverChat(peer)});
+        retryRead('catchup',()=>{if(selectedPeer===peer)recoverChat(peer)});
         return;
       }
       const rows=result.body?.messages, more=result.body?.hasMore;
@@ -49,7 +73,7 @@ async function recoverChat(peer,background=false){
   finally{
     if(cursor.busy===epoch){
       delete cursor.busy;
-      if(!valid() && state.selected===peer)refreshing('catchup',false);
+      if(!valid() && selectedPeer===peer)refreshing('catchup',false);
     }
   }
   if(valid()){
@@ -62,7 +86,7 @@ let lastStreamEventAt = 0;
 function connectStream() {
   if (gateLocked()) return;
   if (esStream) { try { esStream.close(); } catch {} esStream = null; }
-  const after = state.lastMsgId > 0 ? '?after=' + state.lastMsgId : '';
+  const after = lastMsgId > 0 ? '?after=' + lastMsgId : '';
   refreshing('dotStream',true);
   const es = new EventSource('/api/stream' + after);
   esStream = es;
@@ -70,9 +94,9 @@ function connectStream() {
   lastStreamEventAt = Date.now();
   es.onopen = () => {
     if(es!==esStream || gateLocked())return;
-    if(state.streamEpoch)requestPreviews();
-    state.streamEpoch++;
-    if(state.selected)recoverChat(state.selected);
+    if(streamEpoch)requestPreviews();
+    streamEpoch++;
+    if(selectedPeer)recoverChat(selectedPeer);
     setLink('dotStream', 'linkStream', 'chat stream', 'on'); lastStreamEventAt = Date.now(); };
   es.onerror = () => {if(es===esStream)setLink('dotStream','linkStream','chat stream','off')};
   es.addEventListener('hb', () => { lastStreamEventAt = Date.now(); });
@@ -83,8 +107,8 @@ function connectStream() {
       const m=JSON.parse(ev.data);
       livePreview(m);
       appendLive(m);
-      const cursor=state.recovery.get(m.peer);
-      if(cursor?.epoch===state.streamEpoch && Number.isSafeInteger(m.id))cursor.id=Math.max(cursor.id,m.id);
+      const cursor=recovery.get(m.peer);
+      if(cursor?.epoch===streamEpoch && Number.isSafeInteger(m.id))cursor.id=Math.max(cursor.id,m.id);
     } catch {}
   });
 }
@@ -96,9 +120,7 @@ setInterval(() => {
     setLink('dotStream', 'linkStream', 'chat stream', 'off'); // поток замолчал — это обрыв, не подключение
     connectStream();
   }
-  if (act.es && act.esPeer && now - act.lastEventAt > STREAM_STALL_MS) {
-    connectActivity(act.esPeer);
-  }
+  reconnectStalledActivity(now,STREAM_STALL_MS);
 }, 15_000);
 
 // Индикатор канала: серый «connecting» до первого onopen, зелёный — открыт,
@@ -135,4 +157,9 @@ function connectFleetEvents() {
   // Доска notices ядра — тоже читаем у него, а не собираем из событий (§4).
   es.addEventListener('notice-cleared', () => { loadNotices(); });
   es.addEventListener('notice-raised', () => { refresh(); loadNotices(); });
+}
+
+function stopStreams(){
+  esStream?.close();
+  fleetStream?.close();
 }

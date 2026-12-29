@@ -57,7 +57,7 @@ async function measure(label){
 }
 async function hitTargets(){
   await page.evaluate(()=>{
-    const incoming=state.messages.filter(m=>m.peer===state.selected&&m.dir==='in')
+    const incoming=journalMessages().filter(m=>m.peer===selectedPeer&&m.dir==='in')
     const stamp=(n,text)=>Object.assign(incoming.at(-n),{text,runtime:'codex'})
     stamp(1,'Hi')
     stamp(2,'Read ['+'a linked title '.repeat(4)+'](https://example.invalid/) before tapping')
@@ -109,7 +109,7 @@ try{
   await page.evaluate(()=>{
     const style=document.querySelector('style')
     style.textContent=style.textContent.replace(/env\(safe-area-inset-(top|bottom)[^)]*\)/g,(_,s)=>s==='top'?'59px':'34px')
-    const t=state.turns[state.selected][0]
+    const t=typeof peerTurns==='function'?peerTurns(selectedPeer)[0]:state.turns[state.selected][0]
     t.steps.unshift(...Array.from({length:5},(_,i)=>({kind:'inbound',from:'sample',fromRuntime:'codex',body:'Long example '+i+' '+('text for a mobile layout. '.repeat(30)),at:t.startedAt})))
     t.openBlocks=new Set(blocksForTurn(t).filter(b=>!b.outside).map(b=>b.ref))
     for(const s of t.steps.slice(0,5))s.open=true
@@ -144,7 +144,7 @@ try{
   console.log('read drift',drift)
   if(strict) assert.ok(Math.abs(drift)<=2)
   await q('#attachBtn').click()
-  await page.waitForFunction(()=>state.pendingFiles.length===8&&!blockedBatch())
+  await page.waitForFunction(()=>document.querySelectorAll('#chips .chip').length===8&&!blockedBatch())
   await q('#back').click()
   await q('[data-peer="example-2"]').click()
   if(strict) assert.equal(await q('#input').inputValue(),'')
@@ -167,14 +167,14 @@ try{
     await q('.edit-send').click()
     assert.equal(await q('#input').inputValue(),'Keep this draft')
     await page.goto(url+'?error')
-    await page.waitForFunction(()=>retries.has('snapshot'))
+    await page.waitForFunction(()=>retryPending('snapshot'))
     await q('[data-peer="example-0"]').click()
-    await page.waitForFunction(()=>retries.has('history'))
-    await page.waitForFunction(()=>!state.historyLoadError[state.selected]&&state.turns[state.selected]?.length)
+    await page.waitForFunction(()=>retryPending('history'))
+    await page.waitForFunction(()=>!historyFailed(selectedPeer)&&peerTurns(selectedPeer)?.length)
     await page.goto(url+'?slow')
     await q('[data-peer="example-0"]').click({timeout:17000})
-    await page.waitForFunction(()=>retries.has('history'),null,{timeout:17000})
-    await page.waitForFunction(()=>!state.historyLoadError[state.selected]&&state.turns[state.selected]?.length)
+    await page.waitForFunction(()=>retryPending('history'),null,{timeout:17000})
+    await page.waitForFunction(()=>!historyFailed(selectedPeer)&&peerTurns(selectedPeer)?.length)
     console.log('draft, failure and stalled GET recovery OK')
     assert.deepEqual(errors,[])
   }

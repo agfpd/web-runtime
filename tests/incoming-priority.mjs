@@ -130,7 +130,7 @@ try{
     await pending
   }
   await duringSize(9)
-  await p.evaluate(()=>{state.messages.find(m=>m.id===9).files=[]})
+  await p.evaluate(()=>{journalMessages().find(m=>m.id===9).files=[]})
   releaseSize()
   await p.waitForFunction(()=>!sizeJob)
   assert.equal(await p.textContent(sizeField(0)),'','Revoked while loading')
@@ -182,7 +182,7 @@ try{
   await open([row(4,['revoked.jpg'])])
   await p.waitForSelector('.missing-thumb')
   await p.evaluate(()=>{
-    state.messages.find(m=>m.id===4).files=[]
+    journalMessages().find(m=>m.id===4).files=[]
     dispatchEvent(new Event('online'))
   })
   await sleep(1550)

@@ -1,5 +1,13 @@
+import { full, meta } from '../connection/profile.js';
+import { present } from '../navigation/screens.js';
+import { changePush, forgetPushDevice, readPush } from './device.js';
+import { closePeerPush, peerPushCapable, refreshDevice } from './presence.js';
+import { pushStatus, pushSupported } from './subscribe.js';
+import { $ } from '../ui/dom.js';
+export { initPush };
+
 function initPush(){
-  if(full?!pushSupported:state.meta.gatePush!==true)return;
+  if(full?!pushSupported:meta.gatePush!==true)return;
   $('pushBtn').hidden=false;
   pushStatus('Reply notifications');
   if(!full&&peerPushCapable())refreshDevice();
@@ -22,10 +30,9 @@ $('pushEnable').onclick=e=>changePush(e,true);
 $('pushDisable').onclick=e=>changePush(e,false);
 $('pushClose').onclick=()=>$('pushDialog').close();
 function cancelPush(){
-  pushEpoch++;
-  pushInfo=null;
+  forgetPushDevice();
   if($('pushDialog')?.open)$('pushDialog').close();
-  if(peerPush.open)peerPush.close();
+  closePeerPush();
 }
 window.addEventListener('gate-suspend',cancelPush);
 window.addEventListener('pagehide',cancelPush);

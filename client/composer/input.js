@@ -1,10 +1,32 @@
+import { batchError, prepareFiles } from '../attachments/staging.js';
+import { invalidText, loadCommands, menuKey, pinTypedAlias, showCommands } from './commands.js';
+import { draftFiles, showSendError } from './drafts.js';
+import { cancelWait, sendCurrent, updateSendState } from './send.js';
+import { generation } from './visit.js';
+import { gateLocked, localOnly } from '../connection/gate.js';
+import { selectedPeer } from '../navigation/select.js';
+import { $, touchScreen } from '../ui/dom.js';
+import { noteSendTap } from '../voice/record.js';
+export { addFiles, autosize };
+
+$('sendBtn').addEventListener('click',()=>{noteSendTap();sendCurrent()});
+function autosize() {
+  const input = $('input');
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  // Native caret reveal need not include the rounded bottom padding.
+  // Keep that padding only when typing at the end, never while editing above.
+  if(document.activeElement===input&&input.selectionStart===input.value.length)
+    input.scrollTop=input.scrollHeight;
+}
+
 $('input').addEventListener('input', () => {
   cancelWait('черновик изменён');
   autosize(); updateSendState();
   if(gateLocked())return;
   pinTypedAlias();showCommands();
-  if($('input').value.trim()==='/')loadCommands(state.selected);
-  if ($('sendError').dataset.validation==='yes') showSendError(batchError(state.pendingFiles)||invalidText($('input').value),true);
+  if($('input').value.trim()==='/')loadCommands(selectedPeer);
+  if ($('sendError').dataset.validation==='yes') showSendError(batchError(draftFiles)||invalidText($('input').value),true);
 });
 $('input').addEventListener('keydown', e => {
   if (e.isComposing || e.keyCode === 229) return;
@@ -16,12 +38,8 @@ $('input').addEventListener('paste',e=>{
   if(e.clipboardData?.files.length){e.preventDefault();addFiles(e.clipboardData.files)}
 });
 function addFiles(files){
-  return prepareFiles(Array.from(files),state.selected,generation);
+  return prepareFiles(Array.from(files),selectedPeer,generation);
 }
-// drag & drop onto the chat pane
-let dragDepth = 0;
-const chatEl = $('chat');
-const touchScreen = navigator.maxTouchPoints > 0 || matchMedia('(pointer: coarse)').matches;
 // Keep the first short touch out of native focus-and-reveal. The browser
 // owns every later caret hit, drag, long press and hardware keyboard focus.
 if(touchScreen){

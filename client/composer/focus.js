@@ -1,7 +1,10 @@
-const chatLog = $('log');
+import { gateLocked } from '../connection/gate.js';
+import { selectedPeer } from '../navigation/select.js';
+import { $, chatLog, composerWrap, installedApp, touchScreen } from '../ui/dom.js';
+export { reserveAccessory };
+
 // iOS can blur the textarea between pointerup and click. Do not move
 // a pressed control in that gap; only a real click may perform its action.
-const composerWrap=$('composerWrap');
 // In standalone iOS the accessory bar can survive the OS transition,
 // even after Gate blurs the field, with no visualViewport change.
 // Reserve once per open chat, not on authentication/network retries.
@@ -13,7 +16,7 @@ document.addEventListener('focusin',e=>{
   if(touchScreen&&e.target===$('input'))composerWrap.classList.add('awaiting-viewport');
 },true);
 function reserveAccessory(){
-  if(accessoryRisk&&state.selected&&installedApp()&&document.documentElement.classList.contains('ios'))
+  if(accessoryRisk&&selectedPeer&&installedApp()&&document.documentElement.classList.contains('ios'))
     composerWrap.classList.add('returned-chat');
 }
 // A completed touch in the middle of the strip reached the feed, not

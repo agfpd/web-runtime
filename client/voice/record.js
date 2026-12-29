@@ -1,3 +1,25 @@
+import { hideMenu, invalidText } from '../composer/commands.js';
+import { draftFiles, recoverDraft, rememberComposer, showSendError } from '../composer/drafts.js';
+import { hasConfirmation, updateSendState } from '../composer/send.js';
+import { generation, selected } from '../composer/visit.js';
+import { full, ownerHeaders } from '../connection/profile.js';
+import { fetchJson } from '../connection/transport.js';
+import { selectedPeer } from '../navigation/select.js';
+import { beginAttempt } from '../receipts/reconcile.js';
+import { submitAttempt } from '../receipts/submit.js';
+import { showOwnAttempt } from '../receipts/tail.js';
+import { $ } from '../ui/dom.js';
+export { cancelRecording, isRecording, loadVoiceHealth, noteSendTap };
+
+async function loadVoiceHealth() {
+  try {
+    const { status, body } = await fetchJson('/api/voice/health');
+    if (status !== 200 || !body.voice) document.body.classList.add('novoice');
+  } catch { document.body.classList.add('novoice'); }
+}
+
+let recording=null;
+function isRecording(){return !!recording}
 function voiceHint(text){
   document.querySelector('#recBar .rec-hint').textContent=text;
 }
@@ -23,13 +45,13 @@ function cancelRecording(reason){
   if(reason && selected(r.peer,r.epoch))showSendError(reason);
 }
 async function startRecording(e){
-  if(!e.isTrusted||!window.isSecureContext||window.top!==window||recording||checking||confirmation||
-    state.pendingFiles.length||document.hidden||!selected(state.selected,generation))return;
+  if(!e.isTrusted||!window.isSecureContext||window.top!==window||recording||hasConfirmation()||
+    draftFiles.length||document.hidden||!selected(selectedPeer,generation))return;
   if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){showSendError('Microphone unavailable in this browser');return}
   const mime=(full?['audio/ogg;codecs=opus','audio/webm;codecs=opus','audio/webm','audio/mp4']:['audio/mp4','audio/webm;codecs=opus','audio/webm']).find(t=>MediaRecorder.isTypeSupported(t));
   if(!mime){showSendError('MP4 or WebM recording required');return}
   hideMenu();showSendError('');
-  const r=recording={peer:state.selected,epoch:generation,mime,chunks:[],size:0,abort:new AbortController()};
+  const r=recording={peer:selectedPeer,epoch:generation,mime,chunks:[],size:0,abort:new AbortController()};
   updateSendState();$('recTime').textContent='0:00';$('recSend').disabled=true;
   document.body.classList.add('recording');voiceHint('Microphone…');
   try{
@@ -90,6 +112,7 @@ async function transcribe(r){
 // A second tap at the send position after clearing the draft is not
 // a microphone gesture. Keyboard/assistive activation has detail zero.
 let lastSendTap=-Infinity;
+function noteSendTap(){lastSendTap=performance.now()}
 $('micBtn').onclick=e=>{
   if(e.detail && performance.now()-lastSendTap<550)return;
   startRecording(e);

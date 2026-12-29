@@ -1,3 +1,7 @@
+import { actionState } from './actions.mjs';
+import { isOwnerIap } from './replies.js';
+export { workBlocks };
+
 // Split *after* ledger ordering. No work block may cross a reply, a
 // request for a decision, or a bubble. The empty tail takes the key of
 // the next action, so opening it before the first tool is not lost.

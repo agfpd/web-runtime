@@ -1,3 +1,13 @@
+import { full } from '../connection/profile.js';
+import { fetchJson } from '../connection/transport.js';
+import { pushChanged } from './presence.js';
+import { localEndpoint, previewCapable, pushPost, pushStatus, pushSupported, subscriptionData, subscriptionPath } from './subscribe.js';
+import { $, installedApp } from '../ui/dom.js';
+export { changePush, forgetPushDevice, readPush };
+
+// A registration belongs to this origin. Gate enrollment also belongs to the
+// authenticated family. Never turn a browser permission into server consent.
+let pushEpoch = 0, pushBusy = false, pushInfo = null;
 // Check the *active* worker, not the file that register() just downloaded.
 function workerReady(reg){
   const worker=reg?.active;
@@ -172,4 +182,9 @@ async function changePush(e,enable){
   }catch{
     if(current())pushStatus('Change not confirmed · reopen to check',false,false,!!info.sub||info.serverOn);
   }finally{pushBusy=false}
+}
+
+function forgetPushDevice(){
+  pushEpoch++;
+  pushInfo=null;
 }

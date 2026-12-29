@@ -1,6 +1,44 @@
+import { renderChips } from '../attachments/chips.js';
+import { checkPhotos, forgetPhoto } from '../attachments/staging.js';
+import { autosize } from './input.js';
+import { cancelWait, updateSendState } from './send.js';
+import { rememberReading } from '../history/position.js';
+import { selectedPeer } from '../navigation/select.js';
+import { $ } from '../ui/dom.js';
+export { discardDraftPhotos, draftFiles, recoverDraft, rememberComposer, removeDraftFile, replaceDraftFiles, restoreComposer, retrySendNotice, showSendError };
+
 // Session memory only: never copy console drafts to persistent web storage.
 const drafts = new Map();
 const unsent = new Map();
+// A send captures one immutable batch. Replacing (even with the same
+// files) invalidates a deferred send without disturbing saved drafts.
+let draftFiles=Object.freeze([]);
+function replaceDraftFiles(files){
+  draftFiles=Object.freeze(files);
+}
+function removeDraftFile(index){
+  const saved=drafts.get(selectedPeer);
+  const active=saved?.files===draftFiles;
+  replaceDraftFiles(draftFiles.filter((_,i)=>i!==index));
+  if(active)saved.files=draftFiles;
+}
+function discardDraftPhotos(){
+  for(const d of drafts.values())for(const f of d.files)forgetPhoto(f);
+  for(const f of draftFiles)forgetPhoto(f);
+}
+const retrySendNotice='Не отправлено. Нажмите отправить ещё раз';
+function showSendError(text,validation=false) {
+  const el = $('sendError');
+  // A ready attachment is not a delivery receipt. Background validation
+  // must neither clear this notice nor repeat its live announcement.
+  if(validation&&!text&&(el.dataset.reason?.startsWith('Не отправлено: ')||
+      draftFiles.length&&el.dataset.reason===retrySendNotice))return;
+  el.dataset.validation=validation?'yes':'no';
+  el.dataset.reason = text || '';
+  el.textContent = text || '';
+  el.style.display = text ? 'block' : 'none';
+  showRecovery();
+}
 function recoverDraft(peer, text, files, reason) {
   const d = drafts.get(peer) || { text: '', files: [] };
   if (!d.text && !d.files.length) {
@@ -12,14 +50,14 @@ function recoverDraft(peer, text, files, reason) {
   }
   d.error = reason;
   drafts.set(peer, d);
-  if (state.selected === peer) {
-    if (!$('input').value && !state.pendingFiles.length) restoreComposer(peer);
+  if (selectedPeer === peer) {
+    if (!$('input').value && !draftFiles.length) restoreComposer(peer);
     else showSendError(reason);
     updateSendState();
   }
 }
 function showRecovery() {
-  const peer = state.selected;
+  const peer = selectedPeer;
   const queue = unsent.get(peer);
   if (!queue?.length) return;
   const button = document.createElement('button');
@@ -27,7 +65,7 @@ function showRecovery() {
   button.onclick = () => {
     cancelWait('черновик изменён');
     const d = queue.shift();
-    if ($('input').value || state.pendingFiles.length) queue.push({ text: $('input').value, files: state.pendingFiles, error: $('sendError').dataset.reason });
+    if ($('input').value || draftFiles.length) queue.push({ text: $('input').value, files: draftFiles, error: $('sendError').dataset.reason });
     drafts.set(peer, d);
     restoreComposer(peer);
     updateSendState();
@@ -36,20 +74,20 @@ function showRecovery() {
   $('sendError').append(button);
 }
 function rememberComposer() {
-  if (!state.selected) return;
+  if (!selectedPeer) return;
   const input = $('input');
-  syncReading();
-  drafts.set(state.selected, { anchor:readingAnchor, text: input.value, files: state.pendingFiles, error: $('sendError').dataset.reason,
-    start: input.selectionStart, end: input.selectionEnd, top: $('log').scrollTop, tail: followTail });
+  rememberReading(selectedPeer);
+  drafts.set(selectedPeer, { text: input.value, files: draftFiles, error: $('sendError').dataset.reason,
+    start: input.selectionStart, end: input.selectionEnd });
 }
 function restoreComposer(name) {
   const d = drafts.get(name);
   const input = $('input');
   input.value = d?.text || '';
-  state.pendingFiles = d?.files || [];
+  replaceDraftFiles(d?.files || []);
   showSendError(d?.error);
   renderChips();
-  if(state.pendingFiles.length)checkPhotos();
+  if(draftFiles.length)checkPhotos();
   autosize();
   if (d?.start != null) input.setSelectionRange(d.start, d.end);
 }

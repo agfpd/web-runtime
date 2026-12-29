@@ -1,3 +1,15 @@
+import { gateLocked } from '../connection/gate.js';
+import { allowed, full, meta } from '../connection/profile.js';
+import { fetchJson } from '../connection/transport.js';
+import { hasHistory } from '../history/pages.js';
+import { present } from '../navigation/screens.js';
+import { selectedPeer } from '../navigation/select.js';
+import { localEndpoint } from './subscribe.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $, chatLog } from '../ui/dom.js';
+import { ICON_BELL, ICON_BELL_OFF } from '../ui/icons.js';
+export { closePeerPush, deviceHash, isPushId, peerPushCapable, pushChanged, refreshDevice };
+
 // Replies: mute is per subscription. A document can only attest to its
 // own visible chat, and never by changing the read cursor or the scroll.
 const peerPush=$('peerPush'),peerToggle=$('peerNotifications');
@@ -7,10 +19,10 @@ let viewSeq=0,device=null,deviceRead=0,deviceReading=false,deviceStatus='',viewP
 let viewPaused=false,viewAway=false,pushChannel;
 const pendingMutes=new Map();
 const muteKey=(info,peer)=>info.subscriptionId+':'+peer;
-const peerPushCapable=()=>full?state.meta?.pushDialog===1:state.meta?.gateDialog===1&&state.meta.gatePush===true;
+const peerPushCapable=()=>full?meta?.pushDialog===1:meta?.gateDialog===1&&meta.gatePush===true;
 function deviceAllowed(){
   return peerPushCapable()&&!viewPaused&&!viewAway&&!document.hidden&&!gateLocked()&&navigator.onLine!==false&&
-    !!receiptScope&&(full||window.gateReady===true&&receiptScope===state.meta.sessionFamily&&
+    !!receiptScope&&(full||window.gateReady===true&&receiptScope===meta.sessionFamily&&
       (!window.gateVerifiedFamily||window.gateVerifiedFamily===receiptScope));
 }
 async function deviceHash(){
@@ -43,8 +55,8 @@ function dropView(suspend=false){
   }else devicePost('view',body,device.family,true).catch(()=>{});
 }
 function visiblePeer(){
-  const peer=state.selected;
-  return peer&&deviceAllowed()&&allowed(peer)&&peer!=='iapeer-system'&&state.historyLoaded[peer]&&
+  const peer=selectedPeer;
+  return peer&&deviceAllowed()&&allowed(peer)&&peer!=='iapeer-system'&&hasHistory(peer)&&
     document.body.classList.contains('chatting')&&chatLog.dataset.peer===peer&&chatLog.clientHeight?peer:'';
 }
 async function syncPeerView(beat=false,recheck=true){
@@ -65,7 +77,7 @@ async function syncPeerView(beat=false,recheck=true){
 }
 function paintPeerPush(note=''){
   const peer=peerPush.dataset.peer;
-  if(!peerPush.open||peer!==state.selected)return;
+  if(!peerPush.open||peer!==selectedPeer)return;
   const on=peer!=='iapeer-system'&&deviceAllowed()&&device?.family===receiptScope;
   const pending=on&&pendingMutes.get(muteKey(device,peer));
   peerToggle.disabled=!on||deviceReading||!!pending;
@@ -113,7 +125,7 @@ try{
   pushChannel.onmessage=e=>{if(e.data==='refresh')refreshDevice()};
 }catch{}
 $('chatPeer').onclick=e=>{
-  const peer=state.selected;
+  const peer=selectedPeer;
   if(!e.isTrusted||!peer||!allowed(peer)||gateLocked()||document.hidden||peerPush.open)return;
   peerPush.dataset.peer=peer;
   $('peerPushTitle').textContent=peer;
@@ -124,7 +136,7 @@ $('chatPeer').onclick=e=>{
 $('peerPushDone').onclick=()=>peerPush.close();
 peerToggle.addEventListener('click',async e=>{
   const info=device,peer=peerPush.dataset.peer,muted=!peerToggle.checked;
-  const current=()=>peerPush.open&&peer===state.selected&&peer===peerPush.dataset.peer&&
+  const current=()=>peerPush.open&&peer===selectedPeer&&peer===peerPush.dataset.peer&&
     info&&info.family===receiptScope&&deviceAllowed()&&allowed(peer);
   if(!e.isTrusted||peerToggle.disabled||!current()||peer==='iapeer-system')return paintPeerPush();
   const key=muteKey(info,peer);
@@ -160,3 +172,4 @@ setInterval(()=>{
   if(visiblePeer()&&!deviceReading&&!device&&deviceStatus)refreshDevice();
   else if(device)syncPeerView(true);
 },4000);
+function closePeerPush(){if(peerPush.open)peerPush.close()}

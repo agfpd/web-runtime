@@ -73,7 +73,7 @@
 @include attachments/media.html
 @include attachments/reader.html
 <script>
-@include app/state.js
+@include ui/dom.js
 @include dialog/markdown.mjs
 @include dialog/clipboard.js
 @include ui/icons.js
@@ -82,16 +82,23 @@
 
 @include connection/profile.js
 
+@include connection/refresh.js
+@include connection/retries.js
 @include fleet/snapshot.js
 
 @include fleet/runtime.mjs
 
+@include fleet/order.mjs
+@include fleet/previews.js
 @include fleet/directory.js
 
+@include history/journal.js
 @include history/pages.js
 
+@include attachments/cards.js
 @include dialog/messages.js
 
+@include receipts/queue.js
 @include receipts/vault.js
 @include receipts/reconcile.js
 @include receipts/probe.js
@@ -143,8 +150,11 @@
 
 @include fleet/activity.js
 
+@include composer/visit.js
 @include composer/commands.js
 @include composer/send.js
+@include attachments/photo-source.mjs
+@include attachments/photo.js
 @include attachments/staging.js
 @include attachments/draft-viewer.js
 @include attachments/chips.js
@@ -171,14 +181,16 @@
 
 @include navigation/edge.js
 
-$('sendBtn').addEventListener('click', e=>{lastSendTap=performance.now();sendCurrent(e)});
+
 @include turns/interactions.js
 @include history/older.js
 @include composer/input.js
 @include composer/focus.js
 @include history/position.js
+@include attachments/drop.js
 @include ui/viewport.js
 
+@include notices/dismissal.mjs
 @include notices/notices.js
 
 @include approvals/approvals.js
@@ -186,12 +198,14 @@ $('sendBtn').addEventListener('click', e=>{lastSendTap=performance.now();sendCur
 @include push/subscribe.js
 @include push/presence.js
 @include push/device.js
+@include push/jump.js
 @include push/route.js
 @include push/init.js
 
 @include settings/theme.js
 
 @include app/bootstrap.js
+@include app/lifecycle.js
 @include connection/gate.js
 </script>
 </body>

@@ -87,13 +87,14 @@ for(const [name,engine] of [['wk',webkit],['chrome',chromium]]){
         }
         const pending={peer:'blue',chatId:crypto.randomUUID(),originalFiles:files,files:2,text:'Staging',status:'sending',progress:43,at:Date.now()}
         staged.set(pending,new AbortController())
-        state.pending.push(pending)
+        queueAttempt(pending)
         paintPending(false)
       })
       await p.waitForFunction(()=>[...document.querySelectorAll('.optimistic img')].filter(i=>i.naturalHeight===320).length===2)
       await p.tap('.cancel-upload:has([aria-valuenow="43"])')
       assert.equal(await p.evaluate(()=>{
-        const pending=state.pending.pop()
+        const pending=pendingFor('blue').at(-1)
+        dropAttempt(pending)
         paintPending(false)
         return staged.get(pending).signal.aborted
       }),true)

@@ -1,35 +1,59 @@
+import { makePicker } from '../attachments/picker.js';
+import { loadCommands } from '../composer/commands.js';
+import { rememberComposer, restoreComposer } from '../composer/drafts.js';
+import { updateSendState } from '../composer/send.js';
+import { resetComposer } from '../composer/visit.js';
+import { cachedPeer, isolateSurface, localOnly, navigationLocked } from '../connection/gate.js';
+import { allowed } from '../connection/profile.js';
+import { recoverChat } from '../connection/streams.js';
+import { renderChatHeader } from '../dialog/header.js';
+import { clearUnread, renderPeers } from '../fleet/directory.js';
+import { clearLimits, loadLimits } from '../fleet/limits.js';
+import { cancelHistory, hasHistory, historyFailed, loadPeerHistory } from '../history/pages.js';
+import { restoreReading } from '../history/position.js';
+import { renderLog } from '../history/reconcile.js';
+import { parkChat, resetWarming, scheduleWarm, takeWarm, visitChat } from '../history/warm.js';
+import { cancelEdge } from './edge.js';
+import { endMobileEditing, enterScreen } from './screens.js';
+import { cancelReplyJump } from '../push/jump.js';
+import { cancelPendingReply } from '../push/route.js';
+import { checkPending } from '../receipts/probe.js';
+import { placeSpinner } from '../settings/settings.js';
+import { connectActivity, disconnectActivity } from '../turns/stream.js';
+import { $, composerWrap, touchScreen } from '../ui/dom.js';
+import { scheduleViewport } from '../ui/viewport.js';
+export { leaveChat, selectPeer, selectedPeer };
+
+let selectedPeer=null;
 function selectPeer(name,restoring=false) {
   if(!allowed(name)||navigationLocked()||(localOnly()&&!cachedPeer(name)))return;
   cancelEdge();
-  if(name!==state.selected){
+  if(name!==selectedPeer){
     endMobileEditing();
     composerWrap.classList.remove('returned-chat');
   }
-  if(!restoring)pendingReply=null;
-  if(!restoring && name!==state.selected)enterScreen({peer:name});
-  if(name!==state.selected)cancelHistory();
+  if(!restoring)cancelPendingReply();
+  if(!restoring && name!==selectedPeer)enterScreen({peer:name});
+  if(name!==selectedPeer)cancelHistory();
   const warm=takeWarm(name);
-  cancelWarm();hoverPeer=null;
+  resetWarming();
   resetComposer();
   rememberComposer();
-  if(name!==state.selected)parkChat();
-  state.selected = name; $('input').dataset.recipient = name;
+  if(name!==selectedPeer)parkChat();
+  selectedPeer = name; $('input').dataset.recipient = name;
   if(localOnly())clearLimits();else loadLimits();
-  delete state.unread[name];
+  clearUnread(name);
   document.body.classList.add('chatting');
   placeSpinner();
   restoreComposer(name);
-  const reuse=adoptPage(name)||parked.get(name);
-  parked.delete(name);
-  visits.set(name,(visits.get(name)||0)+1);
-  renderPeers(); renderChatHeader(); renderLog(false,reuse);
-  const saved = drafts.get(name);
-  if (saved?.tail === false) { followTail = false; readingAnchor=saved.anchor; $('log').scrollTop = saved.top; preserveReading(); }
+  const reuse=visitChat(name);
+  renderPeers(); renderChatHeader(name); renderLog(false,reuse);
+  restoreReading(name);
   if(localOnly()){
     isolateSurface();updateSendState();scheduleViewport();
     return;
   }
-  if (!state.historyLoaded[name]||state.historyLoadError[name]) loadPeerHistory(name,warm);
+  if (!hasHistory(name)||historyFailed(name)) loadPeerHistory(name,warm);
   else recoverChat(name,true);
   scheduleWarm();
   makePicker();loadCommands(name);
@@ -37,4 +61,19 @@ function selectPeer(name,restoring=false) {
   checkPending();
   updateSendState();
   if (!touchScreen) $('input').focus();
+}
+function leaveChat(){
+  cancelHistory();
+  cancelEdge();
+  cancelReplyJump();
+  composerWrap.classList.remove('returned-chat');
+  endMobileEditing();
+  clearLimits();
+  resetComposer();rememberComposer();parkChat();
+  document.body.classList.remove('chatting');
+  placeSpinner();
+  selectedPeer=null;
+  delete $('input').dataset.recipient;
+  restoreComposer(null);
+  disconnectActivity();renderPeers();renderLog();updateSendState();
 }

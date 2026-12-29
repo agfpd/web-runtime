@@ -1,3 +1,16 @@
+import { gateLocked } from '../connection/gate.js';
+import { invalidateBlock, preserveReading, syncReading } from '../history/position.js';
+import { blocksForTurn } from '../history/projection.js';
+import { paintedMarkup, rememberPaintedBlock, renderLog } from '../history/reconcile.js';
+import { selectedPeer } from '../navigation/select.js';
+import { receiptScope } from '../receipts/vault.js';
+import { ownsIapSlot, reconcileIap } from './iap.js';
+import { turnInfo } from './metrics.js';
+import { turnById } from './state.js';
+import { renderTurnHtml } from './work-label.js';
+import { chatLog } from '../ui/dom.js';
+export { cancelTurnPaint, patchTurn, queueTurnPaint, updateBlock };
+
 // Reconcile one activity block without replacing an unchanged paragraph,
 // focused button, signed caption, selected range or an open detail node.
 // Keys are scoped by the server turn, never by tool, label or contents.
@@ -11,7 +24,7 @@ function patchHistoryNode(node,next){
     if(node.nodeValue!==next.nodeValue)node.nodeValue=next.nodeValue;
     return;
   }
-  if(node.hasAttribute('data-iap-id')&&iapBodies.get(node.dataset.iapId)?.slot===node)return;
+  if(node.hasAttribute('data-iap-id')&&ownsIapSlot(node))return;
   if(node.classList.contains('tbody')&&node.closest('.private.open'))return;
   if(node.isEqualNode(next))return;
   for(const a of [...node.attributes])if(!next.hasAttribute(a.name))node.removeAttribute(a.name);
@@ -31,14 +44,13 @@ function patchHistoryNode(node,next){
   while(cur){const n=cur.nextSibling;cur.remove();cur=n}
 }
 function updateBlock(node,html){
-  if(!html||paintedBlocks.get(node)===html)return;
+  if(!html||paintedMarkup(node)===html)return;
   const tpl=document.createElement('template');
   tpl.innerHTML=html;
   const empty=!node.firstChild;
   patchHistoryNode(node,tpl.content.firstElementChild);
-  if(empty!==!node.firstChild)flowIndex=null;
-  stepIndex.delete(node);
-  paintedBlocks.set(node,html);
+  invalidateBlock(node,empty!==!node.firstChild);
+  rememberPaintedBlock(node,html);
 }
 // Only presentation may wait. Keep one dirty identity, not a queue of
 // events, closures or private DOM. Starts/rebinds rebuild synchronously.
@@ -54,12 +66,12 @@ function armTurnPaint(){
     if(gateLocked())return;
     const {t,scope,tokensOnly}=dirtyTurn;
     dirtyTurn=null;
-    if(scope!==receiptScope||t.peer!==state.selected||turnById(t.peer,t.key)!==t)return;
+    if(scope!==receiptScope||t.peer!==selectedPeer||turnById(t.peer,t.key)!==t)return;
     patchTurn(t,tokensOnly?'tokens':undefined);
   });
 }
 function queueTurnPaint(t,tokensOnly=false){
-  if(t.peer!==state.selected)return;
+  if(t.peer!==selectedPeer)return;
   if(dirtyTurn?.t===t)dirtyTurn.tokensOnly&&=tokensOnly;
   else dirtyTurn={t,scope:receiptScope,tokensOnly};
   armTurnPaint();
@@ -78,7 +90,7 @@ window.addEventListener('pageshow',armTurnPaint);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)armTurnPaint()});
 
 function patchTurn(t,change) {
-  if(t.peer!==state.selected)return;
+  if(t.peer!==selectedPeer)return;
   if(dirtyTurn?.t===t)cancelTurnPaint(); // explicit disclosure before the frame
   const blocks=blocksForTurn(t);
   const nodes=blocks.map(b=>chatLog.querySelector('.turn[data-block="'+CSS.escape(b.ref)+'"]'));

@@ -1,3 +1,4 @@
+export { AUDIO_EXT, ICON_BELL, ICON_BELL_OFF, ICON_FILE, ICON_SEARCH, ICON_SPEAK, ICON_STOP, IMAGE_EXT, SVG_, VIDEO_EXT };
 
 // Иконки интерфейса — только линейные SVG в тон набору композера (правка
 // владельца: «ни одного эмодзи в роли UI-иконки»). Эмодзи остаётся лишь в ТЕКСТЕ

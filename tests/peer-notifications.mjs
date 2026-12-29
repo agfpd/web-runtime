@@ -141,7 +141,7 @@ try{
     const shot=async suffix=>{if(out&&gate)await p.screenshot({path:resolve(out,'push-'+engine+'-'+viewport.width+'-'+suffix+'.png')})}
     await p.goto(url+(phone?'#reply='+'b'.repeat(32):''))
     if(!phone)await p.click('.peer[data-peer=boris]')
-    await p.waitForFunction(()=>views.at(-1)?.body.peer==='boris'&&state.previews.size===7)
+    await p.waitForFunction(()=>views.at(-1)?.body.peer==='boris'&&previews.size===7)
     if(phone){
       await p.waitForSelector('.msg.push-target[data-row="42"]')
       // openWindow may also deliver the click after the fragment was consumed.
@@ -149,10 +149,10 @@ try{
       await p.waitForFunction(()=>!gatePendingReply())
       assert.equal(await p.evaluate(()=>calls.filter(c=>c.path.endsWith('/resolve')).length),1)
     }
-    assert(await p.evaluate(()=>!!window.finishTurns&&state.historyLoading.boris&&chatLog.querySelectorAll('.msg').length===40))
+    assert(await p.evaluate(()=>!!window.finishTurns&&isHistoryLoading('boris')&&chatLog.querySelectorAll('.msg').length===40))
     assert.equal(await p.evaluate(()=>location.hash),'')
     await p.evaluate(()=>window.finishTurns())
-    await p.waitForFunction(()=>!state.historyLoading.boris)
+    await p.waitForFunction(()=>!isHistoryLoading('boris'))
     if(await p.isVisible('#latest'))await p.click('#latest')
     const box=p.locator('#peerNotifications')
     const closeMenu=async()=>{
@@ -228,14 +228,14 @@ try{
     await target('a',30)
     await shot('target')
     await target('f',42)
-    const olderBefore=await p.evaluate(()=>state.olderBefore.boris)
+    const olderBefore=await p.evaluate(()=>olderBefore.boris)
     assert.equal(await p.locator('.msg[data-row="4"]').count(),0)
     await target('d',4)
-    assert.equal(await p.evaluate(()=>state.olderBefore.boris),olderBefore)
+    assert.equal(await p.evaluate(()=>olderBefore.boris),olderBefore)
     const current=await p.evaluate(()=>{notify('c');return chatLog.scrollTop})
     await p.waitForTimeout(200)
     assert.equal(await p.evaluate(()=>chatLog.scrollTop),current)
-    assert(!await p.evaluate(()=>!!state.showAll.boris))
+    assert(!await p.evaluate(()=>!!showingOlder('boris')))
     assert(await p.evaluate(()=>historyRequests.every(q=>new URLSearchParams(q).get('scope')==='sessions'&&
       !new URLSearchParams(q).has('before'))&&!chatLog.querySelector('.push-target')))
     await p.evaluate(()=>{settingsTest.viewEpoch='f'.repeat(32);beat()})
@@ -266,7 +266,7 @@ try{
     },gate)
     assert(await p.evaluate(()=>notify('e')))
     if(gate){
-      assert.deepEqual(await p.evaluate(()=>[state.selected,calls.filter(c=>c.path.endsWith('/resolve')).length]),['linus',n])
+      assert.deepEqual(await p.evaluate(()=>[selectedPeer,calls.filter(c=>c.path.endsWith('/resolve')).length]),['linus',n])
       await p.evaluate(()=>{document.body.inert=false;dispatchEvent(new Event('gate-resume'))})
     }
     await p.waitForSelector('.msg.push-target[data-row="38"]')
@@ -276,7 +276,7 @@ try{
     // Losing the ACK must not undo a subsequent manual choice or consume again.
     assert(await p.evaluate(()=>notify('e')))
     await p.waitForFunction(()=>!gatePendingReply())
-    assert.deepEqual(await p.evaluate(()=>[state.selected,$('input').value,calls.filter(c=>c.path.endsWith('/resolve')).length]),
+    assert.deepEqual(await p.evaluate(()=>[selectedPeer,$('input').value,calls.filter(c=>c.path.endsWith('/resolve')).length]),
       ['linus','Other draft',n+1])
     await p.evaluate(()=>{window.fakeEndpoint='https://device.invalid/other';beat()})
     await p.waitForFunction(()=>views.at(-1)?.body.peer==='')

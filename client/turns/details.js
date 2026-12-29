@@ -1,26 +1,26 @@
-function armDetail(d){
-  clearTimeout(d.timer);
-  const remaining=Math.min(d.expires-Date.now(),d.mono-performance.now());
-  if(remaining>0)d.timer=setTimeout(()=>armDetail(d),remaining);
-  else {syncReading();dropDetail(d);preserveReading()}
-}
+import { continuousTab, gateLocked, localOnly, pausedTab } from '../connection/gate.js';
+import { allowed, full, meta } from '../connection/profile.js';
+import { clearLabels, refreshActivityLabels } from '../fleet/activity.js';
+import { notePosition, preserveReading, syncReading } from '../history/position.js';
+import { present } from '../navigation/screens.js';
+import { selectedPeer } from '../navigation/select.js';
+import { receiptScope } from '../receipts/vault.js';
+import { DETAIL_IDLE, clearDisclosure, detailToggle, disclosureFor, dropDetail, rearmDisclosures, registerDisclosure, touchDisclosure, unpinDisclosure } from './disclosure.js';
+import { hasIapBody, rearmIap, reconcileIap, touchIap, unpinIap } from './iap.js';
+import { hasDeliveredReply } from './replies.js';
+import { turnById } from './state.js';
+import { $ } from '../ui/dom.js';
+export { PULSE_LIMIT, applyMode, detailLease, detailMode, detailRequest, disclose, modeVisible, readMode, usableDetail };
+
+let detailMode=null, modeVersion=0, detailLease=0, leaseTimer, renewTimer;
 for(const event of ['pointerdown','wheel','keydown','touchmove','focusin'])document.addEventListener(event,e=>{
   if(!e.isTrusted)return;
-  if(event!=='focusin')iapPin=null;
-  const msg=iapBodies.get(e.target.closest?.('[data-iap-id]')?.dataset.iapId);
-  if(msg){
-    if(Date.now()<msg.expires&&performance.now()<msg.mono){msg.expires=Date.now()+DETAIL_IDLE;msg.mono=performance.now()+DETAIL_IDLE}
-    armIap(msg);
-  }
-  const card=e.target.closest?.('.tcard.private.open');
-  if(!card)return;
-  for(const d of disclosures.values())if(d.card===card){
-    if(Date.now()<d.expires&&performance.now()<d.mono){d.expires=Date.now()+DETAIL_IDLE;d.mono=performance.now()+DETAIL_IDLE}
-    armDetail(d);break;
-  }
+  if(event!=='focusin')unpinIap();
+  touchIap(e.target.closest?.('[data-iap-id]')?.dataset.iapId);
+  touchDisclosure(e.target.closest?.('.tcard.private.open'));
 },{capture:true,passive:true});
 function modeVisible(){
-  return !!state.meta?.toolDetails && !localOnly() && !gateLocked() && !pausedTab() && !!$('detailBtn') && navigator.onLine!==false;
+  return !!meta?.toolDetails && !localOnly() && !gateLocked() && !pausedTab() && !!$('detailBtn') && navigator.onLine!==false;
 }
 const PULSE_LIMIT=600000;
 function applyMode(value,age=null){
@@ -35,11 +35,11 @@ function applyMode(value,age=null){
   detailLease=value?.enabled?Date.now()+ttl:0;
   const btn=$('detailBtn');
   if(!btn)return;
-  btn.hidden=!state.meta?.toolDetails;
+  btn.hidden=!meta?.toolDetails;
   btn.textContent=value?(value.enabled?'Detailed':'Standard'):'Mode · retry';
   document.body.classList.toggle('detailed',!!value?.enabled);
   if(value?.enabled){
-    if(entering){Object.values(state.activitySummary).forEach(currentLabel);reconcileIap()}
+    if(entering){refreshActivityLabels();reconcileIap()}
     leaseTimer=setTimeout(()=>applyMode(null),ttl);
     if(age===null)renewTimer=setTimeout(()=>readMode(),10000);
   }
@@ -150,7 +150,7 @@ function usableDetail(){
   return modeVisible() && detailMode?.enabled && Date.now()<detailLease;
 }
 async function disclose(card,s,t,refresh=false){
-  const prior=disclosures.get(s);
+  const prior=disclosureFor(s);
   if(refresh){
     if(prior?.card!==card||!usableDetail())return;
     clearTimeout(prior.timer);
@@ -158,14 +158,12 @@ async function disclose(card,s,t,refresh=false){
   }else{
     if(prior){syncReading();dropDetail(prior);preserveReading();return}
     if(!usableDetail())return;
-    if(disclosure)disclosure.pin=false;
+    unpinDisclosure();
   }
   const revision=detailMode.revision,peer=t.peer,turnId=t.key,detailId=s.detailId;
   const job={card,s,t,controller:new AbortController(),pin:prior?prior.pin:true,expires:prior?.expires??Date.now()+DETAIL_IDLE,mono:prior?.mono??performance.now()+DETAIL_IDLE};
-  disclosures.set(s,job);
-  if(!prior||disclosure===prior)disclosure=job;
-  armDetail(job);
-  if(disclosures.get(s)!==job)return;
+  registerDisclosure(job,prior);
+  if(disclosureFor(s)!==job)return;
   notePosition();
   const body=card.querySelector('.tbody');
   const show=text=>{
@@ -180,8 +178,8 @@ async function disclose(card,s,t,refresh=false){
   // A page that overlaps this request may have adopted the exact same
   // scoped detail handle into its durable record.
   t=job.t;s=job.s;
-  if(disclosures.get(s)!==job||Date.now()>=job.expires||!card.isConnected||!usableDetail()||detailMode.revision!==revision||
-    state.selected!==peer||!allowed(peer)||turnById(peer,turnId)!==t||t.steps[Number(card.dataset.step)]!==s)return;
+  if(disclosureFor(s)!==job||Date.now()>=job.expires||!card.isConnected||!usableDetail()||detailMode.revision!==revision||
+    selectedPeer!==peer||!allowed(peer)||turnById(peer,turnId)!==t||t.steps[Number(card.dataset.step)]!==s)return;
   if(!result||result.peer!==peer||result.turnId!==turnId||result.detailId!==detailId||result.tool!==s.tool||result.revision!==revision){
     if([401,403,409].includes(job.status)){applyMode(null);readMode();return}
     show(({404:'Действие недоступно. Обновите историю.',403:'Нет доступа.',409:'Режим или сеанс изменился.',200:'Ответ не соответствует этому действию.'})[job.status]||'Не удалось получить данные. Сверните и снова раскройте шаг.');
@@ -209,7 +207,7 @@ async function disclose(card,s,t,refresh=false){
       try{
         const call=JSON.parse(value);
         const message=call.arguments?.message;
-        if(typeof message==='string'&&((iapBodies.has(s.messageId)&&(!inline||message===inline.textContent))||
+        if(typeof message==='string'&&((hasIapBody(s.messageId)&&(!inline||message===inline.textContent))||
            (message===s.input&&hasDeliveredReply(s,t.key)))){
           delete call.arguments.message;
           value=JSON.stringify(call,null,2);
@@ -254,6 +252,6 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden)return;
   if(detailMode?.enabled&&Date.now()>=detailLease)applyMode(null);
   if(!detailMode){readMode();return}
-  for(const d of disclosures.values())armDetail(d);
-  for(const d of iapBodies.values())armIap(d);
+  rearmDisclosures();
+  rearmIap();
 });

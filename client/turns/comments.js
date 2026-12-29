@@ -1,3 +1,5 @@
+import { esc, renderMarkdown } from '../dialog/markdown.mjs';
+export { renderCommentHtml };
 
 function renderCommentHtml(s, i, tkey) {
   if(!s.text?.trim())return '';

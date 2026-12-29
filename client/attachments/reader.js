@@ -1,6 +1,22 @@
+import { extOf, fileLabel, readableDocument } from './cards.js';
+import { cleanFilename, downloadBusy, forgetPrepared, readOriginal, saveBlob } from './download.js';
+import { currentFile, incomingAllowed, queueIncoming, readPreview } from './incoming.js';
+import { mountPdf } from './pdf-scroll.js';
+import { pdfRasterSource, pdfSource } from './pdf.js';
+import { generation, selected } from '../composer/visit.js';
+import { gateLocked } from '../connection/gate.js';
+import { renderMarkdown } from '../dialog/markdown.mjs';
+import { notePosition } from '../history/position.js';
+import { endMobileEditing, goingBack, present } from '../navigation/screens.js';
+import { selectedPeer } from '../navigation/select.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $, installedApp } from '../ui/dom.js';
+export { docViewer, forgetDocument, iosFiles, isDocumentOpen, openDocument };
+
 // A document is a screen in this chat, never a navigation to the original.
 // Take the history step in the tap itself, not after a network round trip.
 let reader=null;
+function isDocumentOpen(){return !!reader}
 const docViewer=$('docViewer'),docContent=$('docContent'),docStatus=$('docStatus');
 function currentDocument(d){
   return d&&reader===d&&docViewer.open&&selected(d.peer,d.epoch)&&d.family===receiptScope&&
@@ -23,8 +39,8 @@ function forgetDocument(){
 $('docClose').onclick=()=>docViewer.close();
 docViewer.onclose=()=>{if(!docViewer.open)forgetDocument()};
 function openDocument(mid,f,share=false){
-  const peer=state.selected;
-  if(!f||!readableDocument(f.name)||goingBack||downloadJob||document.hidden||!incomingAllowed()||
+  const peer=selectedPeer;
+  if(!f||!readableDocument(f.name)||goingBack||downloadBusy()||document.hidden||!incomingAllowed()||
      !selected(peer,generation)||docViewer.open)return;
   forgetDocument();
   forgetPrepared();

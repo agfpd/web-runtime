@@ -1,16 +1,14 @@
 import {expect,test} from 'bun:test'
-import {readFileSync} from 'node:fs'
 import {PhotoStage} from '../src/photoStage.ts'
+import {clientSource} from './client-source.ts'
 
-const html=readFileSync(new URL('../src/client.html',import.meta.url),'utf8')
+const staging=clientSource('attachments/staging.js')
 function section(start:string,end:string){
-  const a=html.indexOf(start),b=html.indexOf(end,a)
+  const a=staging.indexOf(start),b=staging.indexOf(end,a)
   if(a<0||b<=a)throw Error('missing '+start)
-  return html.slice(a,b)
+  return staging.slice(a,b)
 }
-const receipts=section('function matches(m,p)','function repaintAttempt(')+
-  section('function setVerdict(','// Visibility is not')+
-  section('function checkingStatus(','// Dismiss affects only')
+const receipts=clientSource('receipts/queue.js','receipts/reconcile.js','receipts/probe.js','receipts/submit.js')
 const flush=()=>new Promise<void>(resolve=>setImmediate(resolve))
 
 // Execute the actual send/commit and read scheduling code with a virtual
@@ -32,20 +30,21 @@ function fixture(files=false){
   const delivered={peer:p.peer,chatId:p.chatId,status:'delivered',messageId:7}
   const unknown={...delivered,status:'unknown',messageId:undefined}
   const api=new Function('p','fetchJson','performance','setTimeout','clearTimeout',String.raw`
-    const state={pending:[p],meta:{sessionFamily:'a'},selected:'demo'},full=false,vault=null;
+    const meta={sessionFamily:'a'},selectedPeer='demo',full=false,hasVault=()=>false;
     const window={gateVerifiedFamily:'a',gateHealth(){}},document={hidden:false,querySelector:()=>null,getElementById:()=>({}),
       addEventListener(type,fn){this.visible=fn}};
     const navigator={onLine:true},location={origin:'https://fixture.invalid'};
     let receiptScope='a',readGeneration=0,generation=0,locked=false;
-    const selected=(peer,visit)=>state.selected===peer&&generation===visit;
+    const selected=(peer,visit)=>selectedPeer===peer&&generation===visit;
     const gateLocked=()=>locked,pausedTab=()=>false,allowed=()=>true,feature=()=>true;
     const pendingRow=()=>null,$=()=>({}),transportFailure=()=>'',healthLabel=()=>'';
-    const closePending=()=>{},repaintAttempt=()=>{},seen=[];
-    const appendLive=m=>{seen.push(m);state.pending=[]};
+    const closePending=()=>{},savePending=()=>true,paintPending=()=>{},renderPeers=()=>{},followTail=true,seen=[];
+    const appendLive=m=>{seen.push(m);dropAttempt(p)};
     ${receipts}
+    queueAttempt(p);
     const body=new FormData();body.set('peer',p.peer);
     submitAttempt(p,{method:'POST',headers:{},body});
-    return {state,window,document,seen,appendLive,checkPending,suspend(){readGeneration++;locked=true},
+    return {window,document,seen,appendLive,checkPending,suspend(){readGeneration++;locked=true},
       resume(){locked=false},switchVisit(){generation++},replace(){receiptScope='other'}};
   `)(p,fetchJson,clock,later,(id:number)=>timers.delete(id))
   async function advance(ms:number){

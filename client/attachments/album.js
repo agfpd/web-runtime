@@ -1,5 +1,13 @@
+import { invalidateIncomingImage, mediaThumb, thumbUnavailable } from './incoming.js';
+import { localOnly } from '../connection/gate.js';
+import { esc } from '../dialog/markdown.mjs';
+import { selectedPeer } from '../navigation/select.js';
+import { $ } from '../ui/dom.js';
+import { SVG_ } from '../ui/icons.js';
+export { album, photos, reserveStill };
+
 function photos(m){
-  if(m.dir!=='out'||m.peer!==state.selected||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return [];
+  if(m.dir!=='out'||m.peer!==selectedPeer||!Array.isArray(m.photos)||!/^[0-9a-f-]{36}$/.test(m.chatId))return [];
   return m.photos.slice(0,20).flatMap((id,i)=>{
     if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))return [];
     return [{idx:i,name:'Photo '+(i+1),src:'/api/photo/'+encodeURIComponent(m.peer)+'/'+m.chatId+'/'+i+'/'+id+(mediaThumb()?'?thumb=1':'')}];
@@ -42,13 +50,5 @@ $('log').addEventListener('error',e=>{
     return;
   }
   img.alt='Photo unavailable · tap to retry';
-  const row=img.closest('.incoming-files');
-  if(!row||!row.isConnected)return;
-  for(const [key,v] of incomingCache)if(v.url===img.src){
-    // A well-formed header does not guarantee decodable PNG pixels.
-    const file=currentFile(v.peer,v.mid,Number(img.closest('.granted')?.dataset.index));
-    if(file&&mediaThumb()&&previewKey(v.peer,v.mid,file)===key)failedThumbs.set(file,{key});
-    URL.revokeObjectURL(v.url);delete v.url;delete v.blob;delete v.bytes;
-    img.removeAttribute('src');queueIncoming();break;
-  }
+  invalidateIncomingImage(img);
 },true);

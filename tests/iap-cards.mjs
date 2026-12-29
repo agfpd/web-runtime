@@ -65,7 +65,7 @@ try{
     await p.route('**/*',r=>r.request().url()===root?r.fulfill({body,contentType:'text/html'}):r.abort())
     await p.goto(root)
     await p.tap('.peer[data-peer=blue]')
-    await p.waitForFunction(()=>state.historyLoaded.blue&&usableDetail())
+    await p.waitForFunction(()=>hasHistory('blue')&&usableDetail())
     if(mode==='live'){
       await p.evaluate(()=>begin())
       await p.waitForFunction(()=>!dirtyTurn)

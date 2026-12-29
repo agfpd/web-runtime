@@ -1,11 +1,20 @@
-// Ход по его СЕРВЕРНОЙ идентичности (turnId = id durable-записи). Ищем с конца:
-// нужный ход почти всегда последний.
-function turnById(peer, id) {
-  const arr = state.turns[peer] || [];
-  for (let i = arr.length - 1; i >= 0; i--) if (arr[i].key === id) return arr[i];
-  return null;
-}
+import { gateLocked } from '../connection/gate.js';
+import { refreshLimitsAfterTurn } from '../fleet/limits.js';
+import { turnAnchorFrom } from '../history/events.mjs';
+import { maxMsgIdFor } from '../history/journal.js';
+import { followTail } from '../history/position.js';
+import { renderLog } from '../history/reconcile.js';
+import { selectedPeer } from '../navigation/select.js';
+import { activeAttempt } from '../receipts/queue.js';
+import { disclose, usableDetail } from './details.js';
+import { disclosureFor, dropDetail } from './disclosure.js';
+import { turnInfo } from './metrics.js';
+import { queueTurnPaint } from './patch.js';
+import { liveTurn, startLiveTurn, turnById } from './state.js';
+import { chatLog } from '../ui/dom.js';
+export { handleActivity };
 
+let turnSeq = 0;
 // ИДЕНТИЧНОСТЬ хода — с сервера (e.turnId), доставка — at-least-once: ринг движка
 // реплеится на каждый (ре)коннект SSE, включая реплей УЖЕ ЗАВЕРШЁННОГО хода (окно
 // «ход кончился, следующий не начался» — ринг чистится только следующим стартом).
@@ -16,7 +25,6 @@ function turnById(peer, id) {
 function handleActivity(e) {
   if(gateLocked())return;
   const peer = e.peer;
-  const arr = turnsFor(peer);
   const known = e.turnId ? turnById(peer, e.turnId) : null;
   // A watcher sends the same sequence on reconnect (possibly a suffix
   // without turn-start). An actual rebind has a different start event.
@@ -45,28 +53,8 @@ function handleActivity(e) {
     // процесс, но SSE переживает деплой): прежняя эвристика «последний живой».
     // ТОЛЬКО для событий без id: ход с НОВЫМ id — новый ход, а не замещение чужого.
     const prev = known || (!e.turnId ? liveTurn(peer) : null);
-    if (prev && prev.live) {
-      // Повторный turn-start ТОГО ЖЕ живого хода: rebind движка (пересборка по
-      // живому транскрипту) либо SSE-реплей после реконнекта. Пересобираем НА
-      // МЕСТЕ, второй объект не плодим; начало хода — истинное, прежнее.
-      fresh.key = prev.key;
-      fresh.startedAt = prev.startedAt;
-      fresh.groups=prev.groups;fresh.openBlocks=prev.openBlocks;
-      fresh.expiredIap = prev.expiredIap;
-      fresh.pauseIap = prev.pauseIap;
-      arr[arr.indexOf(prev)] = fresh;
-    } else if (prev) {
-      // Реплей уже ЗАВЕРШЁННОГО хода: он запечатан (живым стримом или durable) —
-      // истина уже в ленте, реплей молча гасим (как и все его события ниже).
-      return;
-    } else {
-      // Действительно новый ход. Другой ход пира, зависший живым (пропущенный
-      // turn-end: разрыв SSE, рестарт сервера посреди хода), — запечатать: двух
-      // живых ходов у пира не бывает, его durable-истина догонит при загрузке.
-      for (const t of arr) if (t.live) { t.live = false; t.incomplete = true; }
-      arr.push(fresh);
-    }
-    if (peer === state.selected) renderLog(!followTail);
+    if (!startLiveTurn(fresh,prev)) return;
+    if (peer === selectedPeer) renderLog(!followTail);
     return;
   }
   // Событие запечатанного хода = реплей уже показанной истории — молча гасим.
@@ -125,7 +113,7 @@ function handleActivity(e) {
     if (e.input !== undefined) { s.input = e.input; s.inputTruncated = !!e.inputTruncated; }
     if (e.outbound && e.callId && t.byCall[e.callId]) {
       const request = t.byCall[e.callId];
-      const prior=disclosures.get(request);
+      const prior=disclosureFor(request);
       if(prior)dropDetail(prior);
       // A receipt may replace a generic invocation. Opening that tool
       // never authorizes a read of a newly attached message grant.
@@ -143,7 +131,7 @@ function handleActivity(e) {
   if (e.kind === 'tool-result') {
     const s = e.callId ? t.byCall[e.callId] : null;
     if (!s) return;
-    const card=disclosures.get(s)?.card;
+    const card=disclosureFor(s)?.card;
     s.completed=true;s.scriptCompleted=e.scriptCompleted;
     s.output = e.output;
     s.outputTruncated = !!e.outputTruncated;
@@ -156,11 +144,8 @@ function handleActivity(e) {
   if (e.kind === 'turn-end') {
     // Only a live → sealed transition in this chat, never fleet noise,
     // token updates or a replay of an already recorded turn.
-    if(known&&peer===state.selected&&!document.hidden&&['codex','claude'].includes(t.runtime)){
-      clearTimeout(limitAfterTurn);
-      limitAfterTurn=setTimeout(()=>{
-        if(peer===state.selected&&!document.hidden&&!localOnly())loadLimits();
-      },300);
+    if(known&&peer===selectedPeer&&!document.hidden&&['codex','claude'].includes(t.runtime)){
+      refreshLimitsAfterTurn(peer);
     }
     t.live = false;
     t.durationMs = e.durationMs;
@@ -176,8 +161,8 @@ function handleActivity(e) {
 
 // One live clock on the single disclosure control, even across messages.
 setInterval(() => {
-  if (!state.selected) return;
-  const t = liveTurn(state.selected);
+  if (!selectedPeer) return;
+  const t = liveTurn(selectedPeer);
   if (!t) return;
   const node=chatLog.querySelector('.turn.live[data-turn="'+CSS.escape(t.key)+'"] .tinfo');
   if(node){const info=turnInfo(t,null,true);if(node.textContent!==info)node.textContent=info}

@@ -1,3 +1,13 @@
+import { gateLocked } from '../connection/gate.js';
+import { allowed, feature, full } from '../connection/profile.js';
+import { digestHex } from '../connection/transport.js';
+import { journalMessage } from '../history/journal.js';
+import { selectedPeer } from '../navigation/select.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $ } from '../ui/dom.js';
+import { ICON_SPEAK, ICON_STOP } from '../ui/icons.js';
+export { speakMessage, stopSpeech };
+
 let speech=null, speechTimer;
 function hideSpeechNotice(){
   clearTimeout(speechTimer);
@@ -28,11 +38,11 @@ function stopSpeech(){
 async function speakMessage(btn,mid) {
   const same=speech?.mid===mid;
   stopSpeech();
-  const peer=state.selected, scope=receiptScope;
-  const m=state.messages.find(x=>x.id===mid&&x.peer===peer&&x.dir==='in'&&!x.kind);
-  if(same||!m?.text||!feature('tts'))return;
+  const peer=selectedPeer, scope=receiptScope;
+  const m=journalMessage(peer,mid);
+  if(same||!m?.text||m.dir!=='in'||m.kind||!feature('tts'))return;
   const job=speech={btn,mid,abort:new AbortController()};
-  const valid=()=>speech===job && state.selected===peer && receiptScope===scope &&
+  const valid=()=>speech===job && selectedPeer===peer && receiptScope===scope &&
     !document.hidden && !gateLocked() && allowed(peer) && feature('tts');
   btn.setAttribute('aria-label','Stop reading');btn.classList.add('busy');
   const fail=message=>{

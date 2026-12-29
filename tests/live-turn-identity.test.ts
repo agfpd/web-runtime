@@ -14,49 +14,23 @@
 // «новый объект или тот же» (замер после оседания зелен по построению).
 
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join } from 'path'
-
-const html = readFileSync(join(import.meta.dir, '..', 'src', 'client.html'), 'utf8')
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
-
-function extract(name: string): string {
-  const start = script.indexOf(`function ${name}(`)
-  if (start < 0) throw new Error(`${name} not found in client.html`)
-  let depth = 0
-  for (let i = script.indexOf('{', start); i < script.length; i++) {
-    if (script[i] === '{') depth++
-    else if (script[i] === '}') {
-      depth--
-      if (depth === 0) return script.slice(start, i + 1)
-    }
-  }
-  throw new Error(`unbalanced ${name}`)
-}
+import { clientSource } from './client-source.ts'
 
 type Harness = {
-  state: { turns: Record<string, any[]>; pending: any[]; messages: any[]; selected: null }
+  rows: () => readonly any[]
   handleActivity: (e: any) => void
+  mergeRestoredTurns: (peer: string, rows: object[]) => void
 }
 
-/** Свежий клиент: state + handleActivity с зависимостями, DOM-функции — заглушки
- *  (patchTurn/renderLog трогают #log; решение о вставке принимается ДО них). */
+// Load whole units so both replay and durable overlap use the real identity
+// operations. No timers or paints can run inside this fixture.
 function freshClient(locked = false): Harness {
-  const harness = [
-    'const state = { turns: {}, pending: [], messages: [], selected: null };',
-    'let turnSeq = 0; const disclosures = new Map();',
-    'const queueTurnPaint = () => {}; const renderLog = () => {};',
-    'const gateLocked = () => locked;',
-    extract('turnsFor'),
-    extract('liveTurn'),
-    extract('maxMsgIdFor'),
-    extract('turnAnchorFrom'),
-    extract('activeAttempt'),
-    extract('turnById'),
-    extract('handleActivity'),
-    'return { state, handleActivity }',
-  ].join('\n')
-  return new Function('locked', harness)(locked) as Harness
+  return new Function('locked', `
+    const selectedPeer=null, setInterval=()=>{}, queueTurnPaint=()=>{}, gateLocked=()=>locked;
+    ${clientSource('history/journal.js','history/events.mjs','receipts/queue.js','turns/state.js',
+      'turns/disclosure.js','turns/replay.js')}
+    return { rows:()=>peerTurns('boris'), handleActivity, mergeRestoredTurns };
+  `)(locked)
 }
 
 const T0 = Date.parse('2026-07-17T15:30:52.706Z')
@@ -68,14 +42,15 @@ test('only the paint waits for a frame; suspension and rebind cannot resurrect s
   let id=0
   const raf=(f:()=>void)=>{frames.set(++id,f);return id}
   const tick=()=>{for(const [n,f] of [...frames]){frames.delete(n);f()}}
-  const source=['handleActivity','turnsFor','turnById','queueTurnPaint','armTurnPaint','pauseTurnPaint','cancelTurnPaint']
-    .map(extract).join('\n')
-  const c=new Function('requestAnimationFrame','cancelAnimationFrame','patchTurn',`
-    let dirtyTurn=null,turnFrame=null,receiptScope='one',locked=false;
+  const c=new Function('requestAnimationFrame','cancelAnimationFrame','paint',`
+    let selectedPeer='boris',receiptScope='one',locked=false;
+    const setInterval=()=>{},window={addEventListener(){}},document=window,gateLocked=()=>locked;
     const t={peer:'boris',key:'id',steps:[],live:true,lastSeq:1,byCall:{}};
-    const state={selected:'boris',turns:{boris:[t]}},gateLocked=()=>locked;
-    ${source}
-    return {state,t,emit:(kind,seq)=>handleActivity({kind,seq,peer:'boris',turnId:'id',tool:'Read',tokens:88}),
+    ${clientSource('turns/state.js','turns/replay.js','turns/patch.js')}
+    patchTurn=paint;
+    adoptTurns('boris',[t]);
+    return {t,emit:(kind,seq)=>handleActivity({kind,seq,peer:'boris',turnId:'id',tool:'Read',tokens:88}),
+      select:x=>selectedPeer=x,rebind:()=>adoptTurns('boris',[{...t}]),
       lock:x=>locked=x,replace:()=>receiptScope='two',pauseTurnPaint,armTurnPaint,cancelTurnPaint};
   `)(raf,(n:number)=>frames.delete(n),(_:unknown,kind:string)=>paints.push(kind||'all'))
   c.emit('thinking',2)
@@ -88,10 +63,10 @@ test('only the paint waits for a frame; suspension and rebind cannot resurrect s
   c.emit('tokens',6);tick()
   expect(paints).toEqual(['all','tokens'])
   c.emit('tool',7);c.cancelTurnPaint();tick()
-  c.emit('tool',8);c.state.selected='elsewhere';tick()
-  c.state.selected='boris'
+  c.emit('tool',8);c.select('elsewhere');tick()
+  c.select('boris')
   c.emit('tool',9);c.replace();tick()
-  c.emit('tool',10);c.state.turns.boris=[{...c.t}];tick()
+  c.emit('tool',10);c.rebind();tick()
   expect(paints).toEqual(['all','tokens'])
 })
 
@@ -107,7 +82,7 @@ test('late activity cannot reveal a new turn during local reading', () => {
   const c = freshClient(true)
   c.handleActivity(start(ID, T0))
   c.handleActivity(tool(ID, 'Edit', T0 + 1000))
-  expect(c.state.turns).toEqual({})
+  expect(c.rows()).toEqual([])
 })
 
 describe('идентичность хода: реплей не плодит копий', () => {
@@ -117,11 +92,11 @@ describe('идентичность хода: реплей не плодит ко
       const c=freshClient()
       const e=start(id,current)
       c.handleActivity(e)
-      const t=c.state.turns.boris[0]
+      const t=c.rows()[0]
       expect(t.startedAt).toBe(id===ID?T0:current)
       expect(t.startTime).toBe(e.ts)
       c.handleActivity(e)
-      expect(c.state.turns.boris[0]).toBe(t)
+      expect(c.rows()[0]).toBe(t)
     }
   })
 
@@ -131,7 +106,7 @@ describe('идентичность хода: реплей не плодит ко
     for (const e of ring) c.handleActivity(e) // живой стрим
     for (const e of ring) c.handleActivity(e) // вход в чат №2 — реплей ринга
     for (const e of ring) c.handleActivity(e) // вход №3
-    const turns = c.state.turns.boris
+    const turns = c.rows()
     expect(turns.length).toBe(1) // ×3 владельца = 3 объекта; теперь непредставимо
     expect(turns[0].steps.length).toBe(1) // и шаги не задваиваются внутри
     expect(turns[0].live).toBe(false)
@@ -146,7 +121,7 @@ describe('идентичность хода: реплей не плодит ко
     c.handleActivity(start(ID, T0))
     c.handleActivity(tool(ID, 'Edit', T0 + 1000))
     c.handleActivity(end(ID, T0 + 5000))
-    const turns = c.state.turns.boris
+    const turns = c.rows()
     expect(turns.length).toBe(1)
     expect(turns[0].steps.length).toBe(1)
     expect(turns[0].live).toBe(false) // конец дошёл со второй попытки
@@ -158,7 +133,7 @@ describe('идентичность хода: реплей не плодит ко
     c.handleActivity(tool(ID, 'Read', T0 + 500))
     c.handleActivity(start(ID, T0 + 2000)) // rebind: движок перепривязался к живому файлу
     c.handleActivity(tool(ID, 'Bash', T0 + 2500))
-    const turns = c.state.turns.boris
+    const turns = c.rows()
     expect(turns.length).toBe(1)
     expect(turns[0].steps.map((s: any) => s.tool)).toEqual(['Bash']) // пересборка с нуля
     expect(turns[0].startedAt).toBe(T0) // начало хода — истинное, прежнее
@@ -172,7 +147,7 @@ describe('идентичность хода: реплей не плодит ко
     // сервер рестартовал посреди хода → новый ход под новым id, конца ID не будет
     const ID2 = 'boris:' + (T0 + 60_000)
     c.handleActivity(start(ID2, T0 + 60_000))
-    const turns = c.state.turns.boris
+    const turns = c.rows()
     expect(turns.length).toBe(2)
     expect(turns[0].live).toBe(false) // запечатан, шаги целы — не потеряны
     expect(turns[0].steps.length).toBe(1)
@@ -184,12 +159,12 @@ describe('идентичность хода: реплей не плодит ко
     const c = freshClient()
     // подключились посреди хода, ринг усечён потолком — turn-start не дошёл
     c.handleActivity(tool(ID, 'Bash', T0 + 1000))
-    expect(c.state.turns.boris.length).toBe(1)
-    expect(c.state.turns.boris[0].key).toBe(ID)
+    expect(c.rows().length).toBe(1)
+    expect(c.rows()[0].key).toBe(ID)
     // реконнект: реплей с полным рингом сходится в тот же объект
     c.handleActivity(start(ID, T0))
     c.handleActivity(tool(ID, 'Bash', T0 + 1000))
-    expect(c.state.turns.boris.length).toBe(1)
+    expect(c.rows().length).toBe(1)
   })
 
   test('ЛОВИТ дубль: сцена различима — реплей БЕЗ id даёт копию, с id — нет', () => {
@@ -201,21 +176,24 @@ describe('идентичность хода: реплей не плодит ко
     const ring = [start(ID, T0), tool(ID, 'Edit', T0 + 1000), end(ID, T0 + 5000)]
     for (const e of ring) c.handleActivity(noId(e))
     for (const e of ring) c.handleActivity(noId(e))
-    expect(c.state.turns.boris.length).toBe(2) // легаси-путь: копия появилась
+    expect(c.rows().length).toBe(2) // легаси-путь: копия появилась
   })
 })
 
 test('a late same-time durable turn stays last without owning the live stream', () => {
   const c=freshClient()
   c.handleActivity(start(ID,T0))
-  const rows=c.state.turns.boris!
-  const sealed={key:'earlier',live:false,steps:[],startedAt:T0}
-  rows.push(sealed)
+  const before=c.rows()
+  c.mergeRestoredTurns('boris',[{id:'earlier',peer:'boris',steps:[],startedAt:T0}])
+  const sealed=c.rows()[1]
+  expect(Object.isFrozen(before)).toBe(true)
+  expect(before).toHaveLength(1)
   c.handleActivity({...tool(ID,'Read',T0),turnId:undefined})
-  expect(rows[0].steps[0].tool).toBe('Read')
+  expect(c.rows()[0].steps[0].tool).toBe('Read')
   c.handleActivity({...start(ID,T0),turnId:undefined})
   c.handleActivity(tool(ID,'Shell',T0+1))
   c.handleActivity(tool('earlier','Forbidden',T0+1))
+  const rows=c.rows()
   expect(rows.map(t=>t.key)).toEqual([ID,'earlier'])
   expect(rows[0].steps.map((s:any)=>s.tool)).toEqual(['Shell'])
   expect(sealed.steps).toEqual([])
@@ -227,10 +205,10 @@ test('same watcher replay preserves live card identity, including a replayed suf
   const c=freshClient()
   const ring=[start(ID,T0),tool(ID,'Read',T0+500)]
   for(const e of ring)c.handleActivity(e)
-  const current=c.state.turns.boris[0]
+  const current=c.rows()[0]
   const card=current.steps[0]
   for(const e of [...ring,ring[1]])c.handleActivity(e!)
-  expect(c.state.turns.boris[0]).toBe(current)
+  expect(c.rows()[0]).toBe(current)
   expect(current.steps).toHaveLength(1)
   expect(current.steps[0]).toBe(card)
   c.handleActivity(tool(ID,'Edit',T0+800))

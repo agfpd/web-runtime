@@ -51,7 +51,7 @@ async function pushedEdge(p,list,installed){
   const initial=await p.evaluate(()=>history.length)
   const stack=()=>p.evaluate(()=>[history.length,history.state.level,location.hash])
   const chat=async peer=>{
-    await p.waitForFunction(peer=>state.selected===peer&&!location.hash&&history.state?.level===1,peer)
+    await p.waitForFunction(peer=>selectedPeer===peer&&!location.hash&&history.state?.level===1,peer)
     assert.deepEqual(await stack(),[initial,1,''])
   }
   const gesture=async()=>{
@@ -135,7 +135,7 @@ async function gatedHistory(p,chat,list,draft){
   const lockedBack=async()=>{
     await lock()
     await p.goBack()
-    assert.deepEqual(await p.evaluate(()=>[history.state.level,state.selected,$('input').value,
+    assert.deepEqual(await p.evaluate(()=>[history.state.level,selectedPeer,$('input').value,
       document.body.inert,$('peers').clientHeight,$('chat').clientHeight]),[0,'agent2','unsent',true,0,0])
   }
   for(const mode of ['online','local']){
@@ -144,7 +144,7 @@ async function gatedHistory(p,chat,list,draft){
     const count=await p.evaluate(()=>pops.length)
     await lockedBack()
     await unlock(mode)
-    assert.deepEqual(await p.evaluate(()=>[history.state.level,state.selected]),[0,null],mode)
+    assert.deepEqual(await p.evaluate(()=>[history.state.level,selectedPeer]),[0,null],mode)
     await list()
     assert.equal(await p.evaluate(()=>pops.length),count+1)
     await chat()
@@ -167,16 +167,16 @@ async function gatedHistory(p,chat,list,draft){
   await lock()
   await p.goForward()
   await unlock('online')
-  assert.deepEqual(await p.evaluate(()=>[history.state.level,state.selected,!!document.querySelector('dialog[open]')]),
+  assert.deepEqual(await p.evaluate(()=>[history.state.level,selectedPeer,!!document.querySelector('dialog[open]')]),
     [2,'agent2',false])
   await p.goBack()
   await draft()
   await lockedBack()
   await unlock('other')
-  assert.equal(await p.evaluate(()=>state.selected),'agent2','ignore a stale restore across families')
+  assert.equal(await p.evaluate(()=>selectedPeer),'agent2','ignore a stale restore across families')
   await p.evaluate(()=>{window.gateVerifiedFamily=receiptScope})
   await resume()
-  assert.equal(await p.evaluate(()=>state.selected),'agent2','no late replay')
+  assert.equal(await p.evaluate(()=>selectedPeer),'agent2','no late replay')
 }
 
 const [pkg,pw,engine]=process.argv.slice(2)
@@ -204,7 +204,7 @@ try{
     const rootLength=await p.evaluate(()=>history.length)
     const chat=async()=>{
       await p.tap('.peer[data-peer="agent2"]')
-      await p.waitForFunction(()=>state.selected==='agent2'&&state.historyLoaded.agent2&&level===1)
+      await p.waitForFunction(()=>selectedPeer==='agent2'&&hasHistory('agent2')&&level===1)
     }
     const start=(target='#log')=>p.evaluate(target=>{
       touch('touchstart',6,330,target)
@@ -212,7 +212,7 @@ try{
     },target)
     const end=(x=218,target='#log')=>p.evaluate(([x,target])=>touch('touchend',x,330,target),[x,target])
     const list=async()=>{
-      await p.waitForFunction(()=>level===0&&state.selected===null)
+      await p.waitForFunction(()=>level===0&&selectedPeer===null)
       assert.equal(p.url(),url)
       assert(await p.isVisible('#peers'))
       assert(!await p.isVisible('#chat'))
@@ -248,7 +248,7 @@ try{
     const before=await p.evaluate(()=>{
       $('input').setSelectionRange(1,4)
       $('log').scrollTop=112
-      return [state.selected,history.state.level,history.length,$('log').scrollTop,document.activeElement.id]
+      return [selectedPeer,history.state.level,history.length,$('log').scrollTop,document.activeElement.id]
     })
     assert(before[3]>100&&before[4]==='input')
     const draft=async()=>{
@@ -259,7 +259,7 @@ try{
       await p.waitForFunction(()=>!$('chat').style.transform)
       assert(!await p.isVisible('#peers'))
       assert.equal(await p.inputValue('#input'),'unsent')
-      assert.deepEqual(await p.evaluate(()=>[state.selected,history.state.level,history.length,$('log').scrollTop,document.activeElement.id]),before)
+      assert.deepEqual(await p.evaluate(()=>[selectedPeer,history.state.level,history.length,$('log').scrollTop,document.activeElement.id]),before)
     }
     if(!fallback){
       // The OS may move the entire web view and still cancel after a long
@@ -271,7 +271,7 @@ try{
       })
       const up=await end(117)
       await p.waitForTimeout(300) // outlast the fallback's settling animation
-      const after=await p.evaluate(()=>({level,peer:state.selected,pops}))
+      const after=await p.evaluate(()=>({level,peer:selectedPeer,pops}))
       console.log(engine,mode,{drag,up,after})
       assert.deepEqual(drag,{down:false,move:false,x:0,list:false,preview:false,inert:false})
       assert.equal(up,false)
@@ -311,13 +311,13 @@ try{
       // Cold push and an already open chat both return to the directory.
       await p.goto(url+'outside')
       await p.goto(url+'#reply='+'b'.repeat(32))
-      await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
+      await p.waitForFunction(()=>selectedPeer==='agent2'&&history.state.level===1)
       await pushedEdge(p,list,mode!=='tab')
       await p.evaluate(()=>history.back())
       await list()
       await p.tap('.peer[data-peer="agent1"]')
       await p.evaluate(()=>acceptReply('c'.repeat(32)))
-      await p.waitForFunction(()=>state.selected==='agent2'&&history.state.level===1)
+      await p.waitForFunction(()=>selectedPeer==='agent2'&&history.state.level===1)
       assert.equal(await p.evaluate(()=>touch('touchstart',6)),false,'Push into a manual chat stays native')
       await p.goBack()
       await list()

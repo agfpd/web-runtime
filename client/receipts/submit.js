@@ -1,10 +1,31 @@
+import { hasStagedFile, pauseSubmittedFiles } from '../attachments/staging.js';
+import { recoverDraft, retrySendNotice } from '../composer/drafts.js';
+import { gateLocked, pausedTab } from '../connection/gate.js';
+import { healthLabel } from '../connection/health.js';
+import { allowed, feature, full } from '../connection/profile.js';
+import { fetchJson, transportFailure } from '../connection/transport.js';
+import { renderPeers } from '../fleet/directory.js';
+import { appendLive } from '../history/append.js';
+import { pendingRow, uploadControl } from './pending.js';
+import { receiptGuard, sendWithProbe, uncertain } from './probe.js';
+import { dropAttempt, hasAttempt } from './queue.js';
+import { matches, repaintAttempt, setVerdict } from './reconcile.js';
+import { paintPending } from './tail.js';
+import { discardAttempt, hasVault, receiptScope, savePending, sealAttempt } from './vault.js';
+import { $ } from '../ui/dom.js';
+export { cancelUpload, submitAttempt, uploadActive };
+
+// Only staged bytes can be retried. Entering commit is irreversible even on
+// connection loss. The same UUID and captured peer bind every part and receipt.
 const staged=new WeakMap();
+function uploadActive(p){return staged.has(p)}
+function cancelUpload(p){staged.get(p)?.abort()}
 async function stageUpload(p,opts,original,controller,valid){
   const family=receiptScope, signal=controller.signal, deadline=Date.now()+240000;
   const check=()=>{
     if(Date.now()>=deadline)controller.abort(new DOMException('Deadline','TimeoutError'));
     signal.throwIfAborted();
-    if(!document.getElementById('input')||!state.pending.includes(p)||receiptScope!==family||!allowed(p.peer))throw Error();
+    if(!document.getElementById('input')||!hasAttempt(p)||receiptScope!==family||!allowed(p.peer))throw Error();
   };
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   async function ready(){
@@ -70,7 +91,7 @@ async function stageUpload(p,opts,original,controller,valid){
 }
 async function submitAttempt(p,opts,originalFiles=false) {
   const scope=receiptScope,valid=receiptGuard(p,scope);
-  if(vault){
+  if(hasVault()){
     try{await sealAttempt(p)}
     catch{
       p.status='rejected';
@@ -78,7 +99,7 @@ async function submitAttempt(p,opts,originalFiles=false) {
       repaintAttempt(p);
       return;
     }
-    if(!$('input') || !state.pending.includes(p))return;
+    if(!$('input') || !hasAttempt(p))return;
     if(gateLocked()){p.status='rejected';repaintAttempt(p);return}
   }
   opts.headers['X-Chat-ID']=p.chatId;
@@ -104,16 +125,13 @@ async function submitAttempt(p,opts,originalFiles=false) {
     // A POST may finish after the gate stopped new work. Do not present
     // its response while suspended; the receipt path also reconciles SSE.
     if(gateLocked())await new Promise(resolve=>window.addEventListener('gate-resume',resolve,{once:true}));
-    if (!$('input')||gateLocked()||!state.pending.includes(p)) return;
-    if(status===410&&state.pending.includes(p)&&p.originalFiles?.some(f=>jobs.has(f))){
+    if (!$('input')||gateLocked()||!hasAttempt(p)) return;
+    if(status===410&&hasStagedFile(p.originalFiles)){
       // The stage has gone away. Both origins guarantee no send on 410.
       // Restore the draft; the next transmission always needs a new click.
       discardAttempt(p);
-      state.pending.splice(state.pending.indexOf(p),1);
-      for(const f of p.originalFiles){
-        const j=jobs.get(f);
-        if(j){j.submitted=false;j.status='paused'}
-      }
+      dropAttempt(p);
+      pauseSubmittedFiles(p.originalFiles);
       savePending();renderPeers();paintPending(false);
       recoverDraft(p.peer,p.text,p.originalFiles,retrySendNotice);
       return;
@@ -128,7 +146,7 @@ async function submitAttempt(p,opts,originalFiles=false) {
     uncertain(p,scope);
   } catch(e) {
     if(staged.delete(p)){
-      if($('input')&&state.pending.includes(p)){
+      if($('input')&&hasAttempt(p)){
         const error=controller.signal.aborted?(controller.signal.reason?.name==='TimeoutError'?'Upload timed out':'Upload canceled'):
           (p.reason?.startsWith('Upload ·')?p.reason:'Upload interrupted');
         setVerdict(p,{peer:p.peer,chatId:p.chatId,status:'rejected',error:error+' · not submitted'});
@@ -140,6 +158,3 @@ async function submitAttempt(p,opts,originalFiles=false) {
   }
   finally { clearTimeout(timer); }
 }
-// Dismiss affects only this local UUID. It cannot cancel a request. A real
-// history/SSE/HTTP row may still arrive after this card has disappeared.
-let pendingAction=null;

@@ -1,9 +1,9 @@
 import {expect, test} from 'bun:test'
-import {readFileSync} from 'node:fs'
+import {clientSource} from './client-source.ts'
 
-const html=readFileSync(new URL('../src/client.html',import.meta.url),'utf8')
+const html=clientSource('connection/gate.js','turns/details.js')
 const policy=html.slice(html.indexOf('function continuousTab()'),html.indexOf('function gateLocked()'))
-const code=policy+html.slice(html.indexOf('const retries=new Map();'),html.indexOf('async function loadSnapshot()'))
+const code=policy+clientSource('connection/retries.js')
 
 test('read retries coalesce, pause behind Gate, cap delays, forget recovered sources',()=>{
   const timers=new Map<number,()=>void>()
@@ -34,12 +34,12 @@ test('read retries coalesce, pause behind Gate, cap delays, forget recovered sou
 
 test('hidden reads require a live matching family and opt-in; local and legacy pause',()=>{
   const gate:any={gateReady:true,gateContinuity:true,gateVerifiedFamily:'a'}
-  const state={meta:{sessionFamily:'a'}}
+  const meta={sessionFamily:'a'}
   const browser={onLine:true}
   let locked=false
-  const paused=new Function('window','document','state','navigator','gateLocked','receiptScope','full',
+  const paused=new Function('window','document','meta','navigator','gateLocked','receiptScope','full',
     policy+';return pausedTab')(
-      gate,{hidden:true},state,browser,()=>locked,'a',false)
+      gate,{hidden:true},meta,browser,()=>locked,'a',false)
   expect(paused()).toBe(false)
   locked=true;expect(paused()).toBe(true);locked=false
   gate.gateVerifiedFamily='b';expect(paused()).toBe(true);gate.gateVerifiedFamily='a'
@@ -54,8 +54,8 @@ test('only fresh accepted pulses replace the short detail timer; mode changes st
   const source=html.slice(html.indexOf('const PULSE_LIMIT='),html.indexOf('async function detailRequest('))
   const mode=new Function('setTimeout','clearTimeout','clearDisclosure',`
     let detailMode=null, modeVersion=0, detailLease=0, leaseTimer, renewTimer;
-    const modeVisible=()=>true, clearLabels=()=>{}, currentLabel=()=>{}, reconcileIap=()=>{};
-    const state={activitySummary:{}}, $=()=>({close(){}}), document={body:{classList:{toggle(){}}}};
+    const modeVisible=()=>true, clearLabels=()=>{}, refreshActivityLabels=()=>{}, reconcileIap=()=>{};
+    const meta={}, $=()=>({close(){}}), document={body:{classList:{toggle(){}}}};
     ${source}
     return applyMode
   `)((_:unknown,ms:number)=>{timers.set(++seq,ms);return seq},(id:number)=>timers.delete(id),()=>cleared++)

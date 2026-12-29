@@ -1,3 +1,10 @@
+import { full, meta } from '../connection/profile.js';
+import { fetchJson } from '../connection/transport.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $ } from '../ui/dom.js';
+import { ICON_BELL, ICON_BELL_OFF } from '../ui/icons.js';
+export { localEndpoint, previewCapable, pushPost, pushStatus, pushSupported, subscriptionData, subscriptionPath };
+
 // ── push-уведомления (боль владельца: «ответил ты или нет — не знаю, пока не зайду») ──
 //
 // Потолок платформы, который важно знать читателю: на iOS пуши живут ТОЛЬКО у
@@ -6,12 +13,6 @@
 // title и body: кнопок «разрешить/отклонить» там не бывает, тап ведёт в консоль.
 const pushSupported = 'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window;
 
-// A registration belongs to this origin. Gate enrollment also belongs to the
-// authenticated family. Never turn a browser permission into server consent.
-let pushEpoch = 0, pushBusy = false, pushInfo = null;
-function installedApp(){
-  return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-}
 function pushStatus(message, enabled=false, enable=false, disable=enabled){
   const button=$('pushBtn');
   button.innerHTML=enabled ? ICON_BELL : ICON_BELL_OFF;
@@ -46,7 +47,7 @@ function subscriptionData(sub){
   return {endpoint,keys};
 }
 function previewCapable(){
-  return !full && state.meta?.gatePreview===1;
+  return !full && meta?.gatePreview===1;
 }
 async function localEndpoint(reg){
   const sub=await reg?.pushManager.getSubscription();

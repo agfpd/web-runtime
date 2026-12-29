@@ -1,3 +1,10 @@
+import { gateLocked, protectedView } from './gate.js';
+import { full } from './profile.js';
+import { waitingOn, waitingOnFleet } from './refresh.js';
+import { present } from '../navigation/screens.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $ } from '../ui/dom.js';
+export { healthLabel, trackRefresh };
 
 // OwnerGate only. Bounded aggregates for this page, never a request trace.
 // Accept only enumerated phases/outcomes. Do not retain an error, request,
@@ -10,7 +17,7 @@ function trackRefresh(){
   const visible=window.gateReady===true&&!document.hidden&&!protectedView()&&!$('refreshSpinner')?.hidden;
   if(visible){
     refreshRun??={start:performance.now(),labels:new Set()};
-    for(const key of waiting)if(Object.hasOwn(refreshLabels,key))refreshRun.labels.add(refreshLabels[key]);
+    for(const key of waitingOn())if(Object.hasOwn(refreshLabels,key))refreshRun.labels.add(refreshLabels[key]);
   }else if(refreshRun){
     lastRefresh={text:'Last indicator · '+[...refreshRun.labels].join(' + ')+' · '+Math.round(performance.now()-refreshRun.start)+' ms',until:Date.now()+180000};
     refreshRun=null;
@@ -47,9 +54,10 @@ function renderHealth(){
   if(!list)return;
   const lines=Array.from(healthRows.values(),row=>
     row.name+' × '+row.count+(row.max?' · max '+row.max+' ms':''));
-  if(fleetWaiting.size)lines.unshift('Waiting · '+[...fleetWaiting].map(key=>refreshLabels[key]).join(' + '));
+  const fleet=waitingOnFleet();
+  if(fleet.length)lines.unshift('Waiting · '+fleet.map(key=>refreshLabels[key]).join(' + '));
   if(lastRefresh)lines.unshift(lastRefresh.text);
-  if(refreshRun)lines.unshift('Indicator · '+[...waiting].map(key=>refreshLabels[key]).filter(Boolean).join(' + '));
+  if(refreshRun)lines.unshift('Indicator · '+waitingOn().map(key=>refreshLabels[key]).filter(Boolean).join(' + '));
   if(lastLock)lines.unshift(lastLock.text);
   list.textContent=lines.join('\n') || 'No recent checks';
 }

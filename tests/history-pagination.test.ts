@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { mkdtempSync, rmSync } from 'fs'
+import { clientSource } from './client-source.ts'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { HistoryStore, TurnStore, type StoredTurn } from '../src/history.ts'
@@ -87,14 +88,14 @@ describe('HTTP history pagination', () => {
         urls.push(path)
         return {status:200,body:await get(path)}
       })
-      c.state.meta={messagePage,turnPage,olderMessagePage,olderTurnPage}
+      c.meta={messagePage,turnPage,olderMessagePage,olderTurnPage}
       await c.loadPeerHistory('boris')
       for(let i=0;i<9&&c.hasOlderHistory('boris');i++)await c.loadOlder()
       expect(c.hasOlderHistory('boris')).toBe(false)
       expect(urls.filter(x=>x.includes('&limit=250&before='))).toHaveLength(4)
       expect(urls.filter(x=>x.includes('&limit=50&before=')&&x.includes('&beforeId='))).toHaveLength(8)
-      expect(c.state.messages.map((m:any)=>m.id)).toEqual(Array.from({length:1002},(_,i)=>i+1))
-      expect(c.state.turns.boris.map((t:any)=>t.startedAt)).toEqual(seen)
+      expect(c.journalMessages().map((m:any)=>m.id)).toEqual(Array.from({length:1002},(_,i)=>i+1))
+      expect(c.peerTurns('boris').map((t:any)=>t.startedAt)).toEqual(seen)
     } finally { srv.stop(true) }
   })
 
@@ -112,42 +113,26 @@ describe('HTTP history pagination', () => {
 
 // Execute the shipped client functions with controlled network/DOM seams. This
 // verifies state transitions, not a grep of implementation or a browser smoke.
-const html = readFileSync(join(import.meta.dir, '../src/client.html'), 'utf8')
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
-function extract(name: string): string {
-  const start = script.search(new RegExp(`(?:async )?function ${name}\\(`))
-  if (start < 0) throw new Error(`missing ${name}`)
-  let depth = 0
-  for (let i = script.indexOf('{', start); i < script.length; i++) {
-    if (script[i] === '{') depth++
-    else if (script[i] === '}') {
-      depth--
-      if (depth === 0) return script.slice(start, i + 1)
-    }
-  }
-  throw new Error(`unbalanced ${name}`)
-}
-
-const turnReader=extract('compactHistory')+extract('restoreTurn')+extract('loadPeerTurns')
+// Exercise whole units in a fresh realm, with controllable reads, no DOM
+// writes and no network. Cursor fixtures are private to this test harness.
+const instantiateHistory = new Function('fetchJson', `
+  const window={addEventListener(){}},renderPeers=[];
+  const receiptScope='test-family',readGeneration=0,streamEpoch=0;
+  const snapshotAllowed=()=>true,allowed=()=>true,gateLocked=()=>false,hasPending=()=>false;
+  const refreshing=()=>{},recovered=()=>{},renderLog=()=>renderPeers.push(selectedPeer);
+  let selectedPeer='boris',meta={};
+  ${clientSource('history/journal.js','history/pages.js','turns/state.js','turns/disclosure.js','turns/stream.js')}
+  return {
+    renderPeers,loadRecent,loadPeerHistory,loadPeerTurns,loadOlder,hasOlderHistory,
+    set selected(name){selectedPeer=name},set meta(value){meta=value},
+    mergeMessages,journalMessages,localScopes,historyLoaded,historyLoading,historyLoadError,
+    noOlder,noOlderTurns,olderBefore,olderTurnsBefore,olderTurnsBeforeId,loadingOlder,historyError,
+    showAll,cutoff,adoptTurns,peerTurns,disclosures,
+    recover(source){act.es=source;return recoverTurns(selectedPeer,source,source.recoveryRun)}
+  };
+`)
 function client(fetchJson: (url: string) => Promise<any>) {
-  const state = {
-    selected: 'boris', messages: [], msgIds: new Set(), lastMsgId: 0, turns: {},
-    noOlder: {}, noOlderTurns: {}, olderBefore: {}, olderTurnsBefore: {},
-    olderTurnsBeforeId: {}, loadingOlder: {}, historyError: {}, showAll: {},
-    localScopes: new Map(), historyLoaded: {}, historyLoading: {}, historyLoadError: {}, sessionStarts: {}, cutoff: {},
-  } as any
-  const log = { scrollHeight: 100, scrollTop: 20 }
-  const renderPeers: string[] = []
-  const functions = `
-    let historyFlight=null;
-    const receiptScope='test-family',readGeneration=0,snapshotAllowed=()=>true,allowed=()=>true;
-    const refreshing=()=>{},recovered=()=>{};
-  `+turnReader+['mergeMessages','loadRecent','scopedMessages','scopedTurns','beginHistory',
-    'loadPeerHistory','hasOlderHistory','loadOlder'].map(extract).join('\n')
-  const api = new Function('state', 'fetchJson', '$', 'renderLog', 'liveTurn', functions + '\nreturn { loadRecent, loadPeerHistory, loadOlder, hasOlderHistory };')(
-    state, fetchJson, () => log, () => renderPeers.push(state.selected), () => null,
-  )
-  return { ...api, state, log, renderPeers }
+  return instantiateHistory(fetchJson)
 }
 
 describe('client history pagination', () => {
@@ -155,26 +140,26 @@ describe('client history pagination', () => {
     for(const messages of [true,false]){
       const urls:string[]=[]
       const c=client(async url=>{urls.push(url);return {status:403}})
-      c.state.meta={olderMessagePage:250,olderTurnPage:50}
-      c.state.noOlder.boris=!messages
-      c.state.olderBefore.boris=111
-      c.state.olderTurnsBefore.boris=5
-      c.state.olderTurnsBeforeId.boris='boris:5'
+      c.meta={olderMessagePage:250,olderTurnPage:50}
+      c.noOlder.boris=!messages
+      c.olderBefore.boris=111
+      c.olderTurnsBefore.boris=5
+      c.olderTurnsBeforeId.boris='boris:5'
       await c.loadOlder()
       await c.loadOlder()
       expect(urls).toEqual([messages?'/api/messages?peer=boris&limit=250&before=111':
         '/api/turns?peer=boris&limit=50&before=5&beforeId=boris%3A5'])
-      expect(c.state.historyError.boris).toBe('denied')
-      expect(c.state.showAll.boris).toBeFalsy()
-      expect(c.state.olderBefore.boris).toBe(111)
-      expect(c.state.olderTurnsBefore.boris).toBe(5)
+      expect(c.historyError.boris).toBe('denied')
+      expect(c.showAll.boris).toBeFalsy()
+      expect(c.olderBefore.boris).toBe(111)
+      expect(c.olderTurnsBefore.boris).toBe(5)
     }
   })
   test('an absent or partial opt-in keeps both legacy sizes, also without cursors',async()=>{
     for(const meta of [{},{olderMessagePage:250},{olderTurnPage:50},{olderTurnPage:50,olderMessagePage:249}]){
       const urls:string[]=[]
       const c=client(async url=>{urls.push(url);return {status:200,body:{messages:[],turns:[]}}})
-      c.state.meta=meta
+      c.meta=meta
       await c.loadOlder()
       expect(urls).toEqual(['/api/messages?peer=boris&limit=1000','/api/turns?peer=boris&limit=200'])
     }
@@ -182,10 +167,10 @@ describe('client history pagination', () => {
   test('late prefetch invalidates a visible ledger before the same SSE id is skipped', async () => {
     const rows=[{peer:'boris',id:52,dir:'in',text:'Ок.'}]
     const c=client(async()=>({status:200,body:{messages:rows}}))
-    c.state.historyLoaded.boris=true
+    c.historyLoaded.boris=true
     await c.loadRecent()
     await c.loadRecent()
-    expect(c.state.messages).toEqual(rows)
+    expect(c.journalMessages()).toEqual(rows)
     expect(c.renderPeers).toEqual(['boris'])
   })
 
@@ -196,17 +181,21 @@ describe('client history pagination', () => {
     const t={key:'alpha:4000',afterId:40,startedAt:4000,runtime:'codex',steps:[step,receipt]}
     const next={key:'alpha:8000',afterId:42,startedAt:8000,runtime:'codex',steps:[]}
     const m={peer:'alpha',runtime:'codex',dir:'in',text,id:41,ts:new Date(at+1500).toISOString()}
-    const state={meta:{owner:'demo'},messages:[m],turns:{alpha:[t,next]},showAll:{},cutoff:{}}
-    const fns=['ledgerMessages','replyText','deliveredCopy','replacesReply','hasDeliveredReply'].map(extract).join('\n')
-    const api=new Function('state',fns+'\nreturn {replacesReply,hasDeliveredReply}')(state)
+    const data={messages:[m],turns:[t,next]}
+    const api=new Function('data',`
+      const meta={owner:'demo'},showingOlder=()=>false,historyCutoff=()=>null;
+      const peerTurns=peer=>peer==='alpha'?data.turns:[],messagesFor=peer=>data.messages.filter(m=>m.peer===peer);
+      ${clientSource('history/projection.js','turns/replies.js')}
+      return {replacesReply,hasDeliveredReply};
+    `)(data)
     for(const patch of [{peer:'beta'},{runtime:'claude'},{dir:'out'},{kind:'system'},{text:'ок'},
         {id:t.afterId},{ts:new Date(next.startedAt).toISOString()},{ts:'n/a'}]){
       const other={...m,...patch}
-      state.messages=[other]
+      data.messages=[other]
       expect(api.hasDeliveredReply(step,t.key)).toBe(false)
       expect(api.replacesReply(other)).toBeFalsy()
     }
-    state.messages=[m]
+    data.messages=[m]
     expect(api.replacesReply(m)).toBe(true)
     expect(api.hasDeliveredReply(step,t.key)).toBe(true)
     expect(api.hasDeliveredReply(receipt,t.key)).toBe(true)
@@ -214,21 +203,21 @@ describe('client history pagination', () => {
         {...receipt,label:'reviewer · web'},{...receipt,outcome:'pending'},{...receipt,inputTruncated:true}])
       expect(api.hasDeliveredReply(other,t.key)).toBe(false)
     for(const value of ['[Restricted]','[restricted]']){
-      state.messages=[{...m,text:value}]
+      data.messages=[{...m,text:value}]
       expect(api.hasDeliveredReply({...step,text:value},t.key)).toBe(false)
     }
 
     // A mid-turn owner follow-up moves the stored anchor beyond an
     // already-delivered response (also exercised with a real album in history-lab).
     const followup={...m,id:42,dir:'out',text:'И ещё…',ts:new Date(7000).toISOString()}
-    state.turns.alpha=[{...t,afterId:followup.id,steps:[receipt]},next]
-    state.messages=[m,followup]
+    data.turns=[{...t,afterId:followup.id,steps:[receipt]},next]
+    data.messages=[m,followup]
     expect(api.hasDeliveredReply(receipt,t.key)).toBe(true)
     expect(api.replacesReply(m)).toBe(true)
     expect(api.hasDeliveredReply(step,t.key)).toBe(false)
     for(const rows of [[m],[m,{...followup,dir:'in'}],[m,{...followup,ts:new Date(next.startedAt).toISOString()}],
       [{...m,ts:new Date(t.startedAt-1).toISOString()},followup],[m,{...followup,ts:new Date(at).toISOString()}]]){
-      state.messages=rows
+      data.messages=rows
       expect(api.hasDeliveredReply(receipt,t.key)).toBe(false)
     }
   })
@@ -237,10 +226,10 @@ describe('client history pagination', () => {
     const messages = [{ id: 7, peer: 'boris' }]
     let page: object = { messages }
     const c = client(async url => ({ status: 200, body: url.startsWith('/api/turns') ? { turns: [] } : page }))
-    c.state.meta = { sessionFamily: 'test-family' }
+    c.meta = { sessionFamily: 'test-family' }
     await c.loadRecent()
-    expect(c.state.messages).toHaveLength(1)
-    expect(c.state.localScopes.size).toBe(0)
+    expect(c.journalMessages()).toHaveLength(1)
+    expect(c.localScopes.size).toBe(0)
     for (const invalid of [
       { messages },
       { messages, sessionStarts: [3, 2] },
@@ -249,19 +238,19 @@ describe('client history pagination', () => {
     ]) {
       page = invalid
       await c.loadPeerHistory('boris')
-      expect(c.state.historyLoadError.boris).toBe(true)
-      expect(c.state.localScopes.size).toBe(0)
-      expect(c.state.messages).toHaveLength(1)
+      expect(c.historyLoadError.boris).toBe(true)
+      expect(c.localScopes.size).toBe(0)
+      expect(c.journalMessages()).toHaveLength(1)
     }
     page = { messages, sessionStarts: [3, 2], cutoff: 2 }
     await c.loadPeerHistory('boris')
-    expect(c.state.localScopes.get('boris')).toBe('test-family')
-    expect(c.state.historyLoaded.boris).toBe(true)
-    expect(c.state.cutoff.boris).toBe(2)
+    expect(c.localScopes.get('boris')).toBe('test-family')
+    expect(c.historyLoaded.boris).toBe(true)
+    expect(c.cutoff.boris).toBe(2)
     page = { messages: [], sessionStarts: [] }
-    c.state.selected='other'
+    c.selected='other'
     await c.loadPeerHistory('other')
-    expect(c.state.localScopes.get('other')).toBe('test-family')
+    expect(c.localScopes.get('other')).toBe('test-family')
   })
   test('turn requests carry the timestamp tie-breaker from the previous page', async () => {
     const urls: string[] = []
@@ -269,7 +258,7 @@ describe('client history pagination', () => {
       urls.push(url)
       return { status: 200, body: { turns: [turn(100)], hasOlder: true } }
     })
-    c.state.noOlder.boris = true
+    c.noOlder.boris = true
     await c.loadOlder()
     await c.loadOlder()
     expect(urls[1]).toContain('&before=100&beforeId=boris%3A100')
@@ -287,13 +276,13 @@ describe('client history pagination', () => {
       return { status: 200, body: { messages: [], turns: [], hasOlder: false } }
     })
     await c.loadPeerHistory('boris')
-    expect(c.state.historyLoadError.boris).toBe(true)
-    expect(c.state.historyLoading.boris).toBe(false)
-    expect(c.state.historyLoaded.boris).toBeUndefined()
+    expect(c.historyLoadError.boris).toBe(true)
+    expect(c.historyLoading.boris).toBe(false)
+    expect(c.historyLoaded.boris).toBeUndefined()
     fail = false
     await c.loadPeerHistory('boris')
-    expect(c.state.historyLoadError.boris).toBe(false)
-    expect(c.state.historyLoaded.boris).toBe(true)
+    expect(c.historyLoadError.boris).toBe(false)
+    expect(c.historyLoaded.boris).toBe(true)
   })
   test('scoped messages can be read before actions, including a failed action request', async () => {
     let finish!: () => void
@@ -306,16 +295,16 @@ describe('client history pagination', () => {
       if (!url.endsWith('&scope=sessions&limit=40')) throw new Error('unexpected request')
       return { status: 200, body: { messages: [{ id: 7, peer: 'boris' }], cutoff: 123 } }
     })
-    c.state.meta = { messagePage: 40, turnPage: 12 }
+    c.meta = { messagePage: 40, turnPage: 12 }
     const pending = c.loadPeerHistory('boris')
     await Bun.sleep(0)
-    expect(c.state.cutoff.boris).toBe(123)
-    expect(c.state.historyLoaded.boris).toBe(true)
+    expect(c.cutoff.boris).toBe(123)
+    expect(c.historyLoaded.boris).toBe(true)
     expect(c.renderPeers).toEqual(['boris'])
     finish()
     await pending
-    expect(c.state.historyLoadError.boris).toBe(true)
-    expect(c.state.messages.length).toBe(1)
+    expect(c.historyLoadError.boris).toBe(true)
+    expect(c.journalMessages().length).toBe(1)
   })
   test('agent-only history with no console messages: older turns and incoming IAP are restored', async () => {
     const urls: string[] = []
@@ -323,12 +312,12 @@ describe('client history pagination', () => {
       urls.push(url)
       return { status: 200, body: { turns: [turn(100)], hasOlder: false } }
     })
-    c.state.noOlder.boris = true
+    c.noOlder.boris = true
     await c.loadOlder()
     expect(urls).toEqual(['/api/turns?peer=boris&limit=200'])
-    expect(c.state.turns.boris[0].steps[0].body).toBe('reply 100')
+    expect(c.peerTurns('boris')[0].steps[0].body).toBe('reply 100')
     expect(c.hasOlderHistory('boris')).toBe(false)
-    expect(c.state.showAll.boris).toBe(true)
+    expect(c.showAll.boris).toBe(true)
   })
 
   test('prefetch duplicates do not stop pagination; cursors are independent of SSE rows', async () => {
@@ -337,14 +326,13 @@ describe('client history pagination', () => {
       urls.push(url)
       return { status: 200, body: { messages: [{ id: 20, peer: 'boris' }], hasOlder: true } }
     })
-    c.state.messages = [{ id: 1, peer: 'boris' }, { id: 20, peer: 'boris' }]
-    c.state.msgIds = new Set([1, 20])
-    c.state.olderBefore.boris = 30
-    c.state.noOlderTurns.boris = true
+    c.mergeMessages([{ id: 1, peer: 'boris' }, { id: 20, peer: 'boris' }])
+    c.olderBefore.boris = 30
+    c.noOlderTurns.boris = true
     await c.loadOlder()
     expect(urls[0]).toContain('before=30')
-    expect(c.state.olderBefore.boris).toBe(20)
-    expect(c.state.noOlder.boris).toBe(false)
+    expect(c.olderBefore.boris).toBe(20)
+    expect(c.noOlder.boris).toBe(false)
     await c.loadOlder()
     expect(urls[1]).toContain('before=20')
   })
@@ -353,28 +341,26 @@ describe('client history pagination', () => {
     let fail = true
     const c = client(async () => {
       if (fail) throw new Error('offline')
-      c.state.selected = 'linus'
+      c.selected = 'linus'
       return { status: 200, body: { messages: [], hasOlder: false } }
     })
-    c.state.noOlderTurns.boris = true
+    c.noOlderTurns.boris = true
     await c.loadOlder()
-    expect(c.state.historyError.boris).toBe(true)
-    expect(c.state.loadingOlder.boris).toBe(false)
-    expect(c.state.noOlder.boris).toBeUndefined()
+    expect(c.historyError.boris).toBe(true)
+    expect(c.loadingOlder.boris).toBe(false)
+    expect(c.noOlder.boris).toBeUndefined()
     fail = false
     c.renderPeers.length = 0
     await c.loadOlder()
     expect(c.renderPeers).toEqual([])
-    expect(c.state.noOlder.boris).toBe(true)
+    expect(c.noOlder.boris).toBe(true)
   })
 })
 
 test('gap repair covers 2000 retained turns or stops at denial without committing a prefix',async()=>{
-  const source={recoveryRun:1},act={es:source}
+  const source={recoveryRun:1}
   for(const deny of [true,false]){
-    const state:any={selected:'boris',turns:{boris:[]},cutoff:{},heads:new Map(),
-      meta:{turnPage:12,olderTurnPage:50,olderMessagePage:250}}
-    let calls=0,paint=0
+    let calls=0
     const fetchJson=async(path:string)=>{
       calls++
       const q=new URL(path,'http://localhost').searchParams
@@ -383,12 +369,11 @@ test('gap repair covers 2000 retained turns or stops at denial without committin
       if(deny&&calls===3)return {status:403}
       return {status:200,body:{turns:Array.from({length:count},(_,i)=>turn(end-count+i)),hasOlder:end-count>1}}
     }
-    const read=new Function('state','fetchJson','act','renderLog',
-      'const receiptScope="family",allowed=()=>true,gateLocked=()=>false,liveTurn=()=>null,recovered=()=>{};'+
-      turnReader+extract('recoverTurns')+';return recoverTurns')(state,fetchJson,act,()=>paint++)
-    await read('boris',source,1)
-    expect([calls,paint]).toEqual(deny?[3,0]:[41,1])
-    expect(state.turns.boris.map((t:any)=>t.startedAt)).toEqual(deny?[]:Array.from({length:2000},(_,i)=>i+1))
+    const c=client(fetchJson)
+    c.meta={turnPage:12,olderTurnPage:50,olderMessagePage:250}
+    await c.recover(source)
+    expect([calls,c.renderPeers.length]).toEqual(deny?[3,0]:[41,1])
+    expect(c.peerTurns('boris').map((t:any)=>t.startedAt)).toEqual(deny?[]:Array.from({length:2000},(_,i)=>i+1))
   }
 })
 
@@ -396,38 +381,41 @@ test('turn catch-up commits all pages or none, retaining disclosures and older c
   const prior={key:'boris:1',startedAt:1,collapsed:false}
   const open={detailId:'same',tool:'Read'}
   const pending={key:'boris:3',live:true,startedAt:3,steps:[open]}
-  const disclosures=new Map([[open,{s:open,t:pending}]])
-  const state:any={turns:{boris:[prior,pending]},meta:{turnPage:12},olderTurnsBefore:{boris:1},olderTurnsBeforeId:{boris:'boris:1'}}
   const steps=[{tool:'Read',detailId:'same'}]
   const fetchJson=async(url:string)=>url.includes('&before=3&beforeId=boris%3A3')?
     {status:200,body:{turns:[turn(1),turn(2)],hasOlder:false}}:
     {status:200,body:{turns:[{...turn(3),steps}],hasOlder:true}}
-  const read=new Function('state','fetchJson','disclosures','liveTurn',turnReader+';return loadPeerTurns')(state,fetchJson,disclosures,()=>pending)
+  const c=client(fetchJson)
+  c.adoptTurns('boris',[prior,pending])
+  c.meta={turnPage:12}
+  c.disclosures.set(open,{s:open,t:pending})
+  c.olderTurnsBefore.boris=1
+  c.olderTurnsBeforeId.boris='boris:1'
   const gap={valid:()=>true,floor:1,stop:'boris:1',pages:[]}
-  expect(await read('boris',false,gap)).toBe(true)
-  expect(state.turns.boris).toEqual([prior,pending])
-  expect(await read('boris',true,gap)).toBe(true)
-  expect(state.turns.boris.map((t:any)=>t.key)).toEqual(['boris:1','boris:2','boris:3'])
-  expect(state.turns.boris[0]).toBe(prior)
-  expect(state.turns.boris[2].live).toBe(false)
-  expect(disclosures.get(state.turns.boris[2].steps[0])?.t).toBe(state.turns.boris[2])
-  expect(state.olderTurnsBefore.boris).toBe(1)
+  expect(await c.loadPeerTurns('boris',false,gap)).toBe(true)
+  expect(c.peerTurns('boris')).toEqual([prior,pending])
+  expect(await c.loadPeerTurns('boris',true,gap)).toBe(true)
+  const rows=c.peerTurns('boris')
+  expect(rows.map((t:any)=>t.key)).toEqual(['boris:1','boris:2','boris:3'])
+  expect(rows[0]).toBe(prior)
+  expect(rows[2].live).toBe(false)
+  expect(c.disclosures.get(rows[2].steps[0])?.t).toBe(rows[2])
+  expect(c.olderTurnsBefore.boris).toBe(1)
 })
 
 test('overlap: only an exact tool and handle can keep an open body',async()=>{
   const open={tool:'Shell',detailId:'same'}
   const prior={key:'boris:3',startedAt:3,collapsed:false,steps:[open]}
-  const pinned={s:open,t:prior}
-  const disclosures=new Map([[open,pinned]])
-  const state:any={turns:{boris:[prior]},noOlderTurns:{},olderTurnsBefore:{},olderTurnsBeforeId:{},meta:{}}
+  const card={querySelector:()=>({replaceChildren(){},setAttribute(){}}),classList:{remove(){}}}
+  const pinned={s:open,t:prior,controller:new AbortController(),card}
   const steps=[{tool:'Read',detailId:'same'},{tool:'Shell',detailId:'other'}]
   const fetchJson=async()=>({status:200,body:{turns:[{...turn(3),steps}],hasOlder:false}})
-  const dropped:any[]=[]
-  const read=new Function('state','fetchJson','disclosures','liveTurn','dropDetail',
-    turnReader+';return loadPeerTurns')(
-      state,fetchJson,disclosures,()=>null,(d:any)=>dropped.push(d))
-  expect(await read('boris',true)).toBe(true)
-  expect(dropped).toEqual([pinned])
+  const c=client(fetchJson)
+  c.adoptTurns('boris',[prior])
+  c.disclosures.set(open,pinned)
+  expect(await c.loadPeerTurns('boris',true)).toBe(true)
+  expect(c.disclosures.size).toBe(0)
+  expect(pinned.controller.signal.aborted).toBe(true)
   expect(pinned.t).toBe(prior)
 })
 
@@ -460,27 +448,24 @@ test('turn head matches subscription and changes with sessions or a late complet
   }finally{srv.stop(true)}
 })
 
-test('client script compiles as one realm; speculation is isolated and revocable',async()=>{
-  expect(()=>new Function(script)).not.toThrow()
+test('speculative pages are isolated and revocable',async()=>{
   const now=Date.now(),peers=['current','cold','hot','one','two','three','four','five']
-  const state:any={selected:'current',historyLoading:{},historyLoaded:{},historyLoadError:{},
-    peers:peers.map((personality,i)=>({personality,last_active_ms:i===1?1:now-i*1000})),
-    streamEpoch:1,unread:{five:3},previews:new Map(),meta:{turnPage:12,messagePage:40}}
+    .map((personality,i)=>({personality,last_active_ms:i===1?1:now-i*1000}))
   const paths:string[]=[]
   const fetchJson=async(path:string)=>{
     paths.push(path)
     return {status:200,body:path.includes('messages')?{messages:[],sessionStarts:[]}:{turns:[]}}
   }
-  const api=new Function('state','fetchJson',`
+  const api=new Function('peers','fetchJson',`
     const window={addEventListener(){}},document={hidden:false,addEventListener(){},createElement(){return {}}};
     const navigator={},receiptScope='family',allowed=()=>true,continuousTab=()=>true,$=()=>window,
-      isHumanPeer=()=>false,isSystemPeer=()=>false,peerActivityKey=p=>p.last_active_ms,
+      isHumanPeer=()=>false,isSystemPeer=()=>false,peerActivityKey=p=>p.last_active_ms,peerActivity=()=>null,
       ledgerOrder=()=>[],setTimeout=()=>0;
-    ${extract('restoreTurn')}
-    ${extract('workBlocks')}
-    ${script.slice(script.indexOf('const warmPages='),script.indexOf('const paintedRows ='))}
-    return {pumpWarm,forgetWarm,warmPages,rankWarm,hover:()=>{hoverPeer='cold'}};
-  `)(state,fetchJson)
+    const selectedPeer='current',meta={turnPage:12,messagePage:40},streamEpoch=1,unread={five:3};
+    const fleetPeers=()=>peers,unreadCount=peer=>unread[peer],peerPreview=()=>undefined;
+    ${clientSource('history/pages.js','history/warm.js','turns/state.js','turns/work-blocks.js')}
+    return {pumpWarm,forgetWarm,warmPages,rankWarm,unread,historyLoaded,hover:()=>{hoverPeer='cold'}};
+  `)(peers,fetchJson)
   expect(api.rankWarm()[0].peer).toBe('five')
   for(let i=0;i<5;i++)await api.pumpWarm()
   expect(paths.length).toBe(8)
@@ -490,8 +475,8 @@ test('client script compiles as one realm; speculation is isolated and revocable
   api.hover();await api.pumpWarm()
   expect(api.warmPages.has('cold')).toBe(true)
   expect(api.warmPages.size).toBe(4)
-  expect(state.unread.five).toBe(3)
-  expect(state.historyLoaded).toEqual({})
+  expect(api.unread.five).toBe(3)
+  expect(api.historyLoaded).toEqual({})
   api.forgetWarm()
   const pending=api.pumpWarm()
   const count=paths.length

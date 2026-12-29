@@ -116,9 +116,9 @@ async function trial(mode){
       await release('M') // ignore the old, cancelled response
       assert.deepEqual(await rows(),[])
       await release('T');await release('M')
-      await page.waitForFunction(()=>!state.historyLoading.echo)
+      await page.waitForFunction(()=>!isHistoryLoading('echo'))
       assert.deepEqual(await rows(),['echo 77'])
-      assert(!await page.evaluate(()=>state.messages.some(m=>m.id<=40)))
+      assert(!await page.evaluate(()=>journalMessages().some(m=>m.id<=40)))
     }else if(interrupted){
       if(!other)await page.evaluate(()=>{document.body.inert=true;dispatchEvent(new Event('gate-suspend'))})
       assert((await trace()).find(r=>r.peer==='echo'&&r.kind==='M').aborted)
@@ -129,10 +129,10 @@ async function trial(mode){
         await page.locator('#log .msg').waitFor()
       }
       assert.deepEqual(await rows(),other?['other 101']:[])
-      assert(!await page.evaluate(()=>state.messages.some(m=>m.peer==='echo')||state.historyLoaded.echo))
+      assert(!await page.evaluate(()=>journalMessages().some(m=>m.peer==='echo')||hasHistory('echo')))
     }else if(denied){
       await release('T');await release('M',Number(mode))
-      await page.waitForFunction(()=>!state.historyLoading.echo)
+      await page.waitForFunction(()=>!isHistoryLoading('echo'))
       await page.clock.fastForward(4000)
       assert.deepEqual(await rows(),[])
     }else{
@@ -155,7 +155,7 @@ async function trial(mode){
         await page.locator('#log .msg[data-row="41"]').waitFor()
       }
       if(mode==='missing')await release('T')
-      await page.waitForFunction(n=>state.turns.echo?.length===n&&!state.historyLoading.echo,gap?2:1)
+      await page.waitForFunction(n=>peerTurns('echo')?.length===n&&!isHistoryLoading('echo'),gap?2:1)
       assert.deepEqual(await rows(),Array.from({length:gap?41:40},(_,i)=>'echo '+(i+1)))
     }
     assert.equal(await page.locator('#input').inputValue(),draft)

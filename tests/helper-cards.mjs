@@ -85,7 +85,7 @@ try{
     }
     await p.goto(site)
     await act(p.locator('#peers .peer[data-peer=boris]'))
-    await p.waitForFunction(()=>state.historyLoaded.boris&&!state.historyLoading.boris&&state.previews.size===9)
+    await p.waitForFunction(()=>hasHistory('boris')&&!isHistoryLoading('boris')&&previews.size===9)
     const work=p.locator('.turn > .thead').first()
     await act(work)
     const grouped=p.locator('.action-group.helper-group')

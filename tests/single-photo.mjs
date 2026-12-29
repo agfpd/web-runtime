@@ -133,7 +133,7 @@ try{
     }
     await ready(3)
     assert.equal(await row(3).locator('.mtext').textContent(),caption)
-    await p.waitForFunction(()=>state.previews.size===8&&!dirtyTurn)
+    await p.waitForFunction(()=>previews.size===8&&!dirtyTurn)
     if(out)await p.screenshot({path:resolve(out,'single-'+(baseline?'before':'after')+'-'+engine+'-'+width+'.png')})
     const heights=[await single(3,true)]
     for(const [i,indices] of [[0],[1],[2],[3],[0,1]].entries()){

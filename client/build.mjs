@@ -5,51 +5,89 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Script } from 'node:vm'
 
+import { parse } from 'acorn'
+import { analyze } from 'eslint-scope'
+
 const here = dirname(fileURLToPath(import.meta.url))
 
-// Pure units have a deliberately small, testable interface. Only remove
-// explicit named declarations from their prologue. The deployed script
-// binds those same names in one scope, without imports, wrappers or eval.
-function inline(file, source, providers) {
-  const lines = source.split('\n')
-  const names = list => list.split(', ')
-  for (;;) {
-    const dep = /^import \{ (\w+(?:, \w+)*) \} from '([^']+\.mjs)';$/.exec(lines[0])
-    if (!dep) break
-    const provider = join(dirname(file), dep[2])
-    for (const name of names(dep[1])) {
-      if (!providers.get(provider)?.has(name)) throw Error(file + ': missing earlier export ' + name + ' from ' + provider)
-    }
-    lines.shift()
+// Scope-hoist local ES modules into the existing synchronous script. There
+// is no runtime loader. The include order controls effects (e.g. listener
+// priority), NOT visibility: only a named import can see another unit.
+const ambient = new Set(`
+  AbortController Array Audio AudioContext Blob Boolean BroadcastChannel CSS DOMException DataView
+  Date Error EventSource File Float64Array FormData Image Infinity Int32Array IntersectionObserver
+  Intl JSON Map Math MediaRecorder MessageChannel MutationObserver Notification Number Object Promise
+  Request ResizeObserver Set String TextDecoder TextEncoder URL Uint8Array Uint8ClampedArray WeakMap
+  WeakSet Worker atob btoa cancelAnimationFrame clearInterval clearTimeout console crypto
+  devicePixelRatio document encodeURIComponent fetch getComputedStyle getSelection history innerHeight
+  innerWidth isSecureContext localStorage location matchMedia navigator parseFloat parseInt performance
+  queueMicrotask requestAnimationFrame sessionStorage setInterval setTimeout top undefined
+  visualViewport window
+`.trim().split(/\s+/))
+
+function inline(file, source, providers, imports) {
+  const ast = parse(source, {ecmaVersion: 'latest', sourceType:'module', ranges:true, locations:true})
+  const scope = analyze(ast, {ecmaVersion:2024, sourceType:'module'}).scopes[1]
+  const fail = (id, reason) => { throw Error(file + ':' + id.loc.start.line + ': ' + reason + ' ' + id.name) }
+  for (const ref of scope.through) {
+    if (ref.isWrite() || !ambient.has(ref.identifier.name)) fail(ref.identifier, 'undeclared')
   }
-  const decl = /^export \{ (\w+(?:, \w+)*) \};$/.exec(lines.shift())
-  if (!decl) throw Error(file + ': expected named export prologue')
-  const api = new Set(names(decl[1]))
-  const body = lines.join('\n')
-  for (const name of api) {
-    if (!new RegExp('^(?:const |function )' + name + '\\b', 'm').test(body)) throw Error(file + ': no definition for ' + name)
+  for (const variable of scope.variables) {
+    const id = variable.identifiers[0]
+    if (ambient.has(variable.name)) fail(id, 'shadows browser global')
+    if (variable.defs[0].type !== 'ImportBinding') continue
+    for (const ref of variable.references) if (ref.isWrite()) fail(ref.identifier, 'cannot assign import')
   }
+
+  const api = new Set()
+  let offset = 0
+  for (const node of ast.body) {
+    if (node.type === 'ImportDeclaration') {
+      const from = join(dirname(file), node.source.value)
+      if (!node.specifiers.length) throw Error(file + ': expected named import')
+      for (const spec of node.specifiers) {
+        if (spec.local.name !== spec.imported?.name) fail(spec.local, 'expected named import')
+        const refs = scope.set.get(spec.local.name).references
+        if (!providers.has(from) && refs.some(r => r.from.variableScope === scope)) fail(spec.local, 'eager import')
+        imports.push({file, from, name:spec.local.name})
+      }
+    } else if (node.type === 'ExportNamedDeclaration' && !node.declaration && !node.source) {
+      for (const spec of node.specifiers) {
+        if (spec.local.name !== spec.exported.name || scope.set.get(spec.local.name).defs[0].type === 'ImportBinding')
+          fail(spec.local, 'expected local export')
+        api.add(spec.local.name)
+      }
+    } else break
+    offset = node.end
+  }
+  if (!offset) throw Error(file + ': expected module prologue')
   providers.set(file, api)
-  return body
+  return source.slice(offset).replace(/^\n+/, '')
 }
 
 export function assemble(dir = here) {
   const read = file => readFileSync(join(dir, file), 'utf8')
   const pending = new Set(readdirSync(dir, {recursive:true})
     .filter(f => f.includes('/') && /\.(?:html|css|m?js)$/.test(f)))
-  const providers = new Map()
+  const providers = new Map(), imports = []
   let section = 'html'
   const html = read('index.html').split('\n').map(line => {
     if (line === '<style>') section = 'css'
-    if (line === '<script>') section = 'js'
+    if (line === '<script>') {
+      section = 'js'
+      return line + "\n'use strict';"
+    }
     if (/^<\/(script|style)>$/.test(line)) section = 'html'
-    if (!line.startsWith('@include')) return line
+    if (!line.startsWith('@include')) {
+      if (section === 'js' && line.trim()) throw Error('Move inline code to a module: ' + line)
+      return line
+    }
     const file = line.slice('@include '.length)
     if (!pending.delete(file) || line !== '@include ' + file) throw Error('Unknown or duplicate unit: ' + line)
     if (!(file.endsWith('.' + section) || section === 'js' && file.endsWith('.mjs'))) throw Error('Wrong section: ' + file)
     const src = read(file)
     if (!src.endsWith('\n') || src.includes('\r')) throw Error(file + ': expected LF terminated source')
-    const body = file.endsWith('.mjs') ? inline(file, src, providers) : src
+    const body = section === 'js' ? inline(file, src, providers, imports) : src
     if (section === 'js') {
       if (/<\/script\b/i.test(body)) throw Error(file + ': unexpected script terminator')
       new Script("'use strict';\n" + body, {filename:file, lineOffset:-1})
@@ -57,6 +95,9 @@ export function assemble(dir = here) {
     return body.slice(0,-1)
   }).join('\n')
   if (pending.size) throw Error('Not included: ' + [...pending].join(', '))
+  for (const {file, from, name} of imports) {
+    if (!providers.get(from)?.has(name)) throw Error(file + ': missing export ' + name + ' from ' + from)
+  }
   // Also detect collisions between units in the actual classic script.
   for (const [,js] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Script(js)
   return html

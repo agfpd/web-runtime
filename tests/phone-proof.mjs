@@ -8,6 +8,11 @@ const page=await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:39
 page.setDefaultTimeout(4000)
 page.on('pageerror',e=>console.log('error',e.message))
 const pause=()=>page.waitForTimeout(180)
+const clearFiles=()=>page.evaluate(()=>{
+  if(typeof replaceDraftFiles==='function')replaceDraftFiles([])
+  else state.pendingFiles=[] // pre-module baseline
+  renderChips()
+})
 const shot=name=>page.screenshot({path:out+'-'+name+'.png'})
 const measure=async name=>{
   console.log(name,await page.evaluate(()=>{
@@ -50,7 +55,7 @@ try{
   await page.evaluate(()=>addFiles(Array.from({length:20},(_,i)=>new File(['abc'],'long-file-name'.repeat(8)+i+'.txt'))))
   await pause()
   await measure('files')
-  await page.evaluate(()=>{state.pendingFiles=[];renderChips()})
+  await clearFiles()
   await page.setViewportSize({width:844,height:390})
   await keyboard(192)
   await measure('land')
@@ -86,7 +91,8 @@ try{
       document.querySelector('#log').clientHeight>=44
   })) throw Error('Landscape limits unavailable or obscuring history')
   await page.evaluate(()=>{document.documentElement.style.removeProperty('--test-side');clearLimits()})
-  await page.evaluate(()=>{state.pendingFiles=[];renderChips();showSendError('')})
+  await clearFiles()
+  await page.evaluate(()=>showSendError(''))
   await page.setViewportSize({width:320,height:568})
   await keyboard(305)
   await measure('narrow')

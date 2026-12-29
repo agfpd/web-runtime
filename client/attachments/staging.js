@@ -1,36 +1,44 @@
-function checkPhotoSize(w,h){
-  if(!w||!h)throw Error('Choose a JPEG or PNG photo');
-  if(w>8192||h>8192||w*h>16000000)throw Error('Photo too large · up to 16 MP and 8192 px per side');
-}
-// Header only: reject oversized rasters before the single decode in cleanPhoto.
-// The gateway independently validates and re-encodes every image.
-async function validatePhoto(file) {
-  const bytes=new Uint8Array(await file.arrayBuffer());
-  const v=new DataView(bytes.buffer);
-  let w=0,h=0;
-  if(file.type==='image/png' && bytes.length>=33 && v.getUint32(0)===0x89504e47 &&
-     v.getUint32(4)===0x0d0a1a0a && v.getUint32(8)===13 && v.getUint32(12)===0x49484452){
-    w=v.getUint32(16);h=v.getUint32(20);
-  } else if(file.type==='image/jpeg' && bytes[0]===255 && bytes[1]===216){
-    let i=2;
-    while(i+9<bytes.length && bytes[i]===255){
-      while(bytes[i]===255)i++;
-      const marker=bytes[i++];
-      if(i+7>bytes.length)break;
-      const n=v.getUint16(i);
-      if(n<2||i+n>bytes.length)break;
-      if([192,193,194].includes(marker)&&n>=8){h=v.getUint16(i+3);w=v.getUint16(i+5);break}
-      i+=n;
-    }
-  }
-  checkPhotoSize(w,h);
-}
+import { extOf, fileMode } from './cards.js';
+import { photoKind } from './photo-source.mjs';
+import { cleanPhoto, photoProblem } from './photo.js';
+import { renderChips } from './chips.js';
+import { hideMenu } from '../composer/commands.js';
+import { discardDraftPhotos, draftFiles, replaceDraftFiles, showSendError } from '../composer/drafts.js';
+import { advanceWait, cancelWait, updateSendState } from '../composer/send.js';
+import { selected } from '../composer/visit.js';
+import { continuousTab, gateLocked, pausedTab } from '../connection/gate.js';
+import { allowed, feature, full, meta } from '../connection/profile.js';
+import { selectedPeer } from '../navigation/select.js';
+import { hasPending } from '../receipts/queue.js';
+import { attachLocalPhotos } from '../receipts/tail.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $ } from '../ui/dom.js';
+import { isRecording } from '../voice/record.js';
+export { batchError, blockedBatch, canWait, checkPhotos, copyPhotoSize, draftPayload, draftStage, draftThumbnail, familyForPhoto, forgetPhoto, hasStagedFile, isStagedVideo, markSubmitted, pauseSubmittedFiles, pausedFile, photoSizeOf, prepareFiles, releaseSubmitted, showTransfer, transfer };
+
 // Original images never enter a request, not even on the document path.
 // Identity and transport state belong to the RAM draft, not local storage.
 const thumbnails=new WeakMap(), documents=new WeakSet(), jobs=new WeakMap();
+const photoSizes=new WeakMap();
+function photoSizeOf(key){return photoSizes.get(key)}
+function draftStage(file){return jobs.get(file)}
+function draftThumbnail(file){return thumbnails.get(file)}
+function isStagedVideo(file){return jobs.get(file)?.video}
+function hasStagedFile(files){return files?.some(f=>jobs.has(f))}
+function pausedFile(files){return files.some(f=>jobs.get(f)?.status==='paused')}
+function pauseSubmittedFiles(files){
+  for(const f of files){
+    const j=jobs.get(f);
+    if(j){j.submitted=false;j.status='paused'}
+  }
+}
+function copyPhotoSize(from,to){
+  const size=photoSizeOf(from);
+  if(size)photoSizes.set(to,size);
+}
 const directFamily=crypto.randomUUID?.();
 const familyForPhoto=()=>full?directFamily:receiptScope;
-const photoSupported=()=>full?state.meta?.photoStage===1:feature('photoStage')&&feature('chunks');
+const photoSupported=()=>full?meta?.photoStage===1:feature('photoStage')&&feature('chunks');
 const currentPhoto=(f,j)=>jobs.get(f)===j&&!j.ctrl.signal.aborted&&j.family===familyForPhoto();
 // Decode at most one local poster at a time. Failure never converts,
 // rejects or sends the original; unsupported codecs retain a video tile.
@@ -39,7 +47,7 @@ function poster(f,j){
   if(!j.video||j.poster||thumbnails.has(f))return;
   j.poster=true;
   const run=async()=>{
-    const active=()=>currentPhoto(f,j)&&photoAvailable(j)&&j.peer===state.selected;
+    const active=()=>currentPhoto(f,j)&&photoAvailable(j)&&j.peer===selectedPeer;
     if(!active()){j.poster=false;return}
     const v=document.createElement('video'),c=document.createElement('canvas');
     const url=URL.createObjectURL(f);
@@ -96,8 +104,8 @@ function poster(f,j){
       if(thumb&&active()){
         photoSizes.set(f,{w:v.videoWidth,h:v.videoHeight,ext:extOf(f.name),video:true});
         thumbnails.set(f,thumb);
-        if(state.pendingFiles.includes(f))renderChips();
-        if(state.pending.length)attachLocalPhotos();
+        if(draftFiles.includes(f))renderChips();
+        if(hasPending())attachLocalPhotos();
       }
     }catch{}finally{
       clearTimeout(timer);clearTimeout(stalled);
@@ -105,7 +113,7 @@ function poster(f,j){
       v.pause();v.removeAttribute('src');v.load();v.remove();URL.revokeObjectURL(url);c.width=c.height=0;
       if(!thumbnails.has(f)){
         j.poster=false;
-        if(active()&&state.pendingFiles.includes(f)){
+        if(active()&&draftFiles.includes(f)){
           j.noPreview=true;renderChips();
         }
       }
@@ -136,27 +144,35 @@ let meterTimer;
 function refreshMeters(){
   meterTimer=0;
   if(pausedTab()||gateLocked()||!$('chips'))return;
-  state.pendingFiles.forEach((f,i)=>{
+  draftFiles.forEach((f,i)=>{
     const j=jobs.get(f),chip=$('chips').children[i];
     if(j&&chip)showTransfer(chip,j);
   });
 }
-const freshPhoto=(f,j)=>j?.status==='ready'&&currentPhoto(f,j)&&j.peer===state.selected&&j.until>Date.now();
+const freshPhoto=(f,j)=>j?.status==='ready'&&currentPhoto(f,j)&&j.peer===selectedPeer&&j.until>Date.now();
 function batchError(files){
   const docs=files.filter(f=>documents.has(f));
   if(files.some(f=>jobs.get(f)?.video&&!videoName(f)))return 'Переименуйте видео: простое имя до 80 символов';
   if(docs.length&&!feature('files'))return 'Documents unavailable';
   if(!full&&docs.some(f=>f.name.length>80||!f.name||f.name!==f.name.trim()||f.name.startsWith('.')||/[\p{Cc}\p{Cf}\/\\":]/u.test(f.name)))return 'Rename the file · plain name up to 80 characters';
   if(files.reduce((n,f)=>n+(jobs.get(f)?.blob?.size||f.size),0)>52428800)return 'Prepared files exceed 50 MiB';
-  if(files.some(f=>jobs.get(f)?.status==='invalid'))return 'Не удалось очистить фото. Нужен JPEG или PNG до 16 Мп. Уберите неподдерживаемый файл.';
+  const invalid=files.find(f=>jobs.get(f)?.status==='invalid');
+  if(invalid)return jobs.get(invalid).problem+' Удалите вложение крестиком и выберите другое. Текст сохранится.';
   return '';
 }
+function canWait(){
+  return !batchError(draftFiles)&&draftFiles.every(f=>{
+    const j=jobs.get(f);
+    return documents.has(f)||freshPhoto(f,j)||
+      j?.blob&&j.peer===selectedPeer&&currentPhoto(f,j)&&['loading','verifying'].includes(j.status);
+  });
+}
 function blockedBatch(){
-  return !!batchError(state.pendingFiles)||state.pendingFiles.some(f=>!documents.has(f)&&!freshPhoto(f,jobs.get(f)));
+  return !!batchError(draftFiles)||draftFiles.some(f=>!documents.has(f)&&!freshPhoto(f,jobs.get(f)));
 }
 function photoPaint(f,j){
-  if(!currentPhoto(f,j)||!$('chips')||!state.pendingFiles.includes(f))return;
-  const chip=$('chips').children[state.pendingFiles.indexOf(f)];
+  if(!currentPhoto(f,j)||!$('chips')||!draftFiles.includes(f))return;
+  const chip=$('chips').children[draftFiles.indexOf(f)];
   if(chip&&chip.dataset.photo===j.status&&j.status==='loading'){
     const progress=chip.querySelector('.photo-progress');
     showTransfer(chip,j);
@@ -165,7 +181,7 @@ function photoPaint(f,j){
     return;
   }
   renderChips();updateSendState();
-  showSendError(batchError(state.pendingFiles),true);
+  showSendError(batchError(draftFiles),true);
   advanceWait();
 }
 function forgetPhoto(f,j=jobs.get(f)){
@@ -175,26 +191,6 @@ function forgetPhoto(f,j=jobs.get(f)){
     fetch('/api/photo-cancel',{method:'POST',redirect:'error',cache:'no-store',headers:j.headers,
       body:'{}',keepalive:true}).catch(()=>{});
   }
-}
-async function cleanPhoto(f,source){
-  await validatePhoto(f);
-  const url=URL.createObjectURL(f),img=new Image(),c=document.createElement('canvas');
-  try{
-    img.src=url;await img.decode();
-    const w=img.naturalWidth,h=img.naturalHeight;
-    checkPhotoSize(w,h);
-    const scale=Math.min(1,288/Math.max(w,h));
-    c.width=Math.max(1,Math.round(w*scale));c.height=Math.max(1,Math.round(h*scale));
-    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-    const thumb=await new Promise(resolve=>c.toBlob(resolve,'image/png'));
-    photoSizes.set(source,{w,h,ext:f.type==='image/png'?'png':'jpg'});
-    if(thumb)thumbnails.set(source,thumb);
-    c.width=w;c.height=h;
-    c.getContext('2d').drawImage(img,0,0);
-    const blob=await new Promise(resolve=>c.toBlob(resolve,f.type,0.94));
-    if(!blob?.size||!['image/jpeg','image/png'].includes(blob.type))throw Error();
-    return blob;
-  }finally{img.removeAttribute('src');URL.revokeObjectURL(url);c.width=c.height=0}
 }
 function photoAvailable(j){
   return !gateLocked()&&!pausedTab()&&allowed(j.peer)&&j.family===familyForPhoto()&&photoSupported();
@@ -223,14 +219,16 @@ function queuePhoto(f,peer,blob){
   jobs.set(f,j);
   const run=async()=>{
     if(!currentPhoto(f,j))return;
+    let kind;
     try{
       if(!j.blob){
-        const b=new Uint8Array(await f.slice(0,16).arrayBuffer()),sig=String.fromCharCode(...b);
-        const type=b[0]===255&&b[1]===216?'image/jpeg':sig.startsWith('\x89PNG')?'image/png':'';
-        if(!type){
-          if(f.type.startsWith('image/')||/\.(jpe?g|png|hei[cf]|avif|webp|gif|tiff?|bmp|dng|svg)$/i.test(f.name)||
-             /^(GIF8|RIFF....WEBP|BM|II\*|MM\x00)|^....ftyp(hei.|mif1|avif)/s.test(sig))throw Error();
-          if(isDraftVideo(f,b,sig)&&(full?state.meta?.videoStage===1:feature('videoStage')&&feature('files'))){
+        const b=new Uint8Array(await f.slice(0,32).arrayBuffer()),sig=String.fromCharCode(...b);
+        kind=photoKind(b);
+        if(!kind){
+          if(f.type.startsWith('image/')||b[0]===255&&b[1]===216||sig.startsWith('\x89PNG')||
+             /\.(jpe?g|png|hei[cf]s?|avif|webp|gif|tiff?|bmp|dng|svg)$/i.test(f.name)||
+             /^(GIF8|RIFF....WEBP|BM|II\*|MM\x00)|^....ftyp(hei.|mif1|msf1|avif|avis)/s.test(sig))throw Error('format');
+          if(isDraftVideo(f,b,sig)&&(full?meta?.videoStage===1:feature('videoStage')&&feature('files'))){
             j.video=true;j.blob=f;
             if(!videoName(f))throw Error();
             poster(f,j);
@@ -238,13 +236,23 @@ function queuePhoto(f,peer,blob){
             if(currentPhoto(f,j)){documents.add(f);j.status='document';photoPaint(f,j);jobs.delete(f)}
             return;
           }
-        }else j.blob=await cleanPhoto(f.type===type?f:new File([f],f.name,{type}),f);
+        }else{
+          const {blob,thumbnail,w,h}=await cleanPhoto(f,kind);
+          if(!currentPhoto(f,j))return;
+          j.blob=blob;
+          photoSizes.set(f,{w,h,ext:blob.type==='image/png'?'png':'jpg'});
+          if(thumbnail)thumbnails.set(f,thumbnail);
+        }
       }
       if(!currentPhoto(f,j))return;
-      if(j.blob.size>52428800||!photoSupported())throw Error();
-      if(state.pendingFiles.includes(f)&&$('chips')){renderChips();updateSendState()}
+      if(j.blob.size>52428800)throw Error('size');
+      if(!photoSupported())throw Error('unavailable');
+      if(draftFiles.includes(f)&&$('chips')){renderChips();updateSendState()}
       transfer(f,j);
-    }catch{j.status='invalid';photoPaint(f,j)}
+    }catch(error){
+      j.problem=photoProblem(error,kind);
+      j.status='invalid';photoPaint(f,j);
+    }
   };
   decoding=decoding.then(run,run);
   return decoding;
@@ -265,7 +273,7 @@ function transfer(f,j){
       j.running=false;
       if(currentPhoto(f,j)){
         photoPaint(f,j);
-        if(j.status==='paused'&&photoAvailable(j)&&state.pendingFiles.includes(f))transfer(f,j);
+        if(j.status==='paused'&&photoAvailable(j)&&draftFiles.includes(f))transfer(f,j);
       }
     }
   });
@@ -327,10 +335,10 @@ async function uploadPhoto(f,j){
 let photoEpoch=0;
 function checkPhotos(){
   if(!$('chips')||gateLocked()||pausedTab())return;
-  for(const f of state.pendingFiles){
+  for(const f of draftFiles){
     if(documents.has(f))continue;
     const j=jobs.get(f);
-    if(!j){queuePhoto(f,state.selected);continue}
+    if(!j){queuePhoto(f,selectedPeer);continue}
     if(!j.submitted&&photoAvailable(j)){
       poster(f,j);
       if(freshPhoto(f,j)&&j.verifiedEpoch===photoEpoch)continue;
@@ -341,7 +349,7 @@ function checkPhotos(){
 }
 function pausePhotos(){
   photoEpoch++;
-  for(const f of state.pendingFiles){
+  for(const f of draftFiles){
     const j=jobs.get(f);
     if(!j||j.submitted)continue;
     if(j.stopPoster){j.stopPoster();j.poster=false}
@@ -358,19 +366,50 @@ document.addEventListener('visibilitychange',()=>{if(!continuousTab())document.h
 window.addEventListener('pageshow',e=>{if(e.persisted)checkPhotos()});
 window.addEventListener('pagehide',e=>{
   if(e.persisted)return;
-  for(const d of [...drafts.values(),state])for(const f of d.pendingFiles||d.files||[])forgetPhoto(f);
+  discardDraftPhotos();
 });
 async function prepareFiles(files,peer,epoch){
-  if(gateLocked()||checking||recording||!selected(peer,epoch)||!files.length)return;
+  if(gateLocked()||isRecording()||!selected(peer,epoch)||!files.length)return;
   hideMenu();
-  const next=state.pendingFiles.concat(files);
+  const next=draftFiles.concat(files);
   const error=next.length>20?'Up to 20 files':next.some(f=>!f.size)?'Empty files cannot be sent':
     next.reduce((n,f)=>n+f.size,0)>52428800?'Files exceed 50 MiB total':
-    !full&&state.meta?.gateDialog!==1&&$('input').value.trimStart().startsWith('/')?'Commands cannot include attachments':'';
+    !full&&meta?.gateDialog!==1&&$('input').value.trimStart().startsWith('/')?'Commands cannot include attachments':'';
   if(error){showSendError(error,true);return}
   cancelWait('черновик изменён');
-  state.pendingFiles=next;
+  replaceDraftFiles(next);
   for(const f of files)queuePhoto(f,peer);
   showSendError('',true);renderChips();updateSendState();
   await decoding;
+}
+// Construct the exact payload before creating a receipt. A missing or
+// expired stage must not silently turn into an upload of the original.
+function draftPayload(peer,text,files,headers){
+  const originalFiles=fileMode()&&files.some(f=>documents.has(f)||jobs.get(f)?.video);
+  const photos=files.filter(f=>!documents.has(f));
+  if(full&&photos.length)headers['X-Session-Family']=directFamily;
+  if(originalFiles)headers['X-Session-Family']=receiptScope;
+  let body;
+  if(files.length){
+    body=new FormData();
+    body.append(full&&photos.length?'stagePeer':'peer',peer);body.append('message',text);
+    for(const f of files){
+      if(documents.has(f)){body.append('files',f,f.name);continue}
+      const j=jobs.get(f);
+      if(!freshPhoto(f,j))return;
+      body.append('files',new Blob(['1'],{type:'application/octet-stream'}),'.stage-'+j.id+(j.video?'.video-'+f.name:j.blob.type==='image/jpeg'?'.jpg':'.png'));
+    }
+  }else{
+    headers['Content-Type']='application/json';
+    body=JSON.stringify({peer,message:text});
+  }
+  return {body,originalFiles,photos};
+}
+function markSubmitted(photos,pending){
+  const size=photos.map(f=>photoSizes.get(f)).find(Boolean);
+  if(size)photoSizes.set(pending,size);
+  for(const f of photos)jobs.get(f).submitted=true;
+}
+function releaseSubmitted(photos){
+  for(const f of photos)if(jobs.get(f)?.submitted)forgetPhoto(f);
 }

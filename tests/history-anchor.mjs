@@ -61,7 +61,7 @@ try{
     })
     await page.goto(origin)
     await page.locator('#peers [data-peer=alpha]').tap()
-    await page.waitForFunction(()=>state.historyLoaded.alpha&&!state.historyLoading.alpha)
+    await page.waitForFunction(()=>hasHistory('alpha')&&!isHistoryLoading('alpha'))
     await page.locator('#input').fill('Черновик')
     const report=await page.evaluate(async blank=>{
       const log=document.querySelector('#log')
@@ -92,8 +92,8 @@ try{
         // First page requires opt-in. Subsequent pages auto-load on scroll.
         if(!page||!scrolled)old.click()
         const timeout=performance.now()+6000
-        while(state.loadingOlder.alpha||log.contains(old)){
-          if(performance.now()>timeout||state.historyError.alpha)throw Error('Stalled page '+page)
+        while(loadingOlder.alpha||log.contains(old)){
+          if(performance.now()>timeout||olderError('alpha'))throw Error('Stalled page '+page)
           await frame()
         }
         await frame();await frame()

@@ -138,12 +138,12 @@ try {
     await page.route('**/*',r=>r.request().url()==='https://replay.invalid/'?r.fulfill({contentType:'text/html',body:html}):r.abort())
     await page.goto('https://replay.invalid/')
     await page.locator('#peers [data-peer=tester]').click()
-    await page.waitForFunction(()=>state.historyLoaded.tester)
+    await page.waitForFunction(()=>hasHistory('tester'))
     const metrics=await page.evaluate(async events=>{
       const sample=[{kind:'turn-start',runtime:'codex'},...events]
       const times=[]
       for(let i=0;i<24;i++){
-        state.turns.tester=[]
+        adoptTurns('tester',[])
         // Compare whole bursts including a frame boundary and forced layout.
         // Timing only the dispatch loop would hide deferred render work.
         await new Promise(requestAnimationFrame)
@@ -244,7 +244,7 @@ try {
     await receipt()
 
     const history=async rows=>page.evaluate(async rows=>{
-      state.turns.tester=[]
+      adoptTurns('tester',[])
       window.offlineTurns=rows
       if(!await loadPeerTurns('tester',false))throw Error('history unavailable')
       renderLog()
@@ -302,7 +302,7 @@ try {
     }))
     for(const mode of ['live','history']){
       if(mode==='live')await page.evaluate(steps=>{
-        state.turns.tester=[]
+        adoptTurns('tester',[])
         const emit=e=>handleActivity({...e,peer:'tester',turnId:'tester:4'})
         emit({kind:'turn-start'})
         for(const step of steps)emit({kind:'tool',...step})

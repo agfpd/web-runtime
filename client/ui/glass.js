@@ -1,5 +1,8 @@
+import { gateLocked } from '../connection/gate.js';
+import { firstAt, flowRows } from '../history/position.js';
+import { $, chatLog, phoneLayout } from './dom.js';
+
 // ── wiring ───────────────────────────────────────────────────────────────────
-const phoneLayout=matchMedia('(max-width:720px),(max-width:1024px) and (max-height:540px) and (pointer:coarse)');
 // Reconstruct just the strips under the controls. No screen capture, cloned
 // DOM, new resource loads, workers or persistent scene graph. Only our
 // own temporary drawing is sampled, never the page or an external image.

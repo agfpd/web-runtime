@@ -12,7 +12,8 @@
 // Маршрут конверта решает движок: причина → шапка, mid-turn → шаг, дубль/своё → дроп.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, utimesSync, readFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, utimesSync } from 'fs'
+import { clientSource } from './client-source.ts'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { ActivityEngine, claudeRichEvents, codexRichEvents } from '../src/activity.ts'
@@ -281,26 +282,10 @@ describe('ActivityEngine — mid-turn входящий виден: SSE-собы�
 // ── клиент: конверт-шаг рендерится ТЕМ ЖЕ видом и не считается «шагом» ─────────
 
 describe('клиент — конверт-шаг: тот же вид, не в счётчике действий', () => {
-  const html = readFileSync(join(import.meta.dir, '..', 'src', 'client.html'), 'utf8')
-  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join('\n')
-  function extract(name: string): string {
-    const start = script.indexOf(`function ${name}(`)
-    if (start < 0) throw new Error(`${name} not found in client.html`)
-    let depth = 0
-    for (let i = script.indexOf('{', start); i < script.length; i++) {
-      if (script[i] === '{') depth++
-      else if (script[i] === '}') {
-        depth--
-        if (depth === 0) return script.slice(start, i + 1)
-      }
-    }
-    throw new Error(`unbalanced ${name}`)
-  }
   const harness = [
-    'const RUNTIME_COLOR = {},state={meta:{owner:"demo"}},actionChevron="";',
-    "const esc = s => String(s).replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));",
-    'let clockFormatter;',extract('fmtTs'),extract('actionCount'),extract('runtimeColor'), extract('fmtDur'), extract('fmtTokens'),
-    extract('isOwnerIap'), extract('inboundCardHtml'), extract('renderCommentHtml'), extract('renderStepHtml'), extract('turnInfo'),
+    'const meta={owner:"demo"};',
+    clientSource('dialog/markdown.mjs','dialog/messages.js','fleet/runtime.mjs','turns/actions.mjs',
+      'turns/metrics.js','turns/replies.js','turns/comments.js','turns/rows.js'),
     'return { renderStepHtml, turnInfo }',
   ].join('\n')
   const { renderStepHtml, turnInfo } = new Function(harness)() as {

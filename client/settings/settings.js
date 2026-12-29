@@ -1,3 +1,11 @@
+import { gateLocked, pausedTab } from '../connection/gate.js';
+import { resetPanel } from '../fleet/activity.js';
+import { clearPreviews } from '../fleet/previews.js';
+import { present } from '../navigation/screens.js';
+import { applyMode } from '../turns/details.js';
+import { $, phoneLayout } from '../ui/dom.js';
+export { placeSpinner };
+
 function placeSpinner(){
   const spinner=$('refreshSpinner');
   if(!spinner)return;
@@ -37,9 +45,6 @@ placeSettings();
 phoneLayout.addEventListener('change',placeSettings);
 document.documentElement.classList.toggle('ios',/iPhone|iPad|iPod/.test(navigator.userAgent)||
   navigator.standalone===true||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-document.querySelector('#filterWrap .ficon').innerHTML = ICON_SEARCH;
-$('peerWarn').addEventListener('click', e => { e.stopPropagation(); $('warnList').classList.toggle('open'); });
-$('fleetDetails').ontoggle=renderRuntimeRows;
 window.addEventListener('gate-suspend',()=>{$('healthDialog')?.close();$('settings')?.close();applyMode(null);resetPanel();clearPreviews()});
 $('settingsOpen').onclick=()=>present($('settings'));
 $('settingsClose').onclick=()=>$('settings').close();
@@ -65,4 +70,3 @@ $('edgeClose').onclick=closeGuide;
 window.addEventListener('gate-suspend',closeGuide,true);
 window.addEventListener('pagehide',closeGuide);
 document.addEventListener('visibilitychange',()=>{if(pausedTab())closeGuide()});
-$('filter').addEventListener('input', e => { state.filter = e.target.value; $('peers').scrollTop=0; renderPeers(); });

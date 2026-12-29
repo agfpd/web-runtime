@@ -1,3 +1,14 @@
+import { gateLocked } from '../connection/gate.js';
+import { journalMessages } from '../history/journal.js';
+import { renderLog } from '../history/reconcile.js';
+import { selectedPeer } from '../navigation/select.js';
+import { removeCard } from './pending.js';
+import { checkPending } from './probe.js';
+import { pendingById, pendingRecords, queueAttempt } from './queue.js';
+import { matches } from './reconcile.js';
+import { $ } from '../ui/dom.js';
+export { blockVault, discardAttempt, discardSavedCard, hasVault, openVault, receiptScope, restorePending, savePending, sealAttempt, storageWarning, vaultBlocked };
+
 // Оптимистичный пузырь: показывается СРАЗУ по Enter, до вердикта демона; исчезает,
 // когда та же реплика прилетает записанной через SSE (reconcilePending).
 // One attempt, one immutable recipient and UUID. Neither a network error nor
@@ -7,6 +18,24 @@ let receiptScope = null;
 // One device family, one ciphertext per UUID. No shared read-modify-write
 // snapshot: two tabs may be sending simultaneously. No attachment bytes.
 let vault=null;
+function hasVault(){return !!vault}
+function vaultBlocked(){return !!vault?.blocked}
+function blockVault(){vault={blocked:true};storageWarning()}
+function discardSavedCard(p){
+  if(!vault)return;
+  if(vault.blocked)throw Error();
+  const legacy=JSON.parse(sessionStorage.getItem(pendingKey));
+  if(legacy?.scope===receiptScope && Array.isArray(legacy.rows)){
+    legacy.rows=legacy.rows.filter(row=>row.chatId!==p.chatId);
+    sessionStorage.setItem(pendingKey,JSON.stringify(legacy));
+  }
+  localStorage.removeItem(vault.prefix+p.chatId);
+}
+window.addEventListener('storage',e=>{
+  if(!vault || vault.blocked || e.newValue!==null || !e.key?.startsWith(vault.prefix))return;
+  const p=pendingById(e.key.slice(vault.prefix.length));
+  if(p && !localStorage.getItem(e.key))removeCard(p);
+});
 function storageWarning(){
   const el=$('pendingWarning');
   if(el)el.hidden=false;
@@ -58,8 +87,7 @@ function savePending() {
   if(vault)return true;
   if (!receiptScope || !document.getElementById('input')) return false;
   try {
-    const rows = state.pending.map(({peer,chatId,text,files,at,status}) =>
-      ({peer,chatId,text,files,at,status}));
+    const rows = pendingRecords();
     if (rows.length) sessionStorage.setItem(pendingKey, JSON.stringify({scope:receiptScope,rows}));
     else sessionStorage.removeItem(pendingKey);
     return true;
@@ -79,13 +107,14 @@ async function restorePending(scope,rows,current=()=>true) {
   }
   if(!$('input')||!current())return;
   receiptScope=scope;
+  const historyRows=rows.length?journalMessages():[];
   for(const p of rows.sort((a,b)=>a.at-b.at)){
-    if(state.messages.some(m=>matches(m,p))){discardAttempt(p);continue}
-    state.pending.push({peer:p.peer,chatId:p.chatId,text:p.text,files:Number(p.files)||0,at:p.at,
+    if(historyRows.some(m=>matches(m,p))){discardAttempt(p);continue}
+    queueAttempt({peer:p.peer,chatId:p.chatId,text:p.text,files:Number(p.files)||0,at:p.at,
       status:p.status==='rejected'?'rejected':'unknown'});
   }
   if(vault && migrated)try{sessionStorage.removeItem(pendingKey)}catch{storageWarning()}
   savePending();
-  if (state.selected) renderLog(true);
+  if (selectedPeer) renderLog(true);
   checkPending();
 }

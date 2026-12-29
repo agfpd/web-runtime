@@ -1,3 +1,6 @@
+import { gateLocked } from './gate.js';
+export { digestHex, fetchJson, readGeneration, transportFailure };
+
 function transportFailure(e,signal){
   if(signal?.reason?.name==='TimeoutError'||e?.name==='TimeoutError')return 'timeout';
   if(signal?.aborted||e?.name==='AbortError')return 'aborted';
@@ -43,4 +46,9 @@ async function fetchJson(path, opts) {
     body = { error: 'server returned a non-JSON response (HTTP ' + res.status + ') — details in the browser console' };
   }
   return { status: res.status, body };
+}
+
+async function digestHex(value) {
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
 }

@@ -97,26 +97,26 @@ await runLab({pkg,pw,engine,out,view:'402x812',theme:'dark',mode:'detailed'},asy
   // Separate renderer-only workload: deterministic projected records, no
   // network or pagination. From empty DOM through forced synchronous layout.
   const history=await page.evaluate(async()=>{
-    const peer='alpha',messages=[],turns=[],order=[]
+    const peer='alpha',sampleMessages=[],turns=[],order=[]
     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve))
     disconnectActivity()
     for(let i=0;i<200;i++){
       const startedAt=1700000000000+i*60000,id=i*2+1,key=peer+':'+startedAt
-      messages.push({peer,id,dir:'out',chatId:'draft-'+i,text:'Сверь выборку №'+i+'.',ts:new Date(startedAt-1000).toISOString()},
+      sampleMessages.push({peer,id,dir:'out',chatId:'draft-'+i,text:'Сверь выборку №'+i+'.',ts:new Date(startedAt-1000).toISOString()},
         {peer,id:id+1,dir:'in',text:'Итог №'+i+': ошибок нет.',ts:new Date(startedAt+5000).toISOString()})
       turns.push(restoreTurn({peer,id:key,startedAt,runtime:'codex',durationMs:4000,tokens:1200,afterId:id,
         steps:Array.from({length:13},(_,j)=>({tool:'Shell',completed:true,at:startedAt+j,
           detailId:(i*13+j+1).toString(16).padStart(32,'0')}))}))
       order.push(String(id),key,String(id+1))
     }
-    state.messages=messages
-    state.turns.alpha=turns
+    messages.splice(0,messages.length,...sampleMessages)
+    adoptTurns(peer,turns)
     // Inject the entire bounded view, not a simulated earlier-page click
     // (which would also render the non-ledger start marker on new clients).
-    state.showAll.alpha=false
-    state.cutoff.alpha=null
-    state.noOlder.alpha=state.noOlderTurns.alpha=true
-    state.sessionStarts.alpha=[]
+    showAll.alpha=false
+    cutoff.alpha=null
+    noOlder.alpha=noOlderTurns.alpha=true
+    sessionStarts.alpha=[]
     const times=[]
     for(let i=0;i<6;i++){
       chatLog.replaceChildren()

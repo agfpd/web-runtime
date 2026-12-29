@@ -5,8 +5,8 @@ export async function peerPress(page,baseline=false){
   await row.waitFor()
   for(const change of ['description','preview','blur','drag','scroll','remove','reorder']){
     await page.evaluate(async()=>{
-      state.filter=''
-      state.activitySummary=Object.create(null)
+      peerFilter=''
+      activitySummary=Object.create(null)
       await loadSnapshot()
       $('peers').scrollTop=0
     })
@@ -18,11 +18,11 @@ export async function peerPress(page,baseline=false){
     await page.mouse.down()
     const held=await page.evaluate(change=>{
       const el=document.querySelector('.peer[data-peer=echo]'),child=el.lastElementChild
-      if(change==='remove')state.filter='alpha'
-      if(change==='reorder')state.activitySummary={alpha:{busy:true}}
+      if(change==='remove')peerFilter='alpha'
+      if(change==='reorder')activitySummary={alpha:{busy:true}}
       if(change==='scroll')$('peers').scrollTop+=14
-      if(change==='preview')state.previews.set('echo',{text:'Updated preview',id:42})
-      state.peers.find(p=>p.personality==='echo').description='Updated '+change
+      if(change==='preview')previews.set('echo',{text:'Updated preview',id:42})
+      fleetPeers().find(p=>p.personality==='echo').description='Updated '+change
       renderPeers()
       return [el.isConnected,child.isConnected]
     },change)
@@ -31,7 +31,7 @@ export async function peerPress(page,baseline=false){
       await page.mouse.move(x,y)
     }
     await page.mouse.up()
-    const actual=await page.evaluate(()=>[state.selected,$('input').dataset.recipient])
+    const actual=await page.evaluate(()=>[selectedPeer,$('input').dataset.recipient])
     console.log(change,held,actual)
     if(baseline){
       assert.deepEqual(held,[true,false])
@@ -45,7 +45,7 @@ export async function peerPress(page,baseline=false){
       await page.waitForFunction(()=>level===0)
       // Another fleet snapshot may have superseded the update by now.
       assert.ok(await row.evaluate(el=>el.rowMarkup===peerRowHtml(
-        state.peers.find(p=>p.personality==='echo'),state.previews.get('echo'))))
+        fleetPeers().find(p=>p.personality==='echo'),previews.get('echo'))))
     }else assert.equal(actual[0],null)
   }
 }

@@ -1,3 +1,5 @@
+export { pdfZoom };
+
 // One finger still belongs to native momentum scrolling (and edge Back).
 // Magnify the sheets, never the app or its Close button. Preserve the
 // content point under the midpoint even as the two fingers move together.

@@ -1,37 +1,40 @@
-function activeAttempt(peer) {
-  const candidates=state.pending.filter(p=>p.peer===peer && p.status==='sending');
-  return candidates.length===1 ? candidates[0].chatId : null;
-}
+import { bootstrap } from '../app/bootstrap.js';
+import { copyPhotoSize, pauseSubmittedFiles } from '../attachments/staging.js';
+import { loadCommands } from '../composer/commands.js';
+import { recoverDraft, showSendError } from '../composer/drafts.js';
+import { renderPeers } from '../fleet/directory.js';
+import { followTail } from '../history/position.js';
+import { selectedPeer } from '../navigation/select.js';
+import { closePending } from './pending.js';
+import { dropAttempt, hasAttempt, pendingById, queueAttempt } from './queue.js';
+import { paintPending, rememberSentCovers } from './tail.js';
+import { discardAttempt, hasVault, receiptScope, savePending, sealAttempt, storageWarning, vaultBlocked } from './vault.js';
+import { $ } from '../ui/dom.js';
+export { beginAttempt, matches, reconcilePending, repaintAttempt, setVerdict };
+
 function matches(m,p) {
   return m?.dir === 'out' && m.chatId === p.chatId && m.peer === p.peer;
 }
 function repaintAttempt(p) {
   savePending();
   if($('peers'))renderPeers();
-  if (p.peer === state.selected && document.getElementById('log')) paintPending(!followTail);
+  if (p.peer === selectedPeer && document.getElementById('log')) paintPending(!followTail);
 }
 function reconcilePending(m) {
   if (!m?.chatId || m.dir !== 'out') return false;
-  const i = state.pending.findIndex(p=>matches(m,p));
-  if (i < 0) return false;
-  const size=photoSizes.get(state.pending[i]);
-  if(size)photoSizes.set(m,size);
-  if(mediaThumb()&&keepPreviews()&&!gateLocked()){
-    for(const [index,file] of (state.pending[i].originalFiles||[]).entries()){
-      const key=coverKey(m,index),blob=thumbnails.get(file);
-      if(key&&blob)sentCovers.set(key,{blob,size:photoSizes.get(file)});
-    }
-    while(sentCovers.size>20)sentCovers.delete(sentCovers.keys().next().value);
-  }
-  closePending(state.pending[i]);
-  discardAttempt(state.pending[i]);
-  state.pending.splice(i,1);
+  const p=pendingById(m.chatId,m.peer);
+  if(!p||!matches(m,p))return false;
+  copyPhotoSize(p,m);
+  rememberSentCovers(p,m);
+  closePending(p);
+  discardAttempt(p);
+  dropAttempt(p);
   if($('peers'))renderPeers();
   savePending();
   return true;
 }
 function beginAttempt(peer,text,files) {
-  if(vault?.blocked){
+  if(vaultBlocked()){
     showSendError('Not sent · device storage unavailable. Keep this draft.');
     return null;
   }
@@ -41,9 +44,9 @@ function beginAttempt(peer,text,files) {
     return null;
   }
   const p = {peer,text,files:files.length,originalFiles:files,at:Date.now(),chatId:crypto.randomUUID(),status:'sending'};
-  state.pending.push(p);
+  queueAttempt(p);
   if (!savePending()) {
-    state.pending.pop();
+    dropAttempt(p);
     showSendError('Not sent · tab storage unavailable. Keep this draft.');
     return null;
   }
@@ -51,26 +54,23 @@ function beginAttempt(peer,text,files) {
   return p;
 }
 function setVerdict(p,body) {
-  if (!state.pending.includes(p) || body?.peer !== p.peer || body.chatId !== p.chatId) return false;
+  if (!hasAttempt(p) || body?.peer !== p.peer || body.chatId !== p.chatId) return false;
   if (body.status === 'rejected') {
     if(body.ok===false&&body.error==='subagent-view'){
       const message='После просмотра помощника в терминале не удалось подтвердить основной чат. Сообщение не отправлено.'+
         ' Дождитесь завершения работы и пустой очереди. В терминале Codex выполните /exit, дождитесь закрытия и подключитесь: iapeer attach '+p.peer+' codex';
       const files=p.originalFiles||[];
-      for(const f of files){
-        const j=jobs.get(f);
-        if(j){j.submitted=false;j.status='paused'}
-      }
+      pauseSubmittedFiles(files);
       closePending(p);
       discardAttempt(p);
-      state.pending.splice(state.pending.indexOf(p),1);
+      dropAttempt(p);
       savePending();renderPeers();paintPending(false);
       recoverDraft(p.peer,p.text,files,message);
       return true;
     }
-    if(p.peer===state.selected && p.text.trimStart().startsWith('/'))loadCommands(p.peer);
+    if(p.peer===selectedPeer && p.text.trimStart().startsWith('/'))loadCommands(p.peer);
     p.status='rejected';
-    if(vault)sealAttempt(p,true).catch(storageWarning);
+    if(hasVault())sealAttempt(p,true).catch(storageWarning);
     p.reason=typeof body.error==='string' ? body.error : '';
   } else if (['delivered','recorded'].includes(body.status) && Number.isSafeInteger(body.messageId)) {
     p.status=body.status;p.reason='';
@@ -79,6 +79,3 @@ function setVerdict(p,body) {
   repaintAttempt(p);
   return true;
 }
-// Visibility is not an access signal. Only a paired gate which keeps
-// enforcing the existing session may opt into an uninterrupted hidden tab.
-// Neither a cold load, local mode nor a legacy overlay gains this behaviour.

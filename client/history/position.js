@@ -1,11 +1,19 @@
+import { isDocumentOpen } from '../attachments/reader.js';
+import { selectedPeer } from '../navigation/select.js';
+import { captureDisclosure, isDisclosurePinned, retainDisclosure, unpinDisclosure } from '../turns/disclosure.js';
+import { alignMessage, isIapPinned, unpinIap } from '../turns/iap.js';
+import { $, chatLog } from '../ui/dom.js';
+export { cancelPress, centerReply, firstAt, flowRows, followTail, followingAt, invalidateBlock, jumpLatest, notePosition, preserveReading, rememberReading, resetReading, restoreReading, syncReading };
+
 // Pin the pressed message control, not just the top row. Never synthesize
 // activation. Scrolling, cancellation or a peer change releases the pin.
 let press=null;
+function cancelPress(){if(press)press.cancel=true}
 chatLog.addEventListener('pointerdown',e=>{
   press=null;
   if(!e.isPrimary || e.button!==0 || !e.target.closest('.msg[data-row]'))return;
   const target=e.target.closest('button,a')||e.target;
-  press={target,peer:state.selected,id:e.pointerId,y:target.getBoundingClientRect().top,
+  press={target,peer:selectedPeer,id:e.pointerId,y:target.getBoundingClientRect().top,
     top:chatLog.scrollTop,x:e.clientX,py:e.clientY};
 },true);
 window.addEventListener('pointermove',e=>{
@@ -19,7 +27,7 @@ window.addEventListener('pointerup',e=>{
 chatLog.addEventListener('click',e=>{
   const down=press;
   press=null;
-  if(e.detail && down && (!down.target.contains(e.target) || down.cancel || down.peer!==state.selected ||
+  if(e.detail && down && (!down.target.contains(e.target) || down.cancel || down.peer!==selectedPeer ||
      !down.target.isConnected || Math.abs(chatLog.scrollTop-down.top)>1)){
     e.preventDefault();e.stopImmediatePropagation();
   }
@@ -40,15 +48,36 @@ chatLog.addEventListener('keydown',e=>{
   chatLog.querySelector('.turn[data-block="'+CSS.escape(row.dataset.block)+'"]')?.querySelectorAll('[role=button]')[index]?.focus({preventScroll:true});
 });
 let followTail = true;
-let viewportFrame = 0;
 let readingAnchor = null;
 let lastTop=0;
+const bookmarks=new Map();
+function rememberReading(peer){
+  syncReading();
+  if(followTail)bookmarks.delete(peer);
+  else bookmarks.set(peer,{anchor:readingAnchor,top:chatLog.scrollTop});
+}
+function resetReading(){
+  readingAnchor=null;followTail=true;$('latest').hidden=true;
+}
+function restoreReading(peer){
+  const saved=bookmarks.get(peer);
+  if(!saved)return;
+  followTail=false;readingAnchor=saved.anchor;
+  chatLog.scrollTop=saved.top;
+  preserveReading();
+}
+function followingAt(y){return followTail&&Math.abs(y-lastTop)<=1}
+
 // Split turns keep a stable, empty DOM block even when all their steps
 // are folded. Its display:none rect is zero, not a sorted y coordinate.
 // Re-index only structural changes, without any geometry reads. takeRecords
 // covers a synchronous restore before the observer's microtask runs.
 let flowIndex=null;
 const stepIndex=new WeakMap();
+function invalidateBlock(node,visibilityChanged){
+  if(visibilityChanged)flowIndex=null;
+  stepIndex.delete(node);
+}
 const flowChanges=new MutationObserver(()=>{flowIndex=null});
 flowChanges.observe(chatLog,{childList:true});
 function flowRows(){
@@ -85,76 +114,34 @@ function readPosition(){
   return null;
 }
 function notePosition(){
-  if(!chatLog.clientHeight || !state.selected)return;
+  if(!chatLog.clientHeight || !selectedPeer)return;
   lastTop=chatLog.scrollTop;
-  followTail=!reader&&!iapPin && !disclosure?.pin && chatLog.scrollHeight-chatLog.clientHeight-lastTop<=2;
+  followTail=!isDocumentOpen()&&!isIapPinned() && !isDisclosurePinned() && chatLog.scrollHeight-chatLog.clientHeight-lastTop<=2;
   $('latest').hidden=followTail;
   readingAnchor=followTail?null:readPosition();
 }
 function syncReading(){
-  for(const d of disclosures.values()){
-    if(!d.card.isConnected)continue;
-    const r=d.card.getBoundingClientRect();
-    d.top=d.pin && r.bottom>$('chatHeader').getBoundingClientRect().bottom && r.top<$('composerWrap').getBoundingClientRect().top?r.top:null;
-    d.scrolls=new Map([...d.card.querySelectorAll('pre.io')].map(n=>[n.dataset.field,n.scrollTop]));
-  }
+  captureDisclosure();
   // A scroll event can arrive after the next activity event.
-  if(chatLog.scrollTop!==lastTop){iapPin=null;notePosition()}
+  if(chatLog.scrollTop!==lastTop){unpinIap();notePosition()}
   return followTail;
 }
 function jumpLatest(){
-  iapPin=null;
+  unpinIap();
   chatLog.scrollTop=chatLog.scrollHeight;
   lastTop=chatLog.scrollTop;
-  followTail=true;readingAnchor=null;$('latest').hidden=true;
+  resetReading();
 }
-$('latest').addEventListener('click',()=>{if(disclosure)disclosure.pin=false;jumpLatest()});
+$('latest').addEventListener('click',()=>{unpinDisclosure();jumpLatest()});
 chatLog.addEventListener('scroll',()=>{
-  if(Math.abs(chatLog.scrollTop-lastTop)>1)iapPin=null;
+  if(Math.abs(chatLog.scrollTop-lastTop)>1)unpinIap();
   if(press && Math.abs(chatLog.scrollTop-press.top)>1)press.cancel=true;
   notePosition();
 },{passive:true});
-// Restore only the same invocation, in the same authorized DOM update.
-function retainDisclosure(){
-  let restored=false;
-  for(const d of disclosures.values())restored=retainCard(d)||restored;
-  return restored;
-}
-function retainCard(d){
-  const {card,t,s}=d;
-  if(Date.now()>=d.expires||!usableDetail()||t.peer!==state.selected||!allowed(t.peer)||turnById(t.peer,t.key)!==t){
-    dropDetail(d);return false;
-  }
-  if(!card.isConnected){
-    const index=t.steps.indexOf(s);
-    const next=chatLog.querySelector('.tcard.private[data-turn="'+CSS.escape(t.key)+'"][data-step="'+index+'"]');
-    if(!next||index<0){dropDetail(d);return false}
-    if(s.messageId){
-      const slot=next.querySelector('[data-iap-id]');
-      if(slot?slot.dataset.iapId!==s.messageId:!hasDeliveredReply(s,t.key)){dropDetail(d);return false}
-      card.querySelector('[data-iap-id]')?.remove();
-      if(slot)card.querySelector('.iap-details,.tbody').before(slot);
-    }
-    card.className=next.className+' open';
-    card.querySelector('.thdr').replaceWith(next.querySelector('.thdr'));
-    detailToggle(card).setAttribute('aria-expanded','true');
-    next.replaceWith(card);
-  }
-  for(const n of card.querySelectorAll('pre.io')){
-    const y=d.scrolls?.get(n.dataset.field);
-    if(y!==undefined)n.scrollTop=y;
-  }
-  d.scrolls=null;
-  const top=d.top;d.top=null;
-  if(top==null||!d.pin||!card.getClientRects().length)return false;
-  chatLog.scrollTop+=Math.round(card.getBoundingClientRect().top-top);
-  notePosition();
-  return true;
-}
 function preserveReading(){
-  if(!chatLog.clientHeight || !state.selected)return;
+  if(!chatLog.clientHeight || !selectedPeer)return;
   if(retainDisclosure()||alignMessage())return;
-  if(press && !press.cancel && press.peer===state.selected && press.target.isConnected){
+  if(press && !press.cancel && press.peer===selectedPeer && press.target.isConnected){
     if(Math.abs(chatLog.scrollTop-press.top)<=1){
       chatLog.scrollTop+=Math.round(press.target.getBoundingClientRect().top-press.y);
       press.top=chatLog.scrollTop;
@@ -181,5 +168,15 @@ function preserveReading(){
       chatLog.scrollTop+=Math.sign(delta)*Math.round(Math.abs(delta));
     }
   }
+  notePosition();
+}
+
+function centerReply(row){
+  const box=chatLog.getBoundingClientRect(),r=row.getBoundingClientRect();
+  const top=Math.max(box.top,$('chatHeader').getBoundingClientRect().bottom)+8;
+  const bottom=Math.min(box.bottom,$('composerWrap').getBoundingClientRect().top)-8;
+  unpinIap();
+  unpinDisclosure();
+  chatLog.scrollTop+=Math.round(r.top-top-Math.max(0,(bottom-top-r.height)/2));
   notePosition();
 }

@@ -24,7 +24,7 @@ async function interactive({browser,page,next,shot,reload,steps}){
       if(cmd==='s')await shot('manual-'+(++serial))
       else if(cmd==='r')await reload()
       else if(!cmd.trim()){
-        if(!await page.evaluate(()=>state.selected==='alpha'&&document.body.classList.contains('chatting'))){
+        if(!await page.evaluate(()=>(typeof selectedPeer==='undefined'?state.selected:selectedPeer)==='alpha'&&document.body.classList.contains('chatting'))){
           console.log('Select Alpha to observe this stage, or use r.')
         }else if(!await next())console.log('Done. Inspect, reload, save a screenshot or quit.')
       }
@@ -157,8 +157,8 @@ export async function runLab({pkg,pw,engine,out,manual=false,
     const act=locator=>mobile?locator.tap():locator.click()
     const open=async()=>{
       await page.waitForSelector('#peers [data-peer=alpha]',{state:'attached'})
-      if(await page.evaluate(()=>state.selected!=='alpha'))await act(page.locator('#peers [data-peer=alpha]'))
-      await page.waitForFunction(()=>state.selected==='alpha'&&state.historyLoaded.alpha&&!state.historyLoading.alpha&&!!detailMode)
+      if(await page.evaluate(()=>(typeof selectedPeer==='undefined'?state.selected:selectedPeer)!=='alpha'))await act(page.locator('#peers [data-peer=alpha]'))
+      await page.waitForFunction(()=>(typeof selectedPeer==='undefined'?state.selected:selectedPeer)==='alpha'&&(typeof hasHistory==='function'?hasHistory('alpha')&&!isHistoryLoading('alpha'):state.historyLoaded.alpha&&!state.historyLoading.alpha)&&!!detailMode)
     }
     const reload=async()=>{await page.reload();await open()}
     const shot=async name=>{
@@ -169,7 +169,7 @@ export async function runLab({pkg,pw,engine,out,manual=false,
     }
     await page.goto(origin)
     await open()
-    const baseline=await page.evaluate(()=>state.meta.version==='0.22.60')
+    const baseline=await page.evaluate(()=>(typeof meta==='undefined'?state.meta:meta).version==='0.22.60')
     const steps=Object.keys(stages)
     let i=0
     const next=async()=>{
@@ -178,8 +178,8 @@ export async function runLab({pkg,pw,engine,out,manual=false,
       await stages[name]()
       // Wait for the actual SSE cursor, not a fixed number of animation frames.
       await page.waitForFunction(({name,text})=>{
-        const turns=turnsFor('alpha'),t=turns.at(-1),steps=t?.steps||[]
-        const has=value=>state.messages.some(m=>m.peer==='alpha'&&m.text===value)
+        const turns=typeof peerTurns==='function'?peerTurns('alpha'):turnsFor('alpha'),t=turns.at(-1),steps=t?.steps||[]
+        const has=value=>(typeof journalMessages==='function'?journalMessages():state.messages).some(m=>m.peer==='alpha'&&m.text===value)
         switch(name){
           case 'live':return t?.live&&t.tokens===12418&&has(text.request)
           case 'running':return t?.live&&steps.some(s=>s.tool==='exec_command')
@@ -206,7 +206,7 @@ export async function runLab({pkg,pw,engine,out,manual=false,
     if(page&&!page.isClosed()){
       await page.screenshot({path:join(out,prefix+'failure.png')}).catch(()=>{})
       console.error(await page.evaluate(()=>({log:document.querySelector('#log')?.innerText.slice(-700),
-        turns:state.turns?.alpha?.slice(-2).map(t=>[t.live,t.tokens,t.steps.map(s=>s.kind||s.tool)])})).catch(()=>null))
+        turns:(typeof peerTurns==='function'?peerTurns('alpha'):state.turns?.alpha)?.slice(-2).map(t=>[t.live,t.tokens,t.steps.map(s=>s.kind||s.tool)])})).catch(()=>null))
     }
     throw e
   }finally{

@@ -1,3 +1,5 @@
+export { pdfRasterSource, pdfSource };
+
 // Lazy, pinned display module. No URL, credentials, filename, annotations,
 // embedded files or script actions from a document reach the browser UI.
 let pdfLibrary;

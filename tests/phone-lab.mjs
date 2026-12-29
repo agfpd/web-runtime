@@ -125,7 +125,10 @@ esac
   const openPeer=async id=>{
     if(await page.evaluate(id=>document.querySelector('#log')?.dataset.peer!==id,id))
       await page.tap('#peers [data-peer='+id+']')
-    await page.waitForFunction(id=>state.selected===id&&state.historyLoaded[id],id)
+    // The "before" control intentionally opens an older, pre-module build.
+    await page.waitForFunction(before
+      ? id=>state.selected===id&&state.historyLoaded[id]
+      : id=>selectedPeer===id&&hasHistory(id),id)
   }
   const pick=async files=>{
     const picker=page.waitForEvent('filechooser')
@@ -166,7 +169,9 @@ esac
   }else{
     await pick([clip,photo])
     await page.fill('#input',caption)
-    await page.waitForFunction(()=>state.pendingFiles.some(f=>jobs.get(f)?.video&&jobs.get(f)?.progress>0))
+    await page.waitForFunction(before
+      ? ()=>state.pendingFiles.some(f=>jobs.get(f)?.video&&jobs.get(f)?.progress>0)
+      : ()=>draftFiles.some(f=>draftStage(f)?.video&&draftStage(f)?.progress>0))
     if(!before){
       await page.waitForFunction(()=>[...document.querySelectorAll('#chips img')].filter(i=>i.naturalWidth>0).length===2)
       assert(await page.locator('#chips .photo-progress').first().isVisible())
@@ -224,7 +229,7 @@ esac
       const unsent='Сохранить этот черновик'
       await pick([clip])
       await page.fill('#input',unsent)
-      await page.waitForFunction(()=>jobs.get(state.pendingFiles[0])?.progress>0)
+      await page.waitForFunction(()=>draftStage(draftFiles[0])?.progress>0)
       await page.tap('#sendBtn')
       await page.waitForSelector('#waitSend')
       await page.evaluate(()=>window.failPart=true)
@@ -246,7 +251,7 @@ esac
       assert.equal(await page.inputValue('#input'),'')
       await page.tap('#back');await openPeer('alpha')
       assert.equal(await page.inputValue('#input'),unsent)
-      await page.waitForFunction(()=>jobs.get(state.pendingFiles[0])?.status==='ready')
+      await page.waitForFunction(()=>draftStage(draftFiles[0])?.status==='ready')
       await shot('return')
       assert.equal(commits,1)
       assert(await page.locator('#waitSend').isHidden())

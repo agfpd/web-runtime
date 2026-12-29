@@ -64,7 +64,7 @@ try{
   const setup=async()=>{
     await p.goto('https://chat.invalid/')
     await p.tap('[data-peer=blue]')
-    await p.waitForFunction(()=>state.historyLoaded.blue)
+    await p.waitForFunction(()=>hasHistory('blue'))
     await pick(clip)
     await p.waitForFunction(()=>window.release)
     if(mode!=='before')await checkField('')
@@ -102,15 +102,15 @@ try{
         }
         for(const blob of [png,jpg]){
           const file=new File([blob],'sample',{type:blob.type})
-          const clean=await cleanPhoto(file,file)
-          results.push([count,clean.type,thumbnails.get(file).type,calls.splice(0)])
+          const clean=await cleanPhoto(file,file.type.slice(6))
+          results.push([count,clean.blob.type,clean.thumbnail.type,calls.splice(0)])
           count=0
         }
         const bytes=await png.slice(0,33).arrayBuffer(),v=new DataView(bytes)
         for(const [w,h] of [[8193,1],[1,8193],[4001,4000],[1,1]]){
           v.setUint32(16,w);v.setUint32(20,h)
           const bad=new File([bytes],'bad.png',{type:'image/png'})
-          if(await cleanPhoto(bad,bad).catch(()=>null))throw Error('truncated PNG accepted')
+          if(await cleanPhoto(bad,'png').catch(()=>null))throw Error('truncated PNG accepted')
           results.push([count,calls.length,thumbnails.has(bad)])
           count=0
         }
@@ -121,7 +121,7 @@ try{
       }
       return results
     })
-    const photo=type=>[1,type,'image/png',[[288,160,'image/png',null],[576,320,type,.94]]]
+    const photo=type=>[1,type,'image/png',[[288,160,'image/png',.94],[576,320,type,.94]]]
     assert.deepEqual(photos,[photo('image/png'),photo('image/jpeg'),[0,0,false],[0,0,false],[0,0,false],[1,0,false]])
   }
   const geometry=await p.evaluate(()=>{

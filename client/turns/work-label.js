@@ -1,3 +1,10 @@
+import { esc } from '../dialog/markdown.mjs';
+import { actionView } from './actions.mjs';
+import { fmtTokens, turnInfo } from './metrics.js';
+import { actionChevron } from './replies.js';
+import { actionRows, renderInboundHtml, workDuration } from './rows.js';
+export { renderTurnHtml };
+
 function workLabel(block,info){
   const t=block.turn;
   if(!block.lastWork)return info?info.slice(3):'Действия';

@@ -1,3 +1,12 @@
+import { album, photos } from '../attachments/album.js';
+import { boundFiles, documentAttachment, grantedFiles, pendingMedia, unavailableFile } from '../attachments/cards.js';
+import { photoSizeOf } from '../attachments/staging.js';
+import { feature, full } from '../connection/profile.js';
+import { IAP_STAMP, esc, mdLiteral, renderMarkdown } from './markdown.mjs';
+import { uploadControl } from '../receipts/pending.js';
+import { ICON_SPEAK } from '../ui/icons.js';
+export { fmtTs, renderMessage };
+
 let clockFormatter;
 function fmtTs(iso) {
   try {
@@ -8,59 +17,7 @@ function fmtTs(iso) {
 }
 
 // ── message rendering ────────────────────────────────────────────────────────
-function extOf(name) {
-  const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
-}
-
-function documentAttachment(f) {
-  const ext=extOf(f.name);
-  return !IMAGE_EXT.has(ext)&&!VIDEO_EXT.has(ext)&&!AUDIO_EXT.has(ext);
-}
-
-function renderAttachment(m, idx, images, preview=false, fallback=false) {
-  const path = (m.attachments || [])[idx];
-  const name = (m.attachmentNames || [])[idx] || String(path).split('/').pop() || 'file';
-  const src = '/api/file/' + m.id + '/' + idx;
-  const dl = src + '?download=1';
-  const start = '<span class="att"'+(fallback?' hidden':'')+' data-index="'+idx+'">';
-  // Keep WebKit in this document: an ordinary link can stall live SSE.
-  const download = preview?'<a class="dl">⬇</a></span></span>':'<a class="dl" download href="'+dl+'" title="download">⬇</a></span></span>';
-  const ext = extOf(name) || extOf(String(path));
-  if (!preview&&!fallback&&m.dir!=='in'&&IMAGE_EXT.has(ext)) {
-    images.push({src,name,idx});
-    return '';
-  }
-  if (AUDIO_EXT.has(ext)) {
-    return start+'<audio controls preload="none"'+(preview?' inert':' src="'+src+'"')+'></audio>' +
-      '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
-  }
-  if (VIDEO_EXT.has(ext)) {
-    return start+'<video controls playsinline preload="none"'+(preview?' inert':' src="'+src+'"')+'></video>' +
-      '<span class="att-card"><span class="fname">' + esc(name) + '</span>' + download;
-  }
-  return start+'<span class="att-card">' + ICON_FILE + '<span class="fname">' + esc(name) + '</span>' +
-    download;
-}
-
-// Pending media have no server handles. Share layout, not authority.
-const photoSizes=new WeakMap();
-function pendingMedia(p,images){
-  let cards='';
-  for(const [idx,f] of (p.originalFiles||[]).entries()){
-    const size=photoSizes.get(f);
-    const video=size?.video||jobs.get(f)?.video;
-    if(size||video){
-      images.push({idx,name:(video?'Video ':'Photo ')+(idx+1),local:true,video,size});continue;
-    }
-    const name=f.name;
-    if(full&&(IMAGE_EXT.has(extOf(name))||AUDIO_EXT.has(extOf(name))))
-      cards+=renderAttachment({attachments:[name],attachmentNames:[name],dir:'out'},0,images,true);
-    else cards+=fileCard(name,null,f.size);
-  }
-  return cards;
-}
-function renderMessage(m, fresh, attempt, recipient=state.selected) {
+function renderMessage(m, fresh, attempt, recipient) {
   if (m.kind === 'system') {
     return '<div class="sysnote" data-row="' + m.id + '" data-execution="' + esc(m.execution||'unknown') + '">' + esc(m.text) + ' · ' + esc(fmtTs(m.ts)) + '</div>';
   }
@@ -89,7 +46,7 @@ function renderMessage(m, fresh, attempt, recipient=state.selected) {
   const incoming=files.length&&m.peer===recipient;
   return '<div class="msg ' + esc(m.dir) + (prose?' prose':'') + (incoming?' incoming-files':'') + (images.length?' with-album'+stamp:'') + (compact?' compact-time':'') + (confirmed||attempt?' has-checks':'') + (speak?' has-speech':'') + (fresh ? ' fresh' : '') +
     (attempt?' pending optimistic '+attempt.status+'" data-chat-id="'+esc(attempt.chatId)+'">':'" data-row="'+m.id+'">') +
-    album(images,photoSizes.get(attempt||m))+'<div class="mtext md">'+
+    album(images,photoSizeOf(attempt||m))+'<div class="mtext md">'+
     (m.dir==='out'?(m.text?'<p>'+mdLiteral(m.text)+'</p>':''):renderMarkdown(m.text))+'</div>' + atts +
     '<span class="mmeta">' + metaBits.join(' · ') + '</span>'+(attempt?uploadControl(attempt):'')+'</div>';
 }

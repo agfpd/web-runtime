@@ -1,9 +1,14 @@
+import { gateLocked } from '../connection/gate.js';
+import { readGeneration } from '../connection/transport.js';
+import { selectedPeer } from '../navigation/select.js';
+import { $ } from '../ui/dom.js';
+
 for(const surface of [$('log'),$('docContent')])surface.addEventListener('click',async event=>{
   const button=event.target.closest('.md-code .md-copy');
   if(!button||!event.isTrusted||gateLocked()||button.dataset.copying)return;
   const code=button.closest('.md-code').querySelector('pre code'),label=button.querySelector('span');
-  const scope=readGeneration,peer=state.selected;
-  const current=()=>button.isConnected&&!gateLocked()&&scope===readGeneration&&peer===state.selected;
+  const scope=readGeneration,peer=selectedPeer;
+  const current=()=>button.isConnected&&!gateLocked()&&scope===readGeneration&&peer===selectedPeer;
   button.dataset.copying='1';
   try{
     await navigator.clipboard.writeText(code.textContent);

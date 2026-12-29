@@ -1,14 +1,28 @@
+import { fileDetails, fileLabel } from './cards.js';
+import { openDraftPhoto } from './draft-viewer.js';
+import { batchError, draftStage, draftThumbnail, forgetPhoto, showTransfer, transfer } from './staging.js';
+import { draftFiles, removeDraftFile, showSendError } from '../composer/drafts.js';
+import { cancelWait, updateSendState } from '../composer/send.js';
+import { generation, selected } from '../composer/visit.js';
+import { gateLocked } from '../connection/gate.js';
+import { $ } from '../ui/dom.js';
+import { SVG_ } from '../ui/icons.js';
+export { renderChips };
+
+// Keep unchanged tiles (including their decoded pixels and touch targets)
+// in place while other attachments are being prepared.
+const draftTiles=new WeakMap();
 function renderChips(){
   const box=$('chips'),left=box.scrollLeft;
-  box.style.display=state.pendingFiles.length?'flex':'none';
+  box.style.display=draftFiles.length?'flex':'none';
   const epoch=generation;
-  for(const [i,f] of state.pendingFiles.entries()){
-    const thumb=thumbnails.get(f),j=jobs.get(f),old=box.children[i],saved=draftTiles.get(old);
+  for(const [i,f] of draftFiles.entries()){
+    const thumb=draftThumbnail(f),j=draftStage(f),old=box.children[i],saved=draftTiles.get(old);
     const status=j?.status,video=!!j?.video,media=j&&!['invalid','document'].includes(status);
     if(saved?.f===f&&saved.epoch===epoch&&saved.thumb===thumb&&saved.j===j&&saved.status===status&&
-        saved.video===video&&saved.blob===j?.blob&&saved.noPreview===j?.noPreview&&saved.checking===checking)continue;
+        saved.video===video&&saved.blob===j?.blob&&saved.noPreview===j?.noPreview)continue;
     const chip=document.createElement('span'),btn=document.createElement('button');
-    draftTiles.set(chip,{f,j,epoch,thumb,status,video,blob:j?.blob,noPreview:j?.noPreview,checking});
+    draftTiles.set(chip,{f,j,epoch,thumb,status,video,blob:j?.blob,noPreview:j?.noPreview});
     chip.className='chip';
     if(j)chip.dataset.photo=status;
     btn.type='button';btn.setAttribute('aria-label','Remove attachment '+(i+1));
@@ -32,7 +46,7 @@ function renderChips(){
         const retry=document.createElement('button');
         retry.type='button';retry.className='photo-retry';retry.textContent='Повторить';
         retry.onclick=()=>{
-          if(selected(j.peer,epoch)&&!gateLocked()&&jobs.get(f)===j)transfer(f,j);
+          if(selected(j.peer,epoch)&&!gateLocked()&&draftStage(f)===j)transfer(f,j);
         };
         chip.append(retry);
       }else{
@@ -56,17 +70,16 @@ function renderChips(){
       btn.setAttribute('aria-label','Remove attachment '+chip.title);
       btn.innerHTML=SVG_('<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6m0-6-6 6"/>');
     }
-    btn.disabled=checking;
     btn.onclick=()=>{
-      if(generation!==epoch||checking||state.pendingFiles[i]!==f)return;
+      if(generation!==epoch||draftFiles[i]!==f)return;
       cancelWait('черновик изменён');
-      forgetPhoto(f);state.pendingFiles.splice(i,1);
+      forgetPhoto(f);removeDraftFile(i);
       renderChips();updateSendState();
-      showSendError(batchError(state.pendingFiles),true);
+      showSendError(batchError(draftFiles),true);
     };
     chip.append(btn);
     if(old)old.replaceWith(chip);else box.append(chip);
   }
-  while(box.childElementCount>state.pendingFiles.length)box.lastElementChild.remove();
+  while(box.childElementCount>draftFiles.length)box.lastElementChild.remove();
   box.scrollLeft=left;
 }

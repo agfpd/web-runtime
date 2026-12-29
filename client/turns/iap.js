@@ -1,8 +1,36 @@
+import { allowed } from '../connection/profile.js';
+import { followingAt, jumpLatest, notePosition } from '../history/position.js';
+import { selectedPeer } from '../navigation/select.js';
+import { receiptScope } from '../receipts/vault.js';
+import { applyMode, detailMode, detailRequest, usableDetail } from './details.js';
+import { DETAIL_IDLE, dropBlockDetails } from './disclosure.js';
+import { turnById } from './state.js';
+import { $, chatLog } from '../ui/dom.js';
+export { alignMessage, clearIap, dropBlockIap, hasIapBody, iapSlot, isIapPinned, ownsIapSlot, pinIapHeader, pinMessage, rearmIap, reconcileIap, touchIap, unpinIap };
+
 // The unfiltered IAP text is owned only by a disposable DOM node. No
 // assignment to a turn, the chat ledger, the preview cache or a storage API.
 const iapBodies=new Map();
 const iapQueue=[];
 let iapRunning=0,iapScheduled=false,iapPin=null;
+function hasIapBody(id){return iapBodies.has(id)}
+function ownsIapSlot(node){return iapBodies.get(node.dataset.iapId)?.slot===node}
+function isIapPinned(){return !!iapPin}
+function unpinIap(){iapPin=null}
+function pinIapHeader(card,id,y){
+  const slot=iapBodies.get(id)?.slot;
+  if(slot&&card.contains(slot))iapPin={id,y,header:true};
+}
+function touchIap(id){
+  const msg=iapBodies.get(id);
+  if(!msg)return;
+  if(Date.now()<msg.expires&&performance.now()<msg.mono){msg.expires=Date.now()+DETAIL_IDLE;msg.mono=performance.now()+DETAIL_IDLE}
+  armIap(msg);
+}
+function rearmIap(){for(const d of iapBodies.values())armIap(d)}
+function dropBlockIap(block){
+  for(const d of iapBodies.values())if(block.contains(d.slot))dropIap(d);
+}
 function pinMessage(id,top){
   const d=iapBodies.get(id);
   if(!d)return;
@@ -28,7 +56,7 @@ function iapSlot(s,preview){
 function iapActive(d){
   return iapBodies.get(d.id)===d&&d.slot.isConnected&&d.slot.matches(iapSlots)&&
     d.scope===receiptScope&&usableDetail()&&d.revision===detailMode.revision&&
-    d.t.peer===state.selected&&allowed(d.t.peer)&&turnById(d.t.peer,d.t.key)===d.t;
+    d.t.peer===selectedPeer&&allowed(d.t.peer)&&turnById(d.t.peer,d.t.key)===d.t;
 }
 function dropIap(d,expired=false){
   if(iapBodies.get(d.id)!==d)return;
@@ -44,7 +72,7 @@ function dropIap(d,expired=false){
     btn.type='button';btn.className='iap-read';btn.textContent=d.caption?'Показать подпись':'Срок истёк · прочитать снова';
     d.slot.replaceChildren(btn);
     const card=d.slot.closest('.tcard');
-    if(card)for(const job of disclosures.values())if(job.card===card)dropDetail(job);
+    if(card)dropBlockDetails(card);
   }
 }
 function clearIap(t,pause=true){
@@ -70,7 +98,7 @@ function keepIapPosition(slot,change){
   // A clipped sliver above the first readable row must not become the
   // anchor when a delayed multi-line caption expands it.
   const above=before.bottom<=top+(caption?Math.min(20,before.height/2):0);
-  const y=chatLog.scrollTop,tail=followTail&&Math.abs(y-lastTop)<=1;
+  const y=chatLog.scrollTop,tail=followingAt(y);
   change();
   if(alignMessage())return;
   if(tail)jumpLatest();
@@ -134,13 +162,13 @@ function pumpIap(){
 }
 const iapSlots='.turn:not(.collapsed) [data-iap-id]';
 function reconcileIap(){
-  if(!usableDetail()||!allowed(state.selected)){clearIap();return}
+  if(!usableDetail()||!allowed(selectedPeer)){clearIap();return}
   iapQueue.length=0;
   const keep=new Set();
   for(const slot of chatLog.querySelectorAll(iapSlots)){
     if(slot.closest('.group-body')?.previousElementSibling?.getAttribute('aria-expanded')==='false')continue;
     const id=slot.dataset.iapId,block=slot.closest('.turn');
-    const t=turnById(state.selected,block.dataset.turn);
+    const t=turnById(selectedPeer,block.dataset.turn);
     if(!t||keep.has(id))continue;
     if(t.pauseIap||t.expiredIap?.has(id)){
       if(!slot.querySelector('.iap-read')){

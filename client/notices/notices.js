@@ -1,3 +1,13 @@
+import { gateLocked, pausedTab } from '../connection/gate.js';
+import { feature, full } from '../connection/profile.js';
+import { digestHex, fetchJson } from '../connection/transport.js';
+import { esc } from '../dialog/markdown.mjs';
+import { fmtTs } from '../dialog/messages.js';
+import { isDismissed, isNotifierNotice, noticeKey } from './dismissal.mjs';
+import { receiptScope } from '../receipts/vault.js';
+import { $ } from '../ui/dom.js';
+export { initNotices, loadNotices, suspendNotices };
+
 // ── notices: пир онемел из-за ошибки API (доки 19) ────────────────────────────
 //
 // Notice — НЕ аппрув: односторонний, никто не ждёт, резолвить нечего (§1). Здесь
@@ -11,16 +21,21 @@
 
 const NTC_DISMISS_KEY = 'console-notices-dismissed';
 
-/** Ключ карточки по ДОКУМЕНТИРОВАННЫМ полям, не по id: id не переживает рестарт
- *  демона (§4.5), а «скрыл» должен переживать. */
-function isNotifierNotice(n) {
-  return n.kind === 'notifier-undelivered' || n.kind === 'delivery-audit-gap' || n.kind === 'monitor-silent';
-}
-function noticeKey(n) {
-  if (isNotifierNotice(n)) return n.kind + ':' + n.id;
-  return [n.personality, n.runtime, n.kind, n.errorType, n.model].join('|');
-}
+let notices=[], ntcDismissed={};
+const ntcOpen=Object.create(null), ntcSeen=Object.create(null);
 
+function initNotices(){
+  ntcDismissed=loadDismissed();
+  loadNotices();
+}
+function suspendNotices(){
+  if(full)return;
+  noticeEpoch++;
+  notices=[];
+  deliveryHighWater.clear();
+  $('ntc-list')?.replaceChildren();
+  document.body.classList.remove('has-notices');
+}
 function loadDismissed() {
   try { return JSON.parse(localStorage.getItem(NTC_DISMISS_KEY) || '{}'); } catch { return {}; }
 }
@@ -28,21 +43,9 @@ function saveDismissed(d) {
   try { localStorage.setItem(NTC_DISMISS_KEY, JSON.stringify(d)); } catch {}
 }
 
-/** Скрыто ли — и НЕ случилось ли с тех пор снова. Скрываем не пира навсегда, а
- *  конкретное состояние: новая немота (вырос count или lastMs) всплывает опять,
- *  иначе «скрыл» превратился бы в глушилку сигнала. */
-function isDismissed(n) {
-  const d = state.ntcDismissed[noticeKey(n)];
-  if (!d) return false;
-  if (isNotifierNotice(n)) return n.revision <= d.revision;
-  if ((n.count || 1) > (d.count || 1)) return false;
-  if ((n.lastMs || n.createdMs || 0) > (d.lastMs || 0)) return false;
-  return true;
-}
-
 function dismissNotice(n) {
-  state.ntcDismissed[noticeKey(n)] = isNotifierNotice(n) ? { revision: n.revision } : { count: n.count || 1, lastMs: n.lastMs || n.createdMs || Date.now() };
-  if(full)saveDismissed(state.ntcDismissed);
+  ntcDismissed[noticeKey(n)] = isNotifierNotice(n) ? { revision: n.revision } : { count: n.count || 1, lastMs: n.lastMs || n.createdMs || Date.now() };
+  if(full)saveDismissed(ntcDismissed);
   else if(noticeHashes.has(n)){
     try { sessionStorage.setItem(noticeHashes.get(n),'1'); } catch {}
   }
@@ -78,13 +81,13 @@ async function loadNotices() {
       } catch {}
     }));
     if(epoch!==noticeEpoch||gateLocked()||scope!==receiptScope||pausedTab()||seq<=noticeApplied)return;
-    for(const [key,d] of marked)state.ntcDismissed[key]=d;
+    for(const [key,d] of marked)ntcDismissed[key]=d;
   }
   // Only the newest successful snapshot controls membership. A slow older
   // request may still carry a higher revision of an existing incident.
   const latest = valid && seq > noticeApplied;
   if (latest) noticeApplied = seq;
-  const previous = state.notices || [];
+  const previous = notices;
   const members = latest ? rows : previous;
   for (const n of rows) {
     if (!isNotifierNotice(n)) continue;
@@ -103,14 +106,13 @@ async function loadNotices() {
   }
   // Заметность новой немоты: пульс на свёрнутой шапке, если появился ключ,
   // которого мы ещё не видели.
-  const known = state.ntcSeen;
   let fresh = false;
   for (const n of list) {
     const k = noticeKey(n);
-    if (!known[k] && !isDismissed(n)) fresh = true;
-    known[k] = true;
+    if (!ntcSeen[k] && !isDismissed(n,ntcDismissed)) fresh = true;
+    ntcSeen[k] = true;
   }
-  state.notices = list;
+  notices = list;
   renderNotices(fresh);
 }
 
@@ -125,7 +127,7 @@ function notifierTitle(n) {
 
 function renderNotices(fresh) {
   const box = $('notices');
-  const visible = (state.notices || []).filter(n => !isDismissed(n));
+  const visible = notices.filter(n => !isDismissed(n,ntcDismissed));
   document.body.classList.toggle('has-notices', visible.length > 0);
   if (!visible.length) { box.classList.remove('open', 'fresh'); return; }
 
@@ -174,12 +176,12 @@ function renderNotices(fresh) {
       : 'reset time unknown';
     // summary ядра уже несёт «пир · рантайм — ошибка (модель)» — не дублируем.
     const sum = n.summary || [n.personality, n.runtime].filter(Boolean).join(' · ') + ' — ' + (n.errorType || 'API error');
-    return '<div class="ntc' + (state.ntcOpen[n.id] ? ' open' : '') + '" data-key="' + esc(noticeKey(n)) + '">' +
+    return '<div class="ntc' + (ntcOpen[n.id] ? ' open' : '') + '" data-key="' + esc(noticeKey(n)) + '">' +
       '<div class="ntc-row"><span class="ntc-sum">' + esc(sum) + '</span>' + times +
       '<button class="ntc-x" data-dismiss="' + esc(n.id) + '" title="dismiss — not a fix, just ‘seen’">✕</button></div>' +
       '<div class="ntc-reset">' + esc(reset) +
       (n.content ? ' · <button class="ntc-more" data-more="' + esc(n.id) + '">' +
-        (state.ntcOpen[n.id] ? 'hide text' : 'show full') + '</button>' : '') + '</div>' +
+        (ntcOpen[n.id] ? 'hide text' : 'show full') + '</button>' : '') + '</div>' +
       (n.content ? '<div class="ntc-body"><pre class="io">' + esc(n.content) + '</pre></div>' : '') +
       '</div>';
   }).join('');
@@ -187,19 +189,19 @@ function renderNotices(fresh) {
 
 $('ntc-head').addEventListener('click', () => $('notices').classList.toggle('open'));
 $('ntc-clear').addEventListener('click', () => {
-  for (const n of (state.notices || [])) if (!isDismissed(n)) dismissNotice(n);
+  for (const n of notices) if (!isDismissed(n,ntcDismissed)) dismissNotice(n);
 });
 $('notices').addEventListener('click', e => {
   if (!e.target.closest) return;
   const x = e.target.closest('[data-dismiss]');
   if (x) {
-    const n = (state.notices || []).find(i => i.id === x.dataset.dismiss);
+    const n = notices.find(i => i.id === x.dataset.dismiss);
     if (n) dismissNotice(n);
     return;
   }
   const more = e.target.closest('[data-more]');
   if (more) {
-    state.ntcOpen[more.dataset.more] = !state.ntcOpen[more.dataset.more];
+    ntcOpen[more.dataset.more] = !ntcOpen[more.dataset.more];
     renderNotices();
   }
 });

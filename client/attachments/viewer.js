@@ -1,3 +1,16 @@
+import { downloadOriginal } from './download.js';
+import { currentFile, mediaThumb, pauseIncoming, queueIncoming, readPreview, tileRecord, trimIncoming } from './incoming.js';
+import { generation, selected } from '../composer/visit.js';
+import { gateLocked, pausedTab } from '../connection/gate.js';
+import { full } from '../connection/profile.js';
+import { endMobileEditing, goingBack, present } from '../navigation/screens.js';
+import { selectedPeer } from '../navigation/select.js';
+import { receiptScope } from '../receipts/vault.js';
+import { $ } from '../ui/dom.js';
+export { forgetViewer, viewerBusy };
+
+let viewerJob=null;
+function viewerBusy(){return !!viewerJob}
 function forgetViewer(){
   const job=viewerJob;
   viewerJob=null;
@@ -10,7 +23,7 @@ function forgetViewer(){
 // Display the tile immediately; only a tap may request the larger PNG.
 // Its URL belongs to this one opening, never to the tile cache.
 async function enlargePhoto(peer,mid,f,valid){
-  incomingJob?.abort();incomingJob=null;
+  pauseIncoming();
   const job=viewerJob={ctl:new AbortController()};
   const timer=setTimeout(()=>job.ctl.abort(),30000);
   const current=()=>viewerJob===job&&!job.ctl.signal.aborted&&valid();
@@ -34,7 +47,7 @@ $('log').addEventListener('click',e=>{
   const el=e.target.closest('.open-photo');
   if(!el||!el.isConnected||!e.isTrusted)return;
   const img=el.querySelector('.photo');
-  const peer=state.selected,epoch=generation,family=receiptScope;
+  const peer=selectedPeer,epoch=generation,family=receiptScope;
   if(!selected(peer,epoch)||gateLocked()||document.hidden||el.disabled)return;
   const row=el.classList.contains('granted')?el.closest('.incoming-files'):null;
   const mid=Number(row?.dataset.row),index=Number(el.dataset.index);

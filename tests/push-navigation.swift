@@ -109,7 +109,7 @@ func trial(_ mode: String) -> Bool {
       addEventListener('load',async()=>{
         const owner=history.state.consolePage
         const list=async()=>{
-          await waitFor(()=>!level&&!goingBack&&!state.selected&&!document.body.inert&&$('peers').clientHeight)
+          await waitFor(()=>!level&&!goingBack&&!selectedPeer&&!document.body.inert&&$('peers').clientHeight)
           check(!$('sidebar').inert&&!document.body.classList.contains('chatting'),'list hidden')
           check(history.state.level===0&&history.state.consolePage===owner,'wrong list')
           if(mode==='warm')check(Math.abs($('peers').scrollTop-391)<2,'lost directory scroll')
@@ -117,7 +117,7 @@ func trial(_ mode: String) -> Bool {
         }
         const target=async peer=>{
           const id=peer==='gamma'?112:12
-          await waitFor(()=>state.selected===peer&&chatLog.querySelector('.push-target')?.dataset.row===String(id))
+          await waitFor(()=>selectedPeer===peer&&chatLog.querySelector('.push-target')?.dataset.row===String(id))
           const row=chatLog.querySelector('.push-target').getBoundingClientRect()
           check(row.top>0&&row.bottom<innerHeight,'target offscreen')
           check(!navigator.userActivation?.hasBeenActive,'unexpected activation')
@@ -147,7 +147,7 @@ func trial(_ mode: String) -> Bool {
           await waitFor(()=>level===2&&$('settings').open)
           say('BACK')
           await waitFor(()=>level===1&&!$('settings').open)
-          check(state.selected===peer,'dialog lost chat')
+          check(selectedPeer===peer,'dialog lost chat')
         }
         if(mode==='document'){
           const top=chatLog.scrollTop
@@ -158,7 +158,7 @@ func trial(_ mode: String) -> Bool {
           check($('docClose').getClientRects().length&&history.length===4,'wrong reader screen')
           say('BACK')
           await waitFor(()=>level===1&&!$('docViewer').open&&!goingBack)
-          check(history.state.consolePage===owner&&history.state.level===1&&state.selected===peer,'reader lost chat')
+          check(history.state.consolePage===owner&&history.state.level===1&&selectedPeer===peer,'reader lost chat')
           check($('input').value==='unsent'&&Math.abs(chatLog.scrollTop-top)<2,'reader lost draft or position')
         }
         if(mode==='lock'){
@@ -169,21 +169,21 @@ func trial(_ mode: String) -> Bool {
         else say('BACK')
         if(mode==='lock'){
           await waitFor(()=>level===0)
-          check(state.selected===peer&&document.body.inert,'restored while locked')
+          check(selectedPeer===peer&&document.body.inert,'restored while locked')
           document.body.inert=false
           dispatchEvent(new Event('gate-resume'))
         }
         await list()
         if(mode==='forward'){
           say('FORWARD')
-          await waitFor(()=>state.selected===peer&&level===1)
+          await waitFor(()=>selectedPeer===peer&&level===1)
           check($('input').value==='unsent','lost draft on Forward')
           say('BACK')
           await list()
         }
         check(backs===Number(mode==='button'),'unexpected scripted traversal')
         say('OPEN '+peer)
-        await waitFor(()=>state.selected===peer&&level===1&&$('chat').clientHeight)
+        await waitFor(()=>selectedPeer===peer&&level===1&&$('chat').clientHeight)
         check($('input').value==='unsent','lost draft on re-entry')
         say('BACK')
         await list()

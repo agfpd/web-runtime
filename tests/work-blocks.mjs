@@ -58,7 +58,7 @@ try{
     }
     await working()
     await peer.tap()
-    await p.waitForFunction(()=>state.historyLoaded.blue)
+    await p.waitForFunction(()=>hasHistory('blue'))
     await p.fill('#input','Draft for blue')
     await p.evaluate(keyboard=>{
       $('input').setSelectionRange(2,7)

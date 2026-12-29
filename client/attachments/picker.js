@@ -1,10 +1,20 @@
+import { prepareFiles } from './staging.js';
+import { hideMenu } from '../composer/commands.js';
+import { reserveAccessory } from '../composer/focus.js';
+import { generation } from '../composer/visit.js';
+import { feature } from '../connection/profile.js';
+import { selectedPeer } from '../navigation/select.js';
+import { $ } from '../ui/dom.js';
+import { scheduleViewport } from '../ui/viewport.js';
+export { makePicker };
+
 function makePicker(){
   $('fileInput')?.remove();
-  const picker=document.createElement('input'),peer=state.selected,epoch=generation;
+  const picker=document.createElement('input'),peer=selectedPeer,epoch=generation;
   Object.assign(picker,{id:'fileInput',type:'file',hidden:true,multiple:true,accept:feature('files')?'':'image/jpeg,image/png'});
   const editing=document.activeElement===$('input');
   function returned(){
-    if(editing&&document.activeElement!==$('input')&&peer===state.selected&&generation===epoch&&$('fileInput')===picker)
+    if(editing&&document.activeElement!==$('input')&&peer===selectedPeer&&generation===epoch&&$('fileInput')===picker)
       reserveAccessory();
     scheduleViewport();
   }
