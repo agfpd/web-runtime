@@ -228,11 +228,13 @@ starts with an empty DOM. These are synthetic, direct-Web checks, not a
 measurement of physical phone frame rate or gateway/network latency.
 
 On iOS and iPadOS the system owns Back. The client neither translates
-the chat nor tries to cancel the edge gesture. In an installed app a
-notification can open a chat without page interaction. With an older
-entry before the directory, WebKit's UI Back can then skip both the
+the chat nor tries to cancel the edge gesture. A notification can open
+a chat without page interaction. If the directory has a predecessor,
+WebKit's UI Back can then skip both the
 scripted chat entry and the directory, even when history.back() works.
-For this path the app uses a joint session history step between two
+This also occurs when the receiving window reports browser mode.
+For a resolved reply in either display mode, the app replaces the
+scripted chat step with one joint session history step between two
 static documents in a hidden, fully sandboxed iframe. Neither contains
 scripts, links, locators or chat data. Traversing it restores the view
 in the original page, keeping drafts and reading positions in memory.
@@ -255,10 +257,13 @@ history. Browser tabs do not get a directory step.
 
 An external fragment and a worker handoff can arrive in either order.
 The duplicate must not resolve again or override a more recent choice.
-If WebKit already committed that fragment in the installed app, remove
+If WebKit already committed that fragment, remove
 only the extra step immediately above the still-active screen. Verify
 the trusted URL transition, both same-document entries, the previous
-key and its recorded index; key equality alone is not enough.
+key and its recorded index; key equality alone is not enough. Without
+the Navigation API, only remove an extra fragment if the reply frame
+still owns the displayed chat and the trusted change from the root
+grew history by exactly one with a null state.
 
 The Swift check uses WKWebView.goBack() with no preceding touch and
 requires a usable list, re-entry and another Back. It also launches

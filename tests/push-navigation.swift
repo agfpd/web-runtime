@@ -1,4 +1,4 @@
-// macOS: swift tests/push-navigation.swift [package-root] [--before | --pairs]
+// macOS: swift tests/push-navigation.swift [package-root] [--before | --pairs | --windows]
 // System WKWebView's UI-process Back may skip entries that history.back()
 // visits. Require the native destination without injecting a touch event.
 // This tests the system history policy, not the iPhone compositor.
@@ -8,7 +8,7 @@ import WebKit
 
 let args = CommandLine.arguments.dropFirst()
 let before = args.contains("--before")
-let root = args.first { $0 != "--before" && $0 != "--pairs" } ?? "."
+let root = args.first { !$0.hasPrefix("--") } ?? "."
 let html = try String(contentsOfFile: root + "/src/client.html", encoding: .utf8)
 _ = NSApplication.shared
 
@@ -41,6 +41,9 @@ func trial(_ mode: String) -> Bool {
     let outside = ["tab","outside","replace"].contains(mode)
     let spent = mode.hasPrefix("spent")
     let paired = mode.hasPrefix("pair-")
+    let browser = mode.hasPrefix("window-")
+    let previous = mode == "window-previous"
+    let duplicate = mode.hasSuffix("-duplicate")
     let lab = Lab()
     let config = WKWebViewConfiguration()
     if #available(macOS 14, *) { config.preferences.inactiveSchedulingPolicy = .none }
@@ -54,7 +57,9 @@ func trial(_ mode: String) -> Bool {
       const mode='\(mode)'
       const spent=\(spent)
       const paired=\(paired)
-      const expectedDepth=mode==='first'?2:\(before ? 3 : 4)
+      const browser=\(browser)
+      const duplicate=\(duplicate)
+      const expectedDepth=mode==='first'?2:\(before || browser ? 3 : 4)
       const say=s=>webkit.messageHandlers.note.postMessage(s)
       const check=(ok,why)=>{if(!ok){say('FAIL '+why);throw Error(why)}}
       addEventListener('error',e=>say('FAIL '+e.message))
@@ -63,8 +68,9 @@ func trial(_ mode: String) -> Bool {
       // A headless view can suspend animation frames even while timers run.
       window.requestAnimationFrame=fn=>setTimeout(()=>fn(performance.now()),16)
       window.cancelAnimationFrame=clearTimeout
-      Object.defineProperty(navigator,'standalone',{value:mode!=='tab'})
+      Object.defineProperty(navigator,'standalone',{value:mode!=='tab'&&!browser})
       Object.defineProperty(navigator,'maxTouchPoints',{value:5})
+      if(mode.startsWith('window-legacy'))Object.defineProperty(window,'navigation',{value:undefined})
       Object.defineProperty(navigator,'serviceWorker',{value:new EventTarget()})
       window.EventSource=class extends EventTarget{close(){}}
       window.gateReady=window.gateContinuity=true
@@ -143,7 +149,7 @@ func trial(_ mode: String) -> Bool {
           await waitFor(()=>!level&&!goingBack&&!selectedPeer&&!document.body.inert&&$('peers').clientHeight)
           check(!$('sidebar').inert&&!document.body.classList.contains('chatting'),'list hidden')
           check(history.state.level===0&&history.state.consolePage===owner,'wrong list')
-          if(mode==='warm')check(Math.abs($('peers').scrollTop-391)<2,'lost directory scroll')
+          if(mode==='warm'||mode==='window-warm')check(Math.abs($('peers').scrollTop-391)<2,'lost directory scroll')
           say('LIST')
         }
         const rootBack=async()=>{
@@ -222,7 +228,18 @@ func trial(_ mode: String) -> Bool {
           peer='gamma'
           say('SPEND AND LAUNCH')
         }
-        if(mode==='warm'){
+        if(browser)check(!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches&&
+          /iPhone/.test(navigator.userAgent),'wrong window profile')
+        if(duplicate){
+          await waitFor(()=>$('peers').scrollHeight>1000)
+          notify('a')
+        }
+        if(mode==='window-hash'||mode==='window-external'){
+          await waitFor(()=>$('peers').scrollHeight>1000)
+          if(mode==='window-external')await launch('a')
+          else location.hash='reply='+'a'.repeat(32)
+        }
+        if(mode==='warm'||mode==='window-warm'){
           await waitFor(()=>$('peers').scrollHeight>1000)
           $('peers').scrollTop=391
           peer='gamma'
@@ -261,9 +278,23 @@ func trial(_ mode: String) -> Bool {
         }
         $('input').value='unsent'
         $('input').dispatchEvent(new Event('input',{bubbles:true}))
+        const reading=chatLog.scrollTop
+        if(browser)check(reading>0,'missing reading position')
+        if(duplicate){
+          await launch('a')
+          await new Promise(done=>setTimeout(done,200))
+          check(selectedPeer===peer&&!goingBack&&resolves===1,'duplicate moved or reopened the chat')
+        }
         const photo=mode==='pair-photo'
         if(paired){
           $('input').setSelectionRange(1,4)
+          // Let the initial composer layout and tail alignment finish
+          // before setting the user's reading position. The timer-based
+          // requestAnimationFrame shim alone cannot observe that pass.
+          await new Promise(done=>{
+            const layout=new ResizeObserver(()=>{layout.disconnect();done()})
+            layout.observe($('composerWrap'))
+          })
           chatLog.scrollTop=173
           await new Promise(requestAnimationFrame)
           check(Math.abs(chatLog.scrollTop-173)<2,'missing reading position')
@@ -317,7 +348,8 @@ func trial(_ mode: String) -> Bool {
           document.body.inert=true
           dispatchEvent(new Event('gate-suspend'))
         }
-        if(mode==='button')$('back').click()
+        const button=mode==='button'||mode==='window-button'
+        if(button)$('back').click()
         else say('BACK')
         if(mode==='lock'){
           await waitFor(()=>level===0)
@@ -355,21 +387,26 @@ func trial(_ mode: String) -> Bool {
           await list()
         }
         if(['external','cold','warm','again','document'].includes(mode))await rootBack()
-        const unwind=paired&&mode!=='pair-external'
-        check(backs===Number(unwind||mode==='button'||mode==='spent-close'),'unexpected scripted traversal')
+        const unwind=paired&&mode!=='pair-external'||duplicate
+        check(backs===Number(unwind||button||mode==='spent-close'),'unexpected scripted traversal')
         say('OPEN '+peer)
         await waitFor(()=>selectedPeer===peer&&level===1&&$('chat').clientHeight)
         check($('input').value==='unsent','lost draft on re-entry')
+        if(browser){
+          await new Promise(requestAnimationFrame)
+          check(Math.abs(chatLog.scrollTop-reading)<2,'lost reading position on re-entry')
+        }
         say('BACK')
         await list()
         check(resolves===(mode==='external'?3:['again','repeat','hash','pair-newer'].includes(mode)?2:1),'extra resolve')
-        say('DONE')
+        say(mode==='window-previous'?'LEAVE':'DONE')
       })
     }
     """
     config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 402, height: 874), configuration: config)
-    let prior = URL(string: outside ? "webtest://other/start" : "about:blank")!
+    if browser { view.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148" }
+    let prior = URL(string: (outside || previous) ? "webtest://other/start" : "about:blank")!
     if mode != "first" {
         view.load(URLRequest(url: prior))
         spin(3) { view.url == prior && !view.isLoading }
@@ -377,12 +414,12 @@ func trial(_ mode: String) -> Bool {
     }
     let target = URL(string: "webtest://lab/")!
     let cold = URL(string: target.absoluteString + "#reply=" + String(repeating: "a", count: 32))!
-    let clean = spent || paired || outside || ["warm","manual","reload"].contains(mode)
+    let clean = spent || paired || duplicate || outside || ["warm","window-warm","window-hash","window-external","manual","reload"].contains(mode)
     let redirect = URL(string:"webtest://other/redirect")!
     view.load(URLRequest(url: mode == "replace" ? redirect : clean ? target : cold))
     let stack = view.backForwardList
     func back() -> Bool {
-        if mode == "spent-indexed", let item = stack.backItem { return view.go(to: item) != nil }
+        if ["spent-indexed","window-indexed"].contains(mode), let item = stack.backItem { return view.go(to: item) != nil }
         return view.goBack() != nil
     }
     // Inspect the viewer exit and every later traversal, not the transient
@@ -417,7 +454,7 @@ func trial(_ mode: String) -> Bool {
                 spin(1) { stack.backItem?.url == prior }
                 spin(0.2)
             }
-            guard outside, view.url == target, back() else { return false }
+            guard outside || previous, view.url == target, back() else { return false }
             spin(2) { view.url == prior && !view.isLoading && lab.trace.contains("LEFT DOCUMENT") }
             let ok = view.url == prior && stack.currentItem?.url == prior && !view.isLoading &&
                 lab.trace.contains("LEFT DOCUMENT") && !lab.failed
@@ -483,9 +520,11 @@ func trial(_ mode: String) -> Bool {
 
 var success = true
 let pairs = ["pair-worker","pair-external","pair-manual","pair-photo","pair-newer","pair-spent"]
-let trials = before ? ["cold","warm"] : args.contains("--pairs") ? pairs :
+let windows = ["window-cold","window-warm","window-button","window-indexed","window-legacy","window-previous",
+               "window-hash","window-external","window-duplicate","window-legacy-duplicate"]
+let trials = before ? ["cold","warm"] : args.contains("--pairs") ? pairs : args.contains("--windows") ? windows :
     ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward","manual","expired","external","reload",
-     "spent","spent-indexed","spent-close","tab","outside","replace","race"] + pairs
+     "spent","spent-indexed","spent-close","tab","outside","replace","race"] + pairs + windows
 for mode in trials {
     if !trial(mode) { success = false }
 }

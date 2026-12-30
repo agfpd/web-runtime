@@ -34,8 +34,11 @@ markScreen(false);
 // made here AND the directory. Use one native joint-history step instead.
 // The inert documents contain no route, code or external resources.
 let replyTrack=null;
+function appleReplyHistory(){
+  return document.documentElement.classList.contains('ios')&&history.length>1;
+}
 function needsReplyFrame(){
-  return installedApp()&&document.documentElement.classList.contains('ios')&&history.length>1;
+  return (installedApp()||!!replyTrack)&&appleReplyHistory();
 }
 function historyFrame(){
   const frame=document.createElement('iframe');
@@ -63,7 +66,7 @@ async function startFrame(frame){
 // the list now also lands in this document. Never re-push on traversal.
 async function prepareDirectory(){
   const nav=window.navigation;
-  if(!needsReplyFrame()||level||document.referrer||nav?.currentEntry?.index!==0||nav.entries().length!==1)return;
+  if(!installedApp()||!appleReplyHistory()||level||document.referrer||nav?.currentEntry?.index!==0||nav.entries().length!==1)return;
   // An ordinary navigation from another origin can also hide its
   // predecessor and suppress the referrer. Leave that Back alone.
   if(nav.activation?.navigationType==='push')return;
@@ -324,7 +327,10 @@ function commitEdge(){
 
 // Push supplies a resolved peer, never a stack index or a URL.
 function canOpenReply(){return !goingBack&&!activeScreen().dialog}
-function needsReplySlot(){return !level&&!spareScreen()&&needsReplyFrame()&&!replyTrack?.atChat}
+// Native Back also skips unactivated pushState entries in an iOS
+// window reporting browser mode. Only a resolved reply can take this
+// path. Never add a directory guard to an ordinary browser window.
+function needsReplySlot(){return !level&&!spareScreen()&&appleReplyHistory()&&!replyTrack?.atChat}
 function enterReplyChat(peer){
   // A notification replaces the current chat; Back goes to the directory.
   if(selectedPeer!==peer){
@@ -352,7 +358,10 @@ function claimReplyFragment(event,duplicate=false){
     // The worker may win before WebKit commits the very same launch.
     // Discard only that extra entry over the *current* view, not the
     // screen the notification originally opened (it may be gone).
-    if(extra&&needsReplyFrame()&&!navigationLocked()&&!goingBack&&
+    // Older WebKit exposes no entry keys. Only unwind a trusted +1
+    // fragment over the resolved chat still owned by its live frame.
+    const overReply=!nav&&added&&level===1&&replyTrack?.atChat&&current.peer===selectedPeer;
+    if((extra||overReply)&&needsReplyFrame()&&!navigationLocked()&&!goingBack&&
        (!current.dialog||current.dialog.open)){
       goingBack=true;
       history.back();

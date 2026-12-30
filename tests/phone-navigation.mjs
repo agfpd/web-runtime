@@ -47,7 +47,7 @@ function fixture(mode){
   }
 }
 
-async function pushedEdge(p,list,installed){
+async function pushedEdge(p,list){
   const initial=await p.evaluate(()=>history.length)
   const stack=()=>p.evaluate(()=>[history.length,history.state.level,location.hash])
   const chat=async peer=>{
@@ -63,7 +63,6 @@ async function pushedEdge(p,list,installed){
     ]),[false,false,false,'',false,1])
   }
   await gesture()
-  if(!installed)return
   assert(await p.evaluate(()=>{
     const frames=document.querySelectorAll('iframe')
     return frames.length===1&&frames[0].hidden&&frames[0].getAttribute('sandbox')===''&&
@@ -312,7 +311,7 @@ try{
       await p.goto(url+'outside')
       await p.goto(url+'#reply='+'b'.repeat(32))
       await p.waitForFunction(()=>selectedPeer==='agent2'&&history.state.level===1)
-      await pushedEdge(p,list,mode!=='tab')
+      await pushedEdge(p,list)
       await p.evaluate(()=>history.back())
       await list()
       await p.tap('.peer[data-peer="agent1"]')
@@ -321,7 +320,9 @@ try{
       assert.equal(await p.evaluate(()=>touch('touchstart',6)),false,'Push into a manual chat stays native')
       await p.goBack()
       await list()
-      assert.deepEqual(await p.evaluate(()=>pops),mode==='tab'?[0,0]:[0])
+      // The push's native step traverses the child. Only the manual
+      // chat traversal should also emit a top-level popstate.
+      assert.deepEqual(await p.evaluate(()=>pops),[0])
       assert.equal(await p.locator('iframe').count(),0)
       // A known page behind the list must remain one Back away, even
       // when the app was launched standalone and just handled a push.
