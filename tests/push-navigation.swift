@@ -47,6 +47,7 @@ func trial(_ mode: String) -> Bool {
     let script = """
     if (location.protocol==='webtest:') {
       const mode='\(mode)'
+      const expectedDepth=mode==='first'?2:\(before ? 3 : 4)
       const say=s=>webkit.messageHandlers.note.postMessage(s)
       const check=(ok,why)=>{if(!ok){say('FAIL '+why);throw Error(why)}}
       addEventListener('error',e=>say('FAIL '+e.message))
@@ -70,6 +71,7 @@ func trial(_ mode: String) -> Bool {
         const route=new URL(path,location.href).pathname
         if(route==='/api/gate-push/resolve'){
           resolves++
+          if(mode==='expired')return Response.json({},{status:404})
           const second=JSON.parse(init.body).route==='b'.repeat(32)
           say(second?'resolve:B':'resolve:A')
           return Response.json({peer:second?'gamma':'beta',id:second?112:12})
@@ -115,6 +117,31 @@ func trial(_ mode: String) -> Bool {
           if(mode==='warm')check(Math.abs($('peers').scrollTop-391)<2,'lost directory scroll')
           say('LIST')
         }
+        const rootBack=async()=>{
+          const scroll=$('peers').scrollTop,depth=history.length
+          say('ROOT BACK')
+          await new Promise(done=>addEventListener('checked-root',done,{once:true}))
+          await list()
+          check(history.length===depth&&$('peers').scrollTop===scroll,'root moved or grew')
+        }
+        if(['manual','expired'].includes(mode)){
+          await waitFor(()=>$('peers').scrollHeight>1000&&!window.gatePendingReply())
+          $('peers').scrollTop=391
+          if(mode==='manual'){
+            say('OPEN beta')
+            await waitFor(()=>level===1&&selectedPeer==='beta')
+            say('BACK')
+            await list()
+          }
+          await rootBack()
+          say('OPEN gamma')
+          await waitFor(()=>level===1&&selectedPeer==='gamma')
+          say('BACK')
+          await list()
+          check(resolves===Number(mode==='expired')&&!backs,'unexpected resolve or Back')
+          say('DONE')
+          return
+        }
         const target=async peer=>{
           const id=peer==='gamma'?112:12
           await waitFor(()=>selectedPeer===peer&&chatLog.querySelector('.push-target')?.dataset.row===String(id))
@@ -122,7 +149,7 @@ func trial(_ mode: String) -> Bool {
           check(row.top>0&&row.bottom<innerHeight,'target offscreen')
           check(!navigator.userActivation?.hasBeenActive,'unexpected activation')
           check(owner&&history.state.consolePage===owner&&level===1&&!location.hash,'wrong chat')
-          check(history.length===(mode==='first'?2:3),'extra or missing entry')
+          check(history.length===expectedDepth,'extra or missing entry')
           say('TARGET '+id)
         }
         let peer='beta'
@@ -133,6 +160,17 @@ func trial(_ mode: String) -> Bool {
           notify()
         }
         await target(peer)
+        if(mode==='external'){
+          // Unlike location.hash, an external launch may not dispatch a
+          // cancelable navigate. Repeat to catch a stale Forward entry.
+          for(const c of ['b','c']){
+            say('BACK')
+            await list()
+            say('LAUNCH '+c)
+            peer=c==='b'?'gamma':'beta'
+            await target(peer)
+          }
+        }
         if(['repeat','again','hash'].includes(mode)){
           if(mode!=='repeat'){say('BACK');await list()}
           peer='gamma'
@@ -155,7 +193,7 @@ func trial(_ mode: String) -> Bool {
           say('DOCUMENT')
           await waitFor(()=>level===2&&$('docViewer').open&&
             document.querySelector('#docContent.md strong')?.textContent==='Проверка')
-          check($('docClose').getClientRects().length&&history.length===4,'wrong reader screen')
+          check($('docClose').getClientRects().length&&history.length===expectedDepth+1,'wrong reader screen')
           say('BACK')
           await waitFor(()=>level===1&&!$('docViewer').open&&!goingBack)
           check(history.state.consolePage===owner&&history.state.level===1&&selectedPeer===peer,'reader lost chat')
@@ -174,20 +212,21 @@ func trial(_ mode: String) -> Bool {
           dispatchEvent(new Event('gate-resume'))
         }
         await list()
-        if(mode==='forward'){
+        if(mode==='forward'||mode==='external'){
           say('FORWARD')
           await waitFor(()=>selectedPeer===peer&&level===1)
           check($('input').value==='unsent','lost draft on Forward')
           say('BACK')
           await list()
         }
+        if(['external','cold','warm','again','document'].includes(mode))await rootBack()
         check(backs===Number(mode==='button'),'unexpected scripted traversal')
         say('OPEN '+peer)
         await waitFor(()=>selectedPeer===peer&&level===1&&$('chat').clientHeight)
         check($('input').value==='unsent','lost draft on re-entry')
         say('BACK')
         await list()
-        check(resolves===(['again','repeat','hash'].includes(mode)?2:1),'extra resolve')
+        check(resolves===(mode==='external'?3:['again','repeat','hash'].includes(mode)?2:1),'extra resolve')
         say('DONE')
       })
     }
@@ -202,7 +241,7 @@ func trial(_ mode: String) -> Bool {
     }
     let target = URL(string: "webtest://lab/")!
     let cold = URL(string: target.absoluteString + "#reply=" + String(repeating: "a", count: 32))!
-    view.load(URLRequest(url: mode == "warm" ? target : cold))
+    view.load(URLRequest(url: ["warm","manual"].contains(mode) ? target : cold))
     var handled = 0
     while true {
         spin(5) { lab.trace.count > handled || view.url == prior && lab.trace.contains("BACK") }
@@ -212,6 +251,20 @@ func trial(_ mode: String) -> Bool {
         if event == "DONE" || event == "LEFT DOCUMENT" { break }
         if event == "BACK", view.goBack() == nil { break }
         if event == "FORWARD", view.goForward() == nil { break }
+        if event.hasPrefix("LAUNCH ") {
+            let locator = String(repeating: String(event.suffix(1)), count: 32)
+            view.load(URLRequest(url: URL(string: target.absoluteString + "#reply=" + locator)!))
+        }
+        if event == "ROOT BACK" {
+            guard view.backForwardList.backList.map({ $0.url }) == [prior,target],
+                  view.goBack() != nil else { print("FAIL root stack", mode, lab.trace); return false }
+            spin(2) { view.backForwardList.backItem?.url == prior || view.url == prior }
+            spin(0.2)
+            guard view.url == target && view.backForwardList.backList.map({ $0.url }) == [prior] else {
+                print("FAIL root destination", mode, lab.trace); return false
+            }
+            view.evaluateJavaScript("dispatchEvent(new Event('checked-root'))")
+        }
         // Only intentional manual actions, never the notification itself.
         if event == "DIALOG" { view.evaluateJavaScript("present($('settings'))") }
         if event == "DOCUMENT" { view.evaluateJavaScript("openDocument(12,currentFile('beta',12,0))") }
@@ -230,7 +283,7 @@ func trial(_ mode: String) -> Bool {
 }
 
 var success = true
-let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward"]
+let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward","manual","expired","external"]
 for mode in trials {
     if !trial(mode) { success = false }
 }

@@ -1,6 +1,6 @@
 {
   "name": "@agfpd/web-runtime",
-  "version": "0.22.79",
+  "version": "0.22.80",
   "description": "Web runtime-router for IAP peers: the owner's browser console (fleet panel + peer chat).",
   "license": "Apache-2.0",
   "repository": {

@@ -10,6 +10,7 @@ import { loadLimits } from '../fleet/limits.js';
 import { loadSnapshot, scheduleSnapshotRefetch } from '../fleet/snapshot.js';
 import { historyFailed, loadPeerHistory, loadRecent } from '../history/pages.js';
 import { openInbox } from '../history/unread.js';
+import { directoryReady } from '../navigation/screens.js';
 import { selectedPeer } from '../navigation/select.js';
 import { initNotices, loadNotices } from '../notices/notices.js';
 import { initPush } from '../push/init.js';
@@ -62,6 +63,8 @@ async function bootstrap(){
       if(!valid())return;
       temporary=interrupted||!res||res.status===408||res.status===429||res.status>=500;
       if(body){
+        await directoryReady;
+        if(!valid())return;
         if(!await loadMeta(body,valid))break;
         scheduleViewport();
         loadSnapshot();

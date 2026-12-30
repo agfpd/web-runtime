@@ -10009,11 +10009,57 @@ markScreen(false);
 // A notification click is not an activation in the page. With an older
 // document behind the directory WebKit's UI Back can skip a pushState
 // made here AND the directory. Use one native joint-history step instead.
-// The two inert documents contain no route, code or external resources.
+// The inert documents contain no route, code or external resources.
 let replyTrack=null;
 function needsReplyFrame(){
   return installedApp()&&document.documentElement.classList.contains('ios')&&history.length>1;
 }
+function historyFrame(){
+  const frame=document.createElement('iframe');
+  frame.hidden=true;
+  frame.setAttribute('sandbox','');
+  return frame;
+}
+function framePage(frame,title){
+  return new Promise(done=>{
+    frame.addEventListener('load',done,{once:true});
+    frame.srcdoc='<title>'+title+'</title>';
+    if(!frame.isConnected)document.body.append(frame);
+  });
+}
+async function startFrame(frame){
+  await framePage(frame,'Directory');
+  // Navigating inside the initial load replaces the first document.
+  await new Promise(done=>setTimeout(done,0));
+}
+
+// An installed launch can have a hidden predecessor (e.g. about:blank).
+// Give the directory its own native position *before* any reply. Otherwise
+// a second external fragment after Back can reuse the old chat's entry,
+// replay the locator on Back and leave the app. A single extra Back from
+// the list now also lands in this document. Never re-push on traversal.
+async function prepareDirectory(){
+  const nav=window.navigation;
+  if(!needsReplyFrame()||level||document.referrer||nav?.currentEntry?.index!==0||nav.entries().length!==1)return;
+  const launch=performance.getEntriesByType('navigation')[0]?.type;
+  if(launch!=='navigate'&&!(launch==='reload'&&history.length===2))return;
+  const frame=historyFrame();
+  // This must finish before the first row becomes interactive, but
+  // an unavailable child frame must never block startup.
+  let timer;
+  const timeout=new Promise(done=>{
+    timer=setTimeout(()=>{frame.remove();done()},1500);
+  });
+  try{
+    await Promise.race([startFrame(frame),timeout]);
+    if(!frame.isConnected||level||goingBack||history.state?.consolePage!==navId)return frame.remove();
+    await Promise.race([framePage(frame,'List'),timeout]);
+    // The parent may expose the old chat state again at the landing.
+    frame.onload=e=>{if(e.isTrusted&&!level)markScreen(false)};
+  }finally{clearTimeout(timer)}
+}
+let directoryReady;
+document.addEventListener('DOMContentLoaded',()=>{directoryReady=prepareDirectory()},{once:true});
 function dropReplyTrack(){
   replyTrack?.frame.remove();
   replyTrack=null;
@@ -10021,25 +10067,15 @@ function dropReplyTrack(){
 async function reserveReplyScreen(stillValid, retry){
   if(replyTrack?.opening)return;
   dropReplyTrack();
-  const frame=document.createElement('iframe');
+  const frame=historyFrame();
   const track=replyTrack={frame,opening:true,atChat:false};
-  frame.hidden=true;
-  frame.setAttribute('sandbox','');
-  const loaded=()=>new Promise(done=>frame.addEventListener('load',done,{once:true}));
-  const directory=loaded();
-  frame.srcdoc='<title>Directory</title>';
-  document.body.append(frame);
-  await directory;
-  // Navigating inside the initial load replaces the first document.
-  await new Promise(done=>setTimeout(done,0));
+  await startFrame(frame);
   if(track!==replyTrack)return;
   if(level||!stillValid()){
     dropReplyTrack();
     return retry();
   }
-  const chat=loaded();
-  frame.srcdoc='<title>Chat</title>';
-  await chat;
+  await framePage(frame,'Chat');
   if(track!==replyTrack)return;
   track.opening=false;
   track.atChat=true;
@@ -10061,12 +10097,15 @@ function saveDirectory(){
   screen.list=$('peers').scrollTop;
   screen.side=$('sidebar').scrollTop;
 }
+function spareScreen(){
+  return !level&&history.state?.consolePage===navId&&history.state.spare===true;
+}
 function enterScreen(screen){
   blockedRoute=null;
   cancelEdge();
   // Selecting from settings replaces the dismissed sheet, not the list.
   const previous=screens[level];
-  const reuse=!level&&history.state?.consolePage===navId&&history.state.spare===true;
+  const reuse=spareScreen();
   if(!level&&!reuse)dropReplyTrack();
   const replace=previous.dialog&&!previous.dialog.open;
   if(replace&&goingBack){
@@ -10199,7 +10238,7 @@ function commitEdge(){
 
 // Push supplies a resolved peer, never a stack index or a URL.
 function canOpenReply(){return !goingBack&&!activeScreen().dialog}
-function needsReplySlot(){return !level&&needsReplyFrame()&&!replyTrack?.atChat}
+function needsReplySlot(){return !level&&!spareScreen()&&needsReplyFrame()&&!replyTrack?.atChat}
 function enterReplyChat(peer){
   // A notification replaces the current chat; Back goes to the directory.
   if(selectedPeer!==peer){
@@ -10223,8 +10262,13 @@ function claimReplyFragment(event){
     history.back();
     return;
   }
-  if(added&&!level&&!needsReplyFrame()){
-    markScreen(false,true); // claim this slot, do not push a second one on resolve
+  // WK can deliver an external launch directly to hashchange without a
+  // cancelable navigate. A distinct adjacent entry already replaced Forward:
+  // reuse it. Popping it and creating a child step instead can leave WebKit
+  // reusing the same parent key on the next launch.
+  if(added&&!level&&(!needsReplyFrame()||nav?.currentEntry?.key&&nav.currentEntry.key!==current.entryKey)){
+    dropReplyTrack();
+    markScreen(false,true);
   }else if(added&&(!level||level===1&&current.peer&&!current.dialog)){
     return {key:nav?.currentEntry?.key,screen:current};
   }else if(event&&history.state==null){
@@ -12078,6 +12122,8 @@ async function bootstrap(){
       if(!valid())return;
       temporary=interrupted||!res||res.status===408||res.status===429||res.status>=500;
       if(body){
+        await directoryReady;
+        if(!valid())return;
         if(!await loadMeta(body,valid))break;
         scheduleViewport();
         loadSnapshot();

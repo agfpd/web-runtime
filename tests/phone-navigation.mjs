@@ -323,6 +323,11 @@ try{
       await list()
       assert.deepEqual(await p.evaluate(()=>pops),mode==='tab'?[0,0]:[0])
       assert.equal(await p.locator('iframe').count(),0)
+      // A known page behind the list must remain one Back away, even
+      // when the app was launched standalone and just handled a push.
+      await p.goBack()
+      assert.equal(p.url(),url+'outside')
+      assert.equal(await p.textContent('p'),'Outside')
       assert.deepEqual(errors,[])
       await p.close()
       continue

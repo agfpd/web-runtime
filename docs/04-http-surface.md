@@ -232,17 +232,26 @@ the chat nor tries to cancel the edge gesture. In an installed app a
 notification can open a chat without page interaction. With an older
 entry before the directory, WebKit's UI Back can then skip both the
 scripted chat entry and the directory, even when history.back() works.
-For this path the app instead makes one joint session history step
-between two static documents in a hidden, fully sandboxed iframe.
-Neither document contains scripts, links, locators or chat data.
-Traversing the frame restores the corresponding view in the original
-page, keeping drafts and reading positions in memory. A new manual
-route from the directory discards the frame. A new same-page reply
-fragment can be handled before it adds its own entry. Manual chats
-and browser tabs keep their normal history.
+For this path the app uses a joint session history step between two
+static documents in a hidden, fully sandboxed iframe. Neither contains
+scripts, links, locators or chat data. Traversing it restores the view
+in the original page, keeping drafts and reading positions in memory.
+A manual route from the directory discards the reply frame. If an
+external launch already added a distinct, adjacent same-document step
+above the directory, that step becomes the chat instead.
+
+Some standalone launches have an opaque predecessor (such as
+`about:blank`). With no referrer and just the launch entry visible to
+the Navigation API, the list gets one separate sandboxed step at startup.
+This keeps a repeated external launch from inheriting a stale chat entry
+and gives an extra Back from the list a live landing. It is finite: no
+re-push or automatic Forward on Back. Browser tabs, first entries without
+a predecessor and known previous pages do not get this extra step.
 
 The Swift check uses WKWebView.goBack() with no preceding touch and
-requires a usable list, re-entry and another Back. Use `--before` only
+requires a usable list, re-entry and another Back. It also launches
+successive fragments from outside the page, not just from JS, checking
+resolve counts, stack depth and the live directory. Use `--before` only
 to diagnose skipping in an older build. This is not a physical iPhone.
 Other installed clients retain the edge fallback. If history changes while the gateway
 protects the page, the client reconciles only the current same-document
