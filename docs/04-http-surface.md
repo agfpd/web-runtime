@@ -253,6 +253,13 @@ top-level key: adding a child there can turn a subsequent viewer Back
 into a navigation to `about:srcdoc`. Drafts and attachments never enter
 history. Browser tabs do not get a directory step.
 
+An external fragment and a worker handoff can arrive in either order.
+The duplicate must not resolve again or override a more recent choice.
+If WebKit already committed that fragment in the installed app, remove
+only the extra step immediately above the still-active screen. Verify
+the trusted URL transition, both same-document entries, the previous
+key and its recorded index; key equality alone is not enough.
+
 The Swift check uses WKWebView.goBack() with no preceding touch and
 requires a usable list, re-entry and another Back. It also launches
 successive fragments from outside the page, checks both native traversal

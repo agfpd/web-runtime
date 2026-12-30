@@ -20,7 +20,9 @@ function markScreen(push,spare=false){
     history[push?'pushState':'replaceState']({consolePage:navId,level,spare},'');
     // A reserved slot must not replace the directory's key.
     if(!spare){
-      screens[level].entryKey=window.navigation?.currentEntry?.key;
+      const entry=window.navigation?.currentEntry;
+      screens[level].entryKey=entry?.key;
+      screens[level].entryIndex=entry?.index;
       screens[level].depth=history.length;
     }
     return true;
@@ -335,12 +337,28 @@ function claimReplyFragment(event,duplicate=false){
   const current=screens[level],nav=window.navigation;
   // A cold #reply is part of the initial document. A warm navigation
   // can instead have *already* pushed a same-document fragment.
-  const prior=event&&nav?.entries()[nav.currentEntry?.index-1];
+  const entry=nav?.currentEntry;
+  const prior=event&&nav?.entries()[entry?.index-1];
   const incoming=event?.isTrusted&&event.newURL===location.href&&event.oldURL===location.href.split('#')[0];
   const added=incoming&&history.state==null&&
     (current.entryKey?prior?.sameDocument&&prior.key===current.entryKey:history.length===current.depth+1);
+  // WK may copy the key and state onto the fragment. Check both
+  // adjacent positions and URLs before stripping the locator.
+  const extra=duplicate&&incoming&&entry?.sameDocument&&entry.url===event.newURL&&
+    prior?.sameDocument&&prior.url===event.oldURL&&current.entryKey&&
+    prior.key===current.entryKey&&prior.index===current.entryIndex&&entry.index===prior.index+1;
   history.replaceState(history.state,'',location.pathname+location.search);
-  if(duplicate)return;
+  if(duplicate){
+    // The worker may win before WebKit commits the very same launch.
+    // Discard only that extra entry over the *current* view, not the
+    // screen the notification originally opened (it may be gone).
+    if(extra&&needsReplyFrame()&&!navigationLocked()&&!goingBack&&
+       (!current.dialog||current.dialog.open)){
+      goingBack=true;
+      history.back();
+    }
+    return;
+  }
   // After consuming the very first child step WK can give a new external
   // fragment the directory's key AND state. Adding another child there
   // can expose about:srcdoc as the top-level destination on viewer Back.

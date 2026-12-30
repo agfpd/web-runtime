@@ -1,4 +1,4 @@
-// macOS: swift tests/push-navigation.swift [package-root] [--before]
+// macOS: swift tests/push-navigation.swift [package-root] [--before | --pairs]
 // System WKWebView's UI-process Back may skip entries that history.back()
 // visits. Require the native destination without injecting a touch event.
 // This tests the system history policy, not the iPhone compositor.
@@ -8,7 +8,7 @@ import WebKit
 
 let args = CommandLine.arguments.dropFirst()
 let before = args.contains("--before")
-let root = args.first { $0 != "--before" } ?? "."
+let root = args.first { $0 != "--before" && $0 != "--pairs" } ?? "."
 let html = try String(contentsOfFile: root + "/src/client.html", encoding: .utf8)
 _ = NSApplication.shared
 
@@ -40,6 +40,7 @@ func spin(_ seconds: Double, until condition: () -> Bool = { false }) {
 func trial(_ mode: String) -> Bool {
     let outside = ["tab","outside","replace"].contains(mode)
     let spent = mode.hasPrefix("spent")
+    let paired = mode.hasPrefix("pair-")
     let lab = Lab()
     let config = WKWebViewConfiguration()
     if #available(macOS 14, *) { config.preferences.inactiveSchedulingPolicy = .none }
@@ -52,6 +53,7 @@ func trial(_ mode: String) -> Bool {
     if (location.protocol==='webtest:'&&location.host==='lab') {
       const mode='\(mode)'
       const spent=\(spent)
+      const paired=\(paired)
       const expectedDepth=mode==='first'?2:\(before ? 3 : 4)
       const say=s=>webkit.messageHandlers.note.postMessage(s)
       const check=(ok,why)=>{if(!ok){say('FAIL '+why);throw Error(why)}}
@@ -69,6 +71,7 @@ func trial(_ mode: String) -> Bool {
       const sessionFamily=window.gateVerifiedFamily='a'.repeat(32)
       const report={index:0,name:'report.txt',token:'c'.repeat(64)}
       let resolves=0, backs=0
+      const resolved=new Set()
       const back=history.back
       history.back=function(){backs++;return back.call(this)}
       addEventListener('pagehide',()=>say('LEFT DOCUMENT'))
@@ -78,7 +81,10 @@ func trial(_ mode: String) -> Bool {
           resolves++
           if(spent)check(resolves===1,'replayed locator')
           if(mode==='expired')return Response.json({},{status:404})
-          const second=JSON.parse(init.body).route==='b'.repeat(32)
+          const locator=JSON.parse(init.body).route
+          if(paired)check(!resolved.has(locator),'duplicate resolve')
+          resolved.add(locator)
+          const second=locator==='b'.repeat(32)
           say(second?'resolve:B':'resolve:A')
           return Response.json({peer:second?'gamma':'beta',id:second?112:12})
         }
@@ -104,12 +110,29 @@ func trial(_ mode: String) -> Bool {
         }
         return Response.json(rows[route]||{})
       }
-      function notify(){
+      function notify(letter='b'){
+        let ack=false
+        if(paired)say('WORKER '+letter)
         const event=new Event('message')
-        Object.assign(event,{origin:location.origin,ports:[],source:{scriptURL:new URL('/gate-sw.js',location.origin).href},
-          data:{type:'gate-reply',route:'b'.repeat(32)}})
+        Object.assign(event,{origin:location.origin,ports:[{postMessage:r=>{ack=r.ok===true}}],
+          source:{scriptURL:new URL('/gate-sw.js',location.origin).href},
+          data:{type:'gate-reply',route:letter.repeat(32)}})
         navigator.serviceWorker.dispatchEvent(event)
+        if(paired)check(ack,'missing worker ACK')
         dispatchEvent(new Event('focus'))
+      }
+      // A native launch need not fire a cancelable navigate event. Wait
+      // for that specific incoming hash, not for an assumed history.back().
+      function launch(letter){
+        return new Promise(done=>{
+          function arrived(e){
+            if(!e.isTrusted||new URL(e.newURL).hash!=='#reply='+letter.repeat(32))return
+            removeEventListener('hashchange',arrived)
+            done()
+          }
+          addEventListener('hashchange',arrived)
+          say('LAUNCH '+letter)
+        })
       }
       async function waitFor(ready){
         while(!ready())await new Promise(resolve=>setTimeout(resolve,25))
@@ -125,8 +148,15 @@ func trial(_ mode: String) -> Bool {
         }
         const rootBack=async()=>{
           const scroll=$('peers').scrollTop,depth=history.length
+          const landed=new Promise(done=>{
+            // A host callback would grant activation before the worker
+            // handoff. In that trial observe the directory child itself.
+            if(mode==='pair-spent')document.querySelector('iframe').addEventListener('load',
+              ()=>requestAnimationFrame(done),{once:true})
+            else addEventListener('checked-root',done,{once:true})
+          })
           say('ROOT BACK')
-          await new Promise(done=>addEventListener('checked-root',done,{once:true}))
+          await landed
           await list()
           check(history.length===depth&&$('peers').scrollTop===scroll,'root moved or grew')
         }
@@ -176,6 +206,12 @@ func trial(_ mode: String) -> Bool {
           say('TARGET '+id)
         }
         let peer='beta'
+        if(paired){
+          await waitFor(()=>$('peers').scrollHeight>1000)
+          if(mode==='pair-spent')await rootBack()
+          if(mode==='pair-external')await launch('a')
+          else notify('a')
+        }
         if(spent||\(outside)){
           await waitFor(()=>$('peers').scrollHeight>1000)
           await list()
@@ -193,6 +229,18 @@ func trial(_ mode: String) -> Bool {
           notify()
         }
         await target(peer)
+        if(mode==='pair-manual'||mode==='pair-photo'){
+          say('BACK')
+          await list()
+          peer='gamma'
+          say('OPEN '+peer)
+          await waitFor(()=>level===1&&selectedPeer===peer&&chatLog.dataset.peer===peer&&
+            chatLog.scrollHeight>chatLog.clientHeight+200)
+        }else if(mode==='pair-newer'){
+          peer='gamma'
+          notify('b')
+          await target(peer)
+        }
         if(mode==='external'){
           // Unlike location.hash, an external launch may not dispatch a
           // cancelable navigate. Repeat to catch a stale Forward entry.
@@ -213,15 +261,38 @@ func trial(_ mode: String) -> Bool {
         }
         $('input').value='unsent'
         $('input').dispatchEvent(new Event('input',{bubbles:true}))
-        if(spent){
+        const photo=mode==='pair-photo'
+        if(paired){
+          $('input').setSelectionRange(1,4)
+          chatLog.scrollTop=173
+          await new Promise(requestAnimationFrame)
+          check(Math.abs(chatLog.scrollTop-173)<2,'missing reading position')
+        }
+        if(spent||paired){
           const scroll=chatLog.scrollTop
-          say('VIEWER')
-          await waitFor(()=>level===2&&$('viewer').open&&$('viewerPhoto').naturalWidth===32)
-          say(mode==='spent-close'?'CLOSE VIEWER':'BACK')
-          await waitFor(()=>level===1&&!$('viewer').open&&!goingBack)
-          check(history.state?.consolePage===owner&&history.state.level===1&&
-            selectedPeer===peer&&$('chat').clientHeight&&$('input').value==='unsent'&&
-            Math.abs(chatLog.scrollTop-scroll)<2,'viewer lost chat, draft or position')
+          if(spent||photo){
+            say('VIEWER')
+            await waitFor(()=>level===2&&$('viewer').open&&$('viewerPhoto').naturalWidth===32)
+          }
+          if(paired){
+            if(mode==='pair-external')notify('a')
+            else await launch('a')
+            await new Promise(done=>setTimeout(done,200))
+            check(!location.hash&&!goingBack&&!window.gatePendingReply(),'unsettled duplicate')
+            check(selectedPeer===peer&&chatLog.dataset.peer===peer&&$('input').value==='unsent'&&
+              $('input').selectionStart===1&&$('input').selectionEnd===4&&Math.abs(chatLog.scrollTop-scroll)<2,
+              'duplicate changed chat, draft, selection or position')
+            check(level===(photo?2:1)&&$('viewer').open===photo&&(!photo||$('viewerPhoto').naturalWidth===32),
+              'duplicate changed screen')
+          }
+          if(spent||photo){
+            say(mode==='spent-close'?'CLOSE VIEWER':'BACK')
+            await waitFor(()=>level===1&&!$('viewer').open&&!goingBack)
+            check(history.state?.consolePage===owner&&history.state.level===1&&
+              selectedPeer===peer&&$('chat').clientHeight&&$('input').value==='unsent'&&
+              Math.abs(chatLog.scrollTop-scroll)<2,'viewer lost chat, draft or position')
+            if(photo)say('CHAT '+peer)
+          }
         }
         if(mode==='dialog'){
           say('DIALOG')
@@ -284,13 +355,14 @@ func trial(_ mode: String) -> Bool {
           await list()
         }
         if(['external','cold','warm','again','document'].includes(mode))await rootBack()
-        check(backs===Number(mode==='button'||mode==='spent-close'),'unexpected scripted traversal')
+        const unwind=paired&&mode!=='pair-external'
+        check(backs===Number(unwind||mode==='button'||mode==='spent-close'),'unexpected scripted traversal')
         say('OPEN '+peer)
         await waitFor(()=>selectedPeer===peer&&level===1&&$('chat').clientHeight)
         check($('input').value==='unsent','lost draft on re-entry')
         say('BACK')
         await list()
-        check(resolves===(mode==='external'?3:['again','repeat','hash'].includes(mode)?2:1),'extra resolve')
+        check(resolves===(mode==='external'?3:['again','repeat','hash','pair-newer'].includes(mode)?2:1),'extra resolve')
         say('DONE')
       })
     }
@@ -305,7 +377,7 @@ func trial(_ mode: String) -> Bool {
     }
     let target = URL(string: "webtest://lab/")!
     let cold = URL(string: target.absoluteString + "#reply=" + String(repeating: "a", count: 32))!
-    let clean = spent || outside || ["warm","manual","reload"].contains(mode)
+    let clean = spent || paired || outside || ["warm","manual","reload"].contains(mode)
     let redirect = URL(string:"webtest://other/redirect")!
     view.load(URLRequest(url: mode == "replace" ? redirect : clean ? target : cold))
     let stack = view.backForwardList
@@ -325,6 +397,9 @@ func trial(_ mode: String) -> Bool {
     while true {
         spin(5) { lab.trace.count > handled || alias() || view.url == prior && lab.trace.contains("BACK") }
         if alias() { print("FAIL child URL", mode, lab.trace); return false }
+        if paired && lab.trace.count == handled && lab.trace.last == "BACK" {
+            print("FAIL one Back did not restore the previous screen", mode, lab.trace); return false
+        }
         if lab.failed || lab.trace.count == handled { break }
         let event = lab.trace[handled]
         handled += 1
@@ -334,7 +409,7 @@ func trial(_ mode: String) -> Bool {
                   view.reload() != nil else { return false }
         }
         if event == "LEFT DOCUMENT" && mode != "reload" { break }
-        if spent && (event == "BACK" || event == "CLOSE VIEWER") { leavingViewer = true }
+        if (spent || mode == "pair-photo") && (event == "BACK" || event == "CLOSE VIEWER") { leavingViewer = true }
         if event == "BACK", !back() { break }
         if event == "LEAVE" {
             if mode == "replace" && stack.backItem?.url == target {
@@ -368,6 +443,7 @@ func trial(_ mode: String) -> Bool {
         if event == "ROOT BACK" {
             guard view.backForwardList.backList.map({ $0.url }) == [prior,target],
                   view.goBack() != nil else { print("FAIL root stack", mode, lab.trace); return false }
+            if mode == "pair-spent" { continue }
             spin(2) { view.backForwardList.backItem?.url == prior || view.url == prior }
             spin(0.2)
             guard view.url == target && view.backForwardList.backList.map({ $0.url }) == [prior] else {
@@ -400,14 +476,16 @@ func trial(_ mode: String) -> Bool {
         return true
     }
     let reloads = mode == "reload" ? 1 : 0
-    return !lab.failed && view.url == target && (!spent || stack.currentItem?.url == target) && lab.trace.last == "DONE" &&
+    return !lab.failed && view.url == target && (!(spent || paired) || stack.currentItem?.url == target) && lab.trace.last == "DONE" &&
         lab.trace.filter { $0 == "RELOAD" }.count == reloads &&
         lab.trace.filter { $0 == "LEFT DOCUMENT" }.count == reloads
 }
 
 var success = true
-let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward","manual","expired","external","reload",
-    "spent","spent-indexed","spent-close","tab","outside","replace","race"]
+let pairs = ["pair-worker","pair-external","pair-manual","pair-photo","pair-newer","pair-spent"]
+let trials = before ? ["cold","warm"] : args.contains("--pairs") ? pairs :
+    ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward","manual","expired","external","reload",
+     "spent","spent-indexed","spent-close","tab","outside","replace","race"] + pairs
 for mode in trials {
     if !trial(mode) { success = false }
 }
