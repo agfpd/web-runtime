@@ -124,10 +124,14 @@ func trial(_ mode: String) -> Bool {
           await list()
           check(history.length===depth&&$('peers').scrollTop===scroll,'root moved or grew')
         }
-        if(['manual','expired'].includes(mode)){
+        if(['manual','expired','reload'].includes(mode)){
           await waitFor(()=>$('peers').scrollHeight>1000&&!window.gatePendingReply())
+          if(mode==='reload'&&performance.getEntriesByType('navigation')[0].type==='navigate'){
+            say('RELOAD')
+            return
+          }
           $('peers').scrollTop=391
-          if(mode==='manual'){
+          if(mode!=='expired'){
             say('OPEN beta')
             await waitFor(()=>level===1&&selectedPeer==='beta')
             say('BACK')
@@ -241,14 +245,19 @@ func trial(_ mode: String) -> Bool {
     }
     let target = URL(string: "webtest://lab/")!
     let cold = URL(string: target.absoluteString + "#reply=" + String(repeating: "a", count: 32))!
-    view.load(URLRequest(url: ["warm","manual"].contains(mode) ? target : cold))
+    view.load(URLRequest(url: ["warm","manual","reload"].contains(mode) ? target : cold))
     var handled = 0
     while true {
         spin(5) { lab.trace.count > handled || view.url == prior && lab.trace.contains("BACK") }
         if lab.failed || lab.trace.count == handled { break }
         let event = lab.trace[handled]
         handled += 1
-        if event == "DONE" || event == "LEFT DOCUMENT" { break }
+        if event == "DONE" { break }
+        if event == "RELOAD" {
+            guard view.backForwardList.backList.map({ $0.url }) == [prior,target],
+                  view.reload() != nil else { return false }
+        }
+        if event == "LEFT DOCUMENT" && mode != "reload" { break }
         if event == "BACK", view.goBack() == nil { break }
         if event == "FORWARD", view.goForward() == nil { break }
         if event.hasPrefix("LAUNCH ") {
@@ -279,11 +288,14 @@ func trial(_ mode: String) -> Bool {
         print("Reproduced native skip")
         return true
     }
-    return !lab.failed && view.url == target && lab.trace.last == "DONE" && !lab.trace.contains("LEFT DOCUMENT")
+    let reloads = mode == "reload" ? 1 : 0
+    return !lab.failed && view.url == target && lab.trace.last == "DONE" &&
+        lab.trace.filter { $0 == "RELOAD" }.count == reloads &&
+        lab.trace.filter { $0 == "LEFT DOCUMENT" }.count == reloads
 }
 
 var success = true
-let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward","manual","expired","external"]
+let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward","manual","expired","external","reload"]
 for mode in trials {
     if !trial(mode) { success = false }
 }

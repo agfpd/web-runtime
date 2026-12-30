@@ -224,7 +224,18 @@ function previousScreen(){
   history.back();
 }
 window.addEventListener('popstate',e=>{
-  if(e.state?.consolePage!==navId)return;
+  if(e.state?.consolePage!==navId){
+    // After reloading over a child step WK can return the old document's
+    // state for our directory. Match only the live page's own entry key;
+    // never route to a peer or replay a dialog from foreign state.
+    const entry=window.navigation?.currentEntry;
+    if(e.isTrusted&&level===1&&!location.hash&&needsReplyFrame()&&!replyTrack?.atChat&&
+       entry?.sameDocument&&entry.key===screens[0].entryKey){
+      restoreScreen(0);
+      markScreen(false);
+    }
+    return;
+  }
   // Both child positions share one parent entry. A dialog Back can
   // report its original directory state even with the chat still open.
   const next=e.state.level===0&&replyTrack?.atChat?1:e.state.level;
