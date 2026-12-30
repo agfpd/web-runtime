@@ -9,7 +9,7 @@ import { clearPendingAction } from '../receipts/pending.js';
 import { receiptScope } from '../receipts/vault.js';
 import { $, installedApp, phoneLayout, touchScreen } from '../ui/dom.js';
 import { scheduleViewport } from '../ui/viewport.js';
-export { activeScreen, canOpenReply, claimReplyFragment, commitEdge, directoryReady, endMobileEditing, enterReplyChat, enterScreen, goingBack, level, needsReplyFrame, needsReplySlot, present, reserveReplyScreen, restoreDirectoryPreview, resumeRoute, unwindReplyFragment };
+export { activeScreen, cancelDirectoryChoice, canOpenReply, choosePeer, claimReplyFragment, commitEdge, directoryReady, endMobileEditing, enterReplyChat, enterScreen, goingBack, level, needsReplyFrame, needsReplySlot, present, reserveReplyScreen, restoreDirectoryPreview, resumeRoute, unwindReplyFragment };
 
 // History contains opaque coordinates only. Drafts, files,
 // selections and reading anchors stay in the existing per-peer memory.
@@ -62,6 +62,9 @@ async function startFrame(frame){
 async function prepareDirectory(){
   const nav=window.navigation;
   if(!needsReplyFrame()||level||document.referrer||nav?.currentEntry?.index!==0||nav.entries().length!==1)return;
+  // An ordinary navigation from another origin can also hide its
+  // predecessor and suppress the referrer. Leave that Back alone.
+  if(nav.activation?.navigationType==='push')return;
   const launch=performance.getEntriesByType('navigation')[0]?.type;
   if(launch!=='navigate'&&!(launch==='reload'&&history.length===2))return;
   const frame=historyFrame();
@@ -75,12 +78,54 @@ async function prepareDirectory(){
     await Promise.race([startFrame(frame),timeout]);
     if(!frame.isConnected||level||goingBack||history.state?.consolePage!==navId)return frame.remove();
     await Promise.race([framePage(frame,'List'),timeout]);
+    if(!frame.isConnected)return;
+    const track=directoryTrack={frame,key:screens[0].entryKey,depth:history.length,spent:false,refill:null};
     // The parent may expose the old chat state again at the landing.
-    frame.onload=e=>{if(e.isTrusted&&!level)markScreen(false)};
+    frame.onload=e=>{
+      if(!e.isTrusted||track.refill||level)return;
+      track.spent=!track.spent;
+      markScreen(false);
+    };
   }finally{clearTimeout(timer)}
 }
-let directoryReady;
+let directoryReady,directoryTrack=null,directoryChoice=null;
 document.addEventListener('DOMContentLoaded',()=>{directoryReady=prepareDirectory()},{once:true});
+// Never navigate in response to Back. Only a new choice may prune the
+// old Forward branch and reuse the single directory step. The child
+// must finish first, otherwise Back would consume it above the chat.
+function refillDirectory(){
+  const track=directoryTrack;
+  if(!track||level||goingBack||spareScreen())return;
+  if(track.refill)return track.refill;
+  if(!track.spent||!track.frame.isConnected||history.state?.consolePage!==navId||
+     window.navigation?.currentEntry?.key!==track.key)return;
+  track.spent=false;
+  let timer;
+  const timeout=new Promise(done=>{
+    timer=setTimeout(()=>{track.frame.remove();directoryTrack=null;done()},1500);
+  });
+  return track.refill=Promise.race([framePage(track.frame,'List'),timeout]).finally(()=>{
+    clearTimeout(timer);
+    track.refill=null;
+  });
+}
+function cancelDirectoryChoice(){directoryChoice=null}
+for(const event of ['pagehide','gate-suspend','popstate'])
+  window.addEventListener(event,cancelDirectoryChoice);
+async function choosePeer(peer){
+  if(navigationLocked()||!allowed(peer)||localOnly()&&!cachedPeer(peer))return;
+  cancelPendingReply();
+  cancelDirectoryChoice();
+  const refill=refillDirectory();
+  if(refill){
+    const request=directoryChoice={family:receiptScope};
+    await refill;
+    if(request!==directoryChoice)return;
+    cancelDirectoryChoice();
+    if(request.family!==receiptScope||level||goingBack)return;
+  }
+  selectPeer(peer);
+}
 function dropReplyTrack(){
   replyTrack?.frame.remove();
   replyTrack=null;
@@ -90,6 +135,12 @@ async function reserveReplyScreen(stillValid, retry){
   dropReplyTrack();
   const frame=historyFrame();
   const track=replyTrack={frame,opening:true,atChat:false};
+  const refill=refillDirectory();
+  if(refill){
+    await refill;
+    if(track!==replyTrack)return;
+    if(level||!stillValid()){dropReplyTrack();return retry()}
+  }
   await startFrame(frame);
   if(track!==replyTrack)return;
   if(level||!stillValid()){
@@ -122,6 +173,7 @@ function spareScreen(){
   return !level&&history.state?.consolePage===navId&&history.state.spare===true;
 }
 function enterScreen(screen){
+  cancelDirectoryChoice();
   blockedRoute=null;
   cancelEdge();
   // Selecting from settings replaces the dismissed sheet, not the list.
@@ -279,14 +331,27 @@ function enterReplyChat(peer){
     selectPeer(peer,replace);
   }
 }
-function claimReplyFragment(event){
+function claimReplyFragment(event,duplicate=false){
   const current=screens[level],nav=window.navigation;
   // A cold #reply is part of the initial document. A warm navigation
   // can instead have *already* pushed a same-document fragment.
   const prior=event&&nav?.entries()[nav.currentEntry?.index-1];
-  const added=event?.isTrusted&&event.newURL===location.href&&event.oldURL===location.href.split('#')[0]&&history.state==null&&
+  const incoming=event?.isTrusted&&event.newURL===location.href&&event.oldURL===location.href.split('#')[0];
+  const added=incoming&&history.state==null&&
     (current.entryKey?prior?.sameDocument&&prior.key===current.entryKey:history.length===current.depth+1);
   history.replaceState(history.state,'',location.pathname+location.search);
+  if(duplicate)return;
+  // After consuming the very first child step WK can give a new external
+  // fragment the directory's key AND state. Adding another child there
+  // can expose about:srcdoc as the top-level destination on viewer Back.
+  // Keep this landing at level zero and give the chat a distinct key.
+  if(incoming&&!level&&directoryTrack?.spent&&current.entryKey&&prior?.sameDocument&&
+     prior.key===current.entryKey&&nav.currentEntry.key===current.entryKey){
+    dropReplyTrack();
+    markScreen(false);
+    markScreen(true,true);
+    return;
+  }
   // Without the Navigation API a warm push can add a duplicate over
   // the open reader. Pop just that verified entry, not the reader.
   if(added&&current.dialog===docViewer&&docViewer.open&&!navigationLocked()&&!goingBack){
@@ -300,7 +365,10 @@ function claimReplyFragment(event){
   // reusing the same parent key on the next launch.
   if(added&&!level&&(!needsReplyFrame()||nav?.currentEntry?.key&&nav.currentEntry.key!==current.entryKey)){
     dropReplyTrack();
-    markScreen(false,true);
+    // The external launch may instead have pruned the consumed list
+    // position itself. In that case it is the list, not a spare chat.
+    const landing=directoryTrack?.spent&&history.length===directoryTrack.depth;
+    markScreen(false,!landing);
   }else if(added&&(!level||level===1&&current.peer&&!current.dialog)){
     return {key:nav?.currentEntry?.key,screen:current};
   }else if(event&&history.state==null){

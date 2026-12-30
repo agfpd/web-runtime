@@ -7,7 +7,8 @@ import { glyphFor, peerWarnings, runtimeColor, runtimeInk } from './runtime.mjs'
 import { fleetPeers, isHumanPeer, isSystemPeer } from './snapshot.js';
 import { scheduleWarm } from '../history/warm.js';
 import { inbox } from '../history/inbox.mjs';
-import { selectPeer, selectedPeer } from '../navigation/select.js';
+import { choosePeer } from '../navigation/screens.js';
+import { selectedPeer } from '../navigation/select.js';
 import { needsDeliveryCheck } from '../receipts/queue.js';
 import { $, phoneLayout } from '../ui/dom.js';
 import { ICON_SEARCH } from '../ui/icons.js';
@@ -66,7 +67,7 @@ function renderSysInd() {
       '<span class="dot' + (live ? ' on' : stopped ? ' rdot r-stopped mono' : ' idle') + '"></span>' + esc(p.personality) + '</button>';
   }).join('');
   for (const b of $('sysInd').querySelectorAll('.sysind')) {
-    b.addEventListener('click', () => { $('settings').close(); selectPeer(b.dataset.peer); });
+    b.addEventListener('click', () => { $('settings').close(); choosePeer(b.dataset.peer); });
   }
 }
 
@@ -251,10 +252,10 @@ function renderPeers() {
         const filter=$('filterWrap').getBoundingClientRect(),legend=$('legend').getBoundingClientRect();
         if(phoneLayout.matches?(e.clientY<legend.bottom||e.clientY>filter.top):e.clientY<filter.bottom)return;
       }
-      selectPeer(el.dataset.peer);
+      choosePeer(el.dataset.peer);
     });
     el.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPeer(el.dataset.peer); }
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choosePeer(el.dataset.peer); }
     });
   }
   scheduleWarm(selectedPeer?350:1200);

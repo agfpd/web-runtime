@@ -3,7 +3,7 @@ import { allowed, full, meta } from '../connection/profile.js';
 import { fetchJson } from '../connection/transport.js';
 import { fleetPeers } from '../fleet/snapshot.js';
 import { cancelEdge } from '../navigation/edge.js';
-import { canOpenReply, claimReplyFragment, enterReplyChat, needsReplyFrame, needsReplySlot, reserveReplyScreen, unwindReplyFragment } from '../navigation/screens.js';
+import { cancelDirectoryChoice, canOpenReply, claimReplyFragment, enterReplyChat, needsReplyFrame, needsReplySlot, reserveReplyScreen, unwindReplyFragment } from '../navigation/screens.js';
 import { cancelReplyJump, jumpToReply } from './jump.js';
 import { deviceHash, isPushId } from './presence.js';
 import { receiptScope } from '../receipts/vault.js';
@@ -23,6 +23,7 @@ function acceptReply(route){
   receivedReplies.add(route);
   if(receivedReplies.size>8)receivedReplies.delete(receivedReplies.values().next().value);
   cancelEdge();
+  cancelDirectoryChoice();
   cancelReplyJump();
   chatLog.querySelector('.push-target')?.classList.remove('push-target');
   if(pendingReply?.route!==route)pendingReply={route};
@@ -77,7 +78,10 @@ async function openPendingReply(){
   jumpToReply(job);
 }
 function takeReplyFragment(event){
-  if(location.hash.startsWith('#reply=')&&acceptReply(location.hash.slice(7))){
+  if(!location.hash.startsWith('#reply='))return;
+  const route=location.hash.slice(7);
+  if(receivedReplies.has(route))return claimReplyFragment(event,true);
+  if(acceptReply(route)){
     const slot=claimReplyFragment(event);
     if(slot)pendingReply.fragment=slot;
   }

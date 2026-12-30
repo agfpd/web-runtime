@@ -16,7 +16,9 @@ final class Lab: NSObject, WKURLSchemeHandler, WKScriptMessageHandler {
     var trace: [String] = []
     var failed: Bool { trace.contains { $0.hasPrefix("FAIL") } }
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        let data = Data(html.utf8)
+        let redirect = "<meta name=referrer content=no-referrer><script>location.replace('webtest://lab/')</script>"
+        let other = task.request.url?.path == "/redirect" ? redirect : "<p>Outside the app</p>"
+        let data = Data((task.request.url?.host == "lab" ? html : other).utf8)
         task.didReceive(URLResponse(url: task.request.url!, mimeType: "text/html",
                                     expectedContentLength: data.count, textEncodingName: "utf-8"))
         task.didReceive(data)
@@ -36,6 +38,8 @@ func spin(_ seconds: Double, until condition: () -> Bool = { false }) {
 }
 
 func trial(_ mode: String) -> Bool {
+    let outside = ["tab","outside","replace"].contains(mode)
+    let spent = mode.hasPrefix("spent")
     let lab = Lab()
     let config = WKWebViewConfiguration()
     if #available(macOS 14, *) { config.preferences.inactiveSchedulingPolicy = .none }
@@ -45,8 +49,9 @@ func trial(_ mode: String) -> Bool {
     // Run from the document itself. Evaluating JS from the host can confer
     // user activation and make the negative control incorrectly pass.
     let script = """
-    if (location.protocol==='webtest:') {
+    if (location.protocol==='webtest:'&&location.host==='lab') {
       const mode='\(mode)'
+      const spent=\(spent)
       const expectedDepth=mode==='first'?2:\(before ? 3 : 4)
       const say=s=>webkit.messageHandlers.note.postMessage(s)
       const check=(ok,why)=>{if(!ok){say('FAIL '+why);throw Error(why)}}
@@ -56,7 +61,7 @@ func trial(_ mode: String) -> Bool {
       // A headless view can suspend animation frames even while timers run.
       window.requestAnimationFrame=fn=>setTimeout(()=>fn(performance.now()),16)
       window.cancelAnimationFrame=clearTimeout
-      Object.defineProperty(navigator,'standalone',{value:true})
+      Object.defineProperty(navigator,'standalone',{value:mode!=='tab'})
       Object.defineProperty(navigator,'maxTouchPoints',{value:5})
       Object.defineProperty(navigator,'serviceWorker',{value:new EventTarget()})
       window.EventSource=class extends EventTarget{close(){}}
@@ -71,6 +76,7 @@ func trial(_ mode: String) -> Bool {
         const route=new URL(path,location.href).pathname
         if(route==='/api/gate-push/resolve'){
           resolves++
+          if(spent)check(resolves===1,'replayed locator')
           if(mode==='expired')return Response.json({},{status:404})
           const second=JSON.parse(init.body).route==='b'.repeat(32)
           say(second?'resolve:B':'resolve:A')
@@ -142,6 +148,17 @@ func trial(_ mode: String) -> Bool {
           await waitFor(()=>level===1&&selectedPeer==='gamma')
           say('BACK')
           await list()
+          if(mode==='manual'){
+            // Only a new selection can reuse that directory position.
+            for(const name of ['beta','gamma']){
+              await rootBack()
+              say('OPEN '+name)
+              await waitFor(()=>level===1&&selectedPeer===name)
+              check(history.length===expectedDepth,'manual stack grew or lost its directory')
+              say('BACK')
+              await list()
+            }
+          }
           check(resolves===Number(mode==='expired')&&!backs,'unexpected resolve or Back')
           say('DONE')
           return
@@ -153,10 +170,22 @@ func trial(_ mode: String) -> Bool {
           check(row.top>0&&row.bottom<innerHeight,'target offscreen')
           check(!navigator.userActivation?.hasBeenActive,'unexpected activation')
           check(owner&&history.state.consolePage===owner&&level===1&&!location.hash,'wrong chat')
-          check(history.length===expectedDepth,'extra or missing entry')
+          // After spending a directory step WK can still count its Forward
+          // entries. Check the actual destinations rather than that count.
+          if(!spent)check(history.length===expectedDepth,'extra or missing entry')
           say('TARGET '+id)
         }
         let peer='beta'
+        if(spent||\(outside)){
+          await waitFor(()=>$('peers').scrollHeight>1000)
+          await list()
+          check(!document.referrer&&!navigator.userActivation?.hasBeenActive,'not a clean launch')
+          if(!spent){say('LEAVE');return}
+          // The host consumes the directory step and launches the next
+          // notification. No evaluateJavaScript between those operations.
+          peer='gamma'
+          say('SPEND AND LAUNCH')
+        }
         if(mode==='warm'){
           await waitFor(()=>$('peers').scrollHeight>1000)
           $('peers').scrollTop=391
@@ -184,6 +213,16 @@ func trial(_ mode: String) -> Bool {
         }
         $('input').value='unsent'
         $('input').dispatchEvent(new Event('input',{bubbles:true}))
+        if(spent){
+          const scroll=chatLog.scrollTop
+          say('VIEWER')
+          await waitFor(()=>level===2&&$('viewer').open&&$('viewerPhoto').naturalWidth===32)
+          say(mode==='spent-close'?'CLOSE VIEWER':'BACK')
+          await waitFor(()=>level===1&&!$('viewer').open&&!goingBack)
+          check(history.state?.consolePage===owner&&history.state.level===1&&
+            selectedPeer===peer&&$('chat').clientHeight&&$('input').value==='unsent'&&
+            Math.abs(chatLog.scrollTop-scroll)<2,'viewer lost chat, draft or position')
+        }
         if(mode==='dialog'){
           say('DIALOG')
           await waitFor(()=>level===2&&$('settings').open)
@@ -216,6 +255,27 @@ func trial(_ mode: String) -> Bool {
           dispatchEvent(new Event('gate-resume'))
         }
         await list()
+        if(mode==='race'){
+          await rootBack()
+          // A new worker message supersedes a choice waiting for the
+          // child load. Its retry must NOT cancel the next real choice.
+          $('peers').querySelector('[data-peer=beta]').click()
+          notify()
+          await waitFor(()=>level===1&&selectedPeer==='gamma'&&!window.gatePendingReply())
+          check(resolves===2&&history.length===expectedDepth,'handoff during refill')
+          say('BACK')
+          await list()
+          await rootBack()
+          for(const name of ['gamma','beta'])$('peers').querySelector('[data-peer='+name+']').click()
+          notify()
+          await waitFor(()=>level===1&&selectedPeer==='beta')
+          check($('input').value==='unsent'&&resolves===2&&history.length===expectedDepth,'stale choice won')
+          say('BACK')
+          await list()
+          await rootBack()
+          say('DONE')
+          return
+        }
         if(mode==='forward'||mode==='external'){
           say('FORWARD')
           await waitFor(()=>selectedPeer===peer&&level===1)
@@ -224,7 +284,7 @@ func trial(_ mode: String) -> Bool {
           await list()
         }
         if(['external','cold','warm','again','document'].includes(mode))await rootBack()
-        check(backs===Number(mode==='button'),'unexpected scripted traversal')
+        check(backs===Number(mode==='button'||mode==='spent-close'),'unexpected scripted traversal')
         say('OPEN '+peer)
         await waitFor(()=>selectedPeer===peer&&level===1&&$('chat').clientHeight)
         check($('input').value==='unsent','lost draft on re-entry')
@@ -237,18 +297,34 @@ func trial(_ mode: String) -> Bool {
     """
     config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 402, height: 874), configuration: config)
-    let prior = URL(string: "about:blank")!
+    let prior = URL(string: outside ? "webtest://other/start" : "about:blank")!
     if mode != "first" {
         view.load(URLRequest(url: prior))
         spin(3) { view.url == prior && !view.isLoading }
-        guard view.url == prior && !view.isLoading else { print("FAIL blank"); return false }
+        guard view.url == prior && !view.isLoading else { print("FAIL prior"); return false }
     }
     let target = URL(string: "webtest://lab/")!
     let cold = URL(string: target.absoluteString + "#reply=" + String(repeating: "a", count: 32))!
-    view.load(URLRequest(url: ["warm","manual","reload"].contains(mode) ? target : cold))
+    let clean = spent || outside || ["warm","manual","reload"].contains(mode)
+    let redirect = URL(string:"webtest://other/redirect")!
+    view.load(URLRequest(url: mode == "replace" ? redirect : clean ? target : cold))
+    let stack = view.backForwardList
+    func back() -> Bool {
+        if mode == "spent-indexed", let item = stack.backItem { return view.go(to: item) != nil }
+        return view.goBack() != nil
+    }
+    // Inspect the viewer exit and every later traversal, not the transient
+    // loading of the child. The native history can show a child's opaque URL
+    // even while the top document's live DOM still describes the app.
+    var leavingViewer = false
+    func alias() -> Bool {
+        leavingViewer && (view.url?.absoluteString == "about:srcdoc" ||
+            stack.currentItem?.url.absoluteString == "about:srcdoc")
+    }
     var handled = 0
     while true {
-        spin(5) { lab.trace.count > handled || view.url == prior && lab.trace.contains("BACK") }
+        spin(5) { lab.trace.count > handled || alias() || view.url == prior && lab.trace.contains("BACK") }
+        if alias() { print("FAIL child URL", mode, lab.trace); return false }
         if lab.failed || lab.trace.count == handled { break }
         let event = lab.trace[handled]
         handled += 1
@@ -258,10 +334,35 @@ func trial(_ mode: String) -> Bool {
                   view.reload() != nil else { return false }
         }
         if event == "LEFT DOCUMENT" && mode != "reload" { break }
-        if event == "BACK", view.goBack() == nil { break }
+        if spent && (event == "BACK" || event == "CLOSE VIEWER") { leavingViewer = true }
+        if event == "BACK", !back() { break }
+        if event == "LEAVE" {
+            if mode == "replace" && stack.backItem?.url == target {
+                guard back() else { return false }
+                spin(1) { stack.backItem?.url == prior }
+                spin(0.2)
+            }
+            guard outside, view.url == target, back() else { return false }
+            spin(2) { view.url == prior && !view.isLoading && lab.trace.contains("LEFT DOCUMENT") }
+            let ok = view.url == prior && stack.currentItem?.url == prior && !view.isLoading &&
+                lab.trace.contains("LEFT DOCUMENT") && !lab.failed
+            print(mode, ok ? "returned to outside" : "FAIL trapped Back", lab.trace)
+            return ok
+        }
         if event == "FORWARD", view.goForward() == nil { break }
-        if event.hasPrefix("LAUNCH ") {
-            let locator = String(repeating: String(event.suffix(1)), count: 32)
+        if event == "SPEND AND LAUNCH" {
+            if stack.backItem?.url == target {
+                guard back() else { return false }
+                spin(2) { stack.backItem?.url == prior || view.url == prior }
+                spin(0.2)
+            }
+            guard view.url == target && stack.currentItem?.url == target &&
+                stack.backList.map({ $0.url }) == [prior] && !lab.trace.contains("LEFT DOCUMENT") else {
+                print("FAIL directory landing", mode, lab.trace); return false
+            }
+        }
+        if event.hasPrefix("LAUNCH ") || event == "SPEND AND LAUNCH" {
+            let locator = String(repeating: spent ? "b" : String(event.suffix(1)), count: 32)
             view.load(URLRequest(url: URL(string: target.absoluteString + "#reply=" + locator)!))
         }
         if event == "ROOT BACK" {
@@ -275,6 +376,16 @@ func trial(_ mode: String) -> Bool {
             view.evaluateJavaScript("dispatchEvent(new Event('checked-root'))")
         }
         // Only intentional manual actions, never the notification itself.
+        if event == "VIEWER" {
+            view.evaluateJavaScript("""
+            const tile=document.createElement('canvas')
+            tile.width=32;tile.height=24
+            tile.getContext('2d').fillRect(0,0,32,24)
+            $('viewerPhoto').src=tile.toDataURL()
+            present($('viewer'))
+            """)
+        }
+        if event == "CLOSE VIEWER" { view.evaluateJavaScript("$('closePhoto').click()") }
         if event == "DIALOG" { view.evaluateJavaScript("present($('settings'))") }
         if event == "DOCUMENT" { view.evaluateJavaScript("openDocument(12,currentFile('beta',12,0))") }
         if event.hasPrefix("OPEN ") {
@@ -289,13 +400,14 @@ func trial(_ mode: String) -> Bool {
         return true
     }
     let reloads = mode == "reload" ? 1 : 0
-    return !lab.failed && view.url == target && lab.trace.last == "DONE" &&
+    return !lab.failed && view.url == target && (!spent || stack.currentItem?.url == target) && lab.trace.last == "DONE" &&
         lab.trace.filter { $0 == "RELOAD" }.count == reloads &&
         lab.trace.filter { $0 == "LEFT DOCUMENT" }.count == reloads
 }
 
 var success = true
-let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward","manual","expired","external","reload"]
+let trials = before ? ["cold","warm"] : ["cold","warm","first","repeat","again","hash","dialog","document","lock","button","forward","manual","expired","external","reload",
+    "spent","spent-indexed","spent-close","tab","outside","replace","race"]
 for mode in trials {
     if !trial(mode) { success = false }
 }

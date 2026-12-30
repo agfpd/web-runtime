@@ -238,20 +238,26 @@ scripts, links, locators or chat data. Traversing it restores the view
 in the original page, keeping drafts and reading positions in memory.
 A manual route from the directory discards the reply frame. If an
 external launch already added a distinct, adjacent same-document step
-above the directory, that step becomes the chat instead.
+above an intact directory, that step becomes the chat instead.
 
 Some standalone launches have an opaque predecessor (such as
-`about:blank`). With no referrer and just the launch entry visible to
-the Navigation API, the list gets one separate sandboxed step at startup.
-This keeps a repeated external launch from inheriting a stale chat entry
-and gives an extra Back from the list a live landing. It is finite: no
-re-push or automatic Forward on Back. Browser tabs, first entries without
-a predecessor and known previous pages do not get this extra step.
+`about:blank`). For an installed launch with no referrer and only the
+launch entry visible to the Navigation API, the list can use one
+sandboxed step. An ordinary push navigation from another origin is
+excluded even when it suppressed the referrer. A hidden predecessor is
+not proof of a blank page. Back is finite: no re-push or automatic Forward
+on traversal. Only a new selection or resolved notification can renew a
+consumed position, pruning the old Forward branch. If WebKit reuses
+the directory's key for an external fragment, the chat needs its own
+top-level key: adding a child there can turn a subsequent viewer Back
+into a navigation to `about:srcdoc`. Drafts and attachments never enter
+history. Browser tabs do not get a directory step.
 
 The Swift check uses WKWebView.goBack() with no preceding touch and
 requires a usable list, re-entry and another Back. It also launches
-successive fragments from outside the page, not just from JS, checking
-resolve counts, stack depth and the live directory. Use `--before` only
+successive fragments from outside the page, checks both native traversal
+and closing the photo viewer, and checks the native item's URL as well
+as the live DOM, resolve counts and stack depth. Use `--before` only
 to diagnose skipping in an older build. This is not a physical iPhone.
 Other installed clients retain the edge fallback. If history changes while the gateway
 protects the page, the client reconciles only the current same-document
